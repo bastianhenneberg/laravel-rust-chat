@@ -1,6 +1,7 @@
-//! How long reading and sending take in a conversation with 10 000 messages, and the plans the database chooses for
-//! them. The test only prints, so it is ignored in the suite; run it with
-//! `cargo test --test chat measuring -- --ignored --nocapture`. It works on a copy of the database like every test.
+//! How long reading and sending take in a conversation with 10 000 messages, and the plan the database chooses for a
+//! page. The test prints its measurements, on a database whose statistics are up to date, which a test's transaction
+//! would hide: so it is ignored in the suite and run by `scripts/concurrency.sh` on each database. It empties the
+//! database `DATABASE_URL` names, and so refuses to run without `CHAT_CONCURRENCY`, which only the script sets.
 
 use std::time::Instant;
 
@@ -10,7 +11,7 @@ use laravel_rust_chat::{
     ConversationId, MessageId, NewMessage, Page, Shelf, conversations_of, mark_read, messages, send,
 };
 
-use crate::common::{self, ADA, ALAN, GRACE, body, group_of};
+use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said};
 
 const MESSAGES: i64 = 10_000;
 
@@ -49,10 +50,18 @@ async fn explain(label: &str, conversation: ConversationId, before: MessageId) -
     let driver = db::default_connection()?.driver();
     let conversation = conversation.get();
     let before = before.get();
-    let rows = match driver {
+    let plan = match driver {
         Driver::Postgres => {
             db::query!(
                 "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM chat_messages WHERE conversation_id = {conversation} \
+             AND thread_root_id IS NULL AND id < {before} ORDER BY id DESC LIMIT 51"
+            )
+            .select()
+            .await?
+        }
+        Driver::MariaDb => {
+            db::query!(
+                "ANALYZE FORMAT=JSON SELECT * FROM chat_messages WHERE conversation_id = {conversation} \
              AND thread_root_id IS NULL AND id < {before} ORDER BY id DESC LIMIT 51"
             )
             .select()
@@ -66,7 +75,7 @@ async fn explain(label: &str, conversation: ConversationId, before: MessageId) -
             .select()
             .await?
         }
-        _ => {
+        Driver::MySql => {
             db::query!(
                 "EXPLAIN ANALYZE SELECT * FROM chat_messages WHERE conversation_id = {conversation} \
              AND thread_root_id IS NULL AND id < {before} ORDER BY id DESC LIMIT 51"
@@ -76,8 +85,8 @@ async fn explain(label: &str, conversation: ConversationId, before: MessageId) -
         }
     };
     print(&format!("EXPLAIN {label}:"));
-    for row in rows {
-        let column = if driver == Driver::Sqlite { 3 } else { 0 };
+    let column = if driver == Driver::Sqlite { 3 } else { 0 };
+    for row in plan {
         print(&format!("  {}", row.try_get::<String>(column)?));
     }
     Ok(())
@@ -95,11 +104,20 @@ fn print(line: &str) {
     eprintln!("{line}");
 }
 
-#[laravel::test(app = common::create_app)]
-#[ignore = "prints measurements: cargo test --test chat measuring -- --ignored --nocapture"]
-async fn measuring_a_conversation_of_ten_thousand_messages(_app: Application) -> laravel::Result<()> {
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own: scripts/concurrency.sh"]
+async fn measuring_a_conversation_of_ten_thousand_messages(app: Application) -> laravel::Result<()> {
+    assert!(
+        std::env::var_os("CHAT_CONCURRENCY").is_some(),
+        "runs only from scripts/concurrency.sh: it empties the database of DATABASE_URL"
+    );
+    app.command("migrate:fresh --force").await.assert_successful();
     let group = group_of(&[GRACE, ALAN]).await?;
     let elsewhere = group_of(&[GRACE]).await?;
+    let small = group_of(&[GRACE]).await?;
+    for index in 0..60 {
+        said(small.id, GRACE, &format!("Small talk {index}")).await?;
+    }
     let last = filled(group.id, elsewhere.id).await?;
     let middle = MessageId::new(last.get() - MESSAGES);
     match db::default_connection()?.driver() {
@@ -125,9 +143,18 @@ async fn measuring_a_conversation_of_ten_thousand_messages(_app: Application) ->
     ))
     .await?;
     timed("list of conversations", conversations_of(GRACE, Shelf::inbox())).await?;
+    let small_page = timed(
+        "newest page of 60 messages among 20 000",
+        messages(small.id, ADA, Page::Latest),
+    )
+    .await?;
     explain("page from the middle", group.id, middle).await?;
+    explain("page of 60 messages among 20 000", small.id, MessageId::new(i64::MAX)).await?;
 
-    assert_eq!((latest.messages.len(), back.messages.len()), (50, 50));
+    assert_eq!(
+        (latest.messages.len(), back.messages.len(), small_page.messages.len()),
+        (50, 50, 50)
+    );
     assert!(sent.is_new);
     Ok(())
 }

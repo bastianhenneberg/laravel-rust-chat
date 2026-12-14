@@ -3,7 +3,7 @@
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{NewMessage, delete, edit, mark_read, open_direct, send};
 
-use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said, unread};
+use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said, unread, unread_replies};
 
 #[laravel::test(app = common::create_app)]
 async fn a_message_is_unread_for_everyone_but_its_author(_app: Application) -> laravel::Result<()> {
@@ -94,7 +94,7 @@ async fn deleting_a_message_takes_it_from_who_hadnt_read_it(_app: Application) -
 }
 
 #[laravel::test(app = common::create_app)]
-async fn a_reply_and_its_deletion_count_like_any_message(_app: Application) -> laravel::Result<()> {
+async fn a_reply_counts_apart_from_the_messages(_app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
     let question = said(group.id, ADA, "Ship?").await?;
     mark_read(group.id, GRACE, question.id).await?;
@@ -106,14 +106,41 @@ async fn a_reply_and_its_deletion_count_like_any_message(_app: Application) -> l
     )
     .await?
     .message;
-    assert_eq!(unread(group.id, GRACE).await?, (1, 1));
+    assert_eq!(unread(group.id, GRACE).await?, (0, 1));
+    assert_eq!(unread_replies(group.id, GRACE).await?, 1);
 
     delete(reply.id, ADA).await?;
     assert_eq!(unread(group.id, GRACE).await?, (0, 0));
+    assert_eq!(unread_replies(group.id, GRACE).await?, 0);
     let root = laravel_rust_chat::thread(question.id, GRACE, laravel_rust_chat::Page::Latest)
         .await?
         .root;
     assert_eq!(root.thread_reply_count, 0);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn reading_counts_the_replies_apart(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let question = said(group.id, ADA, "Ship?").await?;
+    send(group.id, ADA, NewMessage::text(body("Today")).in_thread_of(question.id)).await?;
+    let later = said(group.id, ADA, "<@p:2> and this").await?;
+    send(
+        group.id,
+        ADA,
+        NewMessage::text(body("<@p:2> or tomorrow")).in_thread_of(question.id),
+    )
+    .await?;
+
+    let read = mark_read(group.id, GRACE, question.id).await?;
+
+    assert_eq!(
+        (read.unread_count, read.unread_replies, read.unread_mentions),
+        (1, 2, 2)
+    );
+    mark_read(group.id, GRACE, later.id).await?;
+    assert_eq!(unread(group.id, GRACE).await?, (0, 1));
+    assert_eq!(unread_replies(group.id, GRACE).await?, 1);
     Ok(())
 }
 

@@ -60,11 +60,11 @@ async fn a_message_row_has_its_text_unless_it_was_deleted(_app: Application) -> 
 }
 
 #[laravel::test(app = common::create_app)]
-async fn a_member_never_has_more_unread_mentions_than_messages(_app: Application) -> laravel::Result<()> {
+async fn a_member_never_has_more_unread_mentions_than_messages_and_replies(_app: Application) -> laravel::Result<()> {
     open_direct(ADA, GRACE).await?;
 
     let refused = db::table("chat_members")
-        .update(values! { unread_count: 1, unread_mentions: 2 })
+        .update(values! { unread_count: 1, unread_replies: 1, unread_mentions: 3 })
         .await
         .unwrap_err();
 

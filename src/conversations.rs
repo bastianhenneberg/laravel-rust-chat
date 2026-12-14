@@ -260,6 +260,7 @@ pub async fn add_members(
                     role: Role::Member,
                     last_read_message_id: conversation.last_message_id,
                     unread_count: 0,
+                    unread_replies: 0,
                     unread_mentions: 0,
                     joined_at: now,
                     left_at: None::<Timestamp>,
@@ -317,6 +318,7 @@ pub async fn remove_member(conversation: ConversationId, by: Member, member: Mem
             .update(values! {
                 role: Role::Member,
                 unread_count: 0,
+                unread_replies: 0,
                 unread_mentions: 0,
                 is_pinned: false,
                 draft: None::<String>,

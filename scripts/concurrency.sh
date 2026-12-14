@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs the test of two changes of one conversation at the same time, which the suite leaves out, against a PostgreSQL
-# 18, a MySQL 8.4 and a MariaDB 11.8 of its own and SQLite: it needs a database without the transaction a test runs in.
-# Run it after a change to how a change locks its conversation. The databases are removed at the end; the SQLite file goes into a folder
+# Runs the tests the suite leaves out because they need a database without the transaction a test runs in, against a
+# PostgreSQL 18, a MySQL 8.4 and a MariaDB 11.8 of its own and SQLite: changes of one conversation at the same time,
+# and the measurements of a conversation of 10 000 messages. Run it after a change to how a change locks its
+# conversation or to how a page is read. The databases are removed at the end; the SQLite file goes into a folder
 # of its own under $TMPDIR, removed as well. The test empties the database it is given, so it runs only with
 # CHAT_CONCURRENCY, set here. It reaches the databases at their containers' addresses, which Docker on Linux
 # offers to the host and Docker Desktop on macOS and Windows doesn't.
@@ -30,11 +31,10 @@ cd "$root"
 failed=0
 for database in "postgres://postgres:postgres@$(address "$run-postgres")/laravel PostgreSQL" \
     "mysql://root:root@$(address "$run-mysql")/laravel MySQL" \
-    "mysql://root:root@$(address "$run-mariadb")/laravel MariaDB" \
+    "mariadb://root:root@$(address "$run-mariadb")/laravel MariaDB" \
     "sqlite://$sqlite/concurrency.sqlite?mode=rwc SQLite"; do
     echo "== ${database#* }"
     CHAT_CONCURRENCY=1 DATABASE_URL="${database%% *}" \
-        cargo test --all-features --locked --test chat two_changes_at_the_same_time \
-        -- --ignored --nocapture || failed=1
+        cargo test --all-features --locked --test chat -- --ignored --nocapture --test-threads=1 || failed=1
 done
 exit "$failed"

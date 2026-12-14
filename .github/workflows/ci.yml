@@ -78,7 +78,7 @@ jobs:
                     - database: MySQL 8.4
                       url: mysql://root:root@127.0.0.1:3306/laravel
                     - database: MariaDB 11.8
-                      url: mysql://root:root@127.0.0.1:3307/laravel
+                      url: mariadb://root:root@127.0.0.1:3307/laravel
                     # laravel-rust swaps the test copies of an SQLite database unreliably in parallel.
                     - database: SQLite
                       url: sqlite:///tmp/chat.sqlite?mode=rwc

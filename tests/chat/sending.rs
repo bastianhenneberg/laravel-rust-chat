@@ -77,6 +77,8 @@ async fn a_message_sent_twice_under_its_key_is_sent_once(_app: Application) -> l
 async fn only_members_are_mentioned(_app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
 
+    // A mention of someone outside is refused rather than kept as text: the author would believe Alan was told, and
+    // nobody may reach a person through a conversation they are not in.
     let refused = send(group.id, ADA, NewMessage::text(body("Hi <@p:2> and <@p:3>")))
         .await
         .unwrap_err();

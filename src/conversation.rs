@@ -115,9 +115,13 @@ pub struct Membership {
     pub muted_until: Option<Timestamp>,
     /// The newest message they read.
     pub last_read_message_id: Option<MessageId>,
-    /// The messages of others they haven't read: those after `last_read_message_id` that weren't deleted.
+    /// The messages of others they haven't read: those after `last_read_message_id` that weren't deleted, without the
+    /// replies in threads.
     pub unread_count: u32,
-    /// How many of `unread_count` mention them.
+    /// The replies in threads they haven't read, counted apart, so that following a thread can decide later which of
+    /// them count.
+    pub unread_replies: u32,
+    /// How many of the unread messages and replies mention them.
     pub unread_mentions: u32,
     /// Whether they keep the conversation at the top of their list.
     pub is_pinned: bool,

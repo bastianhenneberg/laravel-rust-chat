@@ -54,6 +54,11 @@ pub async fn unread(conversation: ConversationId, member: Member) -> laravel::Re
     Ok((membership.unread_count, membership.unread_mentions))
 }
 
+/// `member`'s unread replies in threads of the conversation.
+pub async fn unread_replies(conversation: ConversationId, member: Member) -> laravel::Result<u32> {
+    Ok(membership_of(conversation, member).await?.unread_replies)
+}
+
 /// How many rows the table has.
 pub async fn count(table: &str) -> laravel::Result<u64> {
     db::table(table).count().await

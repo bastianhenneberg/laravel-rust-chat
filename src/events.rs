@@ -102,9 +102,11 @@ pub struct ReadUpTo {
     pub conversation_id: ConversationId,
     /// The newest message they read.
     pub up_to: MessageId,
-    /// The messages they haven't read.
+    /// The messages they haven't read, without the replies in threads.
     pub unread_count: u32,
-    /// How many of them mention them.
+    /// The replies in threads they haven't read.
+    pub unread_replies: u32,
+    /// How many of the unread messages and replies mention them.
     pub unread_mentions: u32,
 }
 

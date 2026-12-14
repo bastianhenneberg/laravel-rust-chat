@@ -65,9 +65,11 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | `messages(conversation, member, Page::Latest)` | A page of 50 messages with their reactions, without the replies in threads, in three queries; `Page::Before(id)` reads further back, `Page::After(id)` catches up |
 | `thread(root, member, page)` | A message and a page of its replies, in three queries |
 
-Each member has an unread count and a count of unread mentions: the messages of others after the one they read, not
-deleted, and of those the ones that mention them. Sending, deleting, changing a mention and reading keep both in step,
-replies in threads included.
+Each member has three counters: `unread_count`, the messages of others after the one they read that weren't deleted;
+`unread_replies`, the same for replies in threads; and `unread_mentions`, those of both that mention them. Sending,
+deleting, changing a mention and reading keep them in step. For now every member counts the replies of every thread;
+the replies have a counter of their own so that following a thread can later decide which of them count, without
+changing what is stored for the messages.
 
 ## Rules every change keeps
 
@@ -93,10 +95,9 @@ replies in threads included.
 
 - `cargo test --all-features --locked` against the database `DATABASE_URL` names: PostgreSQL, MySQL, MariaDB or SQLite
   (`-- --test-threads=1`), each test on a copy of its own.
-- `scripts/rust-like-ci.sh` runs CI's Rust and database jobs in Docker; `scripts/concurrency.sh` runs the test of two
-  changes at the same time on each database.
-- `cargo test --test chat measuring -- --ignored --nocapture` prints how long reading and sending take in a
-  conversation of 10 000 messages, and the plan of a page.
+- `scripts/rust-like-ci.sh` runs CI's Rust and database jobs in Docker; `scripts/concurrency.sh` runs, on each
+  database, the tests of changes at the same time, which print how much 20 senders in one channel hold each other up,
+  and the measurements of a conversation of 10 000 messages with the plan of a page.
 
 ## License
 

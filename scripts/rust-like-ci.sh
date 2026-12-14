@@ -50,7 +50,7 @@ docker run --rm --network "$run" --user "$(id -u):$(id -g)" \
         step cargo clippy --all-targets --all-features --locked -- -D warnings
         step cargo test --all-features --locked
         DATABASE_URL=mysql://root:root@mysql:3306/laravel step cargo test --all-features --locked
-        DATABASE_URL=mysql://root:root@mariadb:3306/laravel step cargo test --all-features --locked
+        DATABASE_URL=mariadb://root:root@mariadb:3306/laravel step cargo test --all-features --locked
         # laravel-rust swaps the test copies of an SQLite database unreliably in parallel.
         DATABASE_URL="sqlite:///tmp/chat.sqlite?mode=rwc" step cargo test --all-features --locked -- --test-threads=1
         RUSTDOCFLAGS="-D warnings" step cargo doc --no-deps --all-features --features laravel-rust/database-postgres --locked

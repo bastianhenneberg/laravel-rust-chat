@@ -1,6 +1,6 @@
 //! Sending, changing and deleting messages, with the unread counts of every member kept in step.
 
-use laravel::db::{self, Condition, col, values};
+use laravel::db::{self, Condition, Values, col, values};
 use laravel::prelude::*;
 
 use crate::conversations::touch;
@@ -86,7 +86,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             .filter(col("conversation_id").eq(conversation.id))
             .filter(col("left_at").is_null())
             .filter(col("id").ne(author_row.id))
-            .update(values! { unread_count: col("unread_count") + 1 })
+            .update(unread_change(message.thread_root, 1))
             .await?;
         change_mentions(&mentioned, 1).await?;
         if let Some(root) = message.thread_root {
@@ -218,7 +218,7 @@ pub async fn delete(id: MessageId, by: Member) -> laravel::Result<()> {
             .filter(col("left_at").is_null())
             .filter(col("id").ne(author_row.id))
             .filter(not_read(id))
-            .update(values! { unread_count: col("unread_count") - 1 })
+            .update(unread_change(message.thread_root_id, -1))
             .await?;
         if let Some(root) = message.thread_root_id {
             db::table("chat_messages")
@@ -336,6 +336,17 @@ async fn change_unread_mentions(
         .update(values! { unread_mentions: col("unread_mentions") + by })
         .await?;
     Ok(())
+}
+
+/// The change by `by` of the unread messages of a member, or of their unread replies for a reply in the thread of
+/// `thread_root`.
+fn unread_change(thread_root: Option<MessageId>, by: i64) -> Values {
+    let counter = if thread_root.is_some() {
+        "unread_replies"
+    } else {
+        "unread_count"
+    };
+    Values::new().set(counter, col(counter) + by)
 }
 
 /// The condition that a member hasn't read the message `id`.

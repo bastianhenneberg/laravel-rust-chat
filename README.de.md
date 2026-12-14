@@ -67,9 +67,11 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | `messages(conversation, member, Page::Latest)` | Eine Seite mit 50 Nachrichten samt Reaktionen, ohne die Antworten in Fäden, in drei Abfragen; `Page::Before(id)` liest weiter zurück, `Page::After(id)` holt auf |
 | `thread(root, member, page)` | Eine Nachricht und eine Seite ihrer Antworten, in drei Abfragen |
 
-Jedes Mitglied hat einen Zähler ungelesener Nachrichten und einen ungelesener Erwähnungen: die nicht gelöschten
-Nachrichten anderer nach der zuletzt gelesenen, und davon die, die es erwähnen. Senden, Löschen, eine geänderte
-Erwähnung und Lesen halten beide Schritt, Antworten in Fäden eingeschlossen.
+Jedes Mitglied hat drei Zähler: `unread_count`, die nicht gelöschten Nachrichten anderer nach der zuletzt gelesenen;
+`unread_replies`, dasselbe für Antworten in Fäden; und `unread_mentions`, die davon, die es erwähnen. Senden, Löschen,
+eine geänderte Erwähnung und Lesen halten sie Schritt. Vorerst zählt jedes Mitglied die Antworten aller Fäden; die
+Antworten haben einen eigenen Zähler, damit „Faden folgen“ später entscheiden kann, welche zählen, ohne zu ändern, was
+für die Nachrichten gespeichert ist.
 
 ## Regeln, die jede Änderung einhält
 
@@ -97,10 +99,9 @@ Erwähnung und Lesen halten beide Schritt, Antworten in Fäden eingeschlossen.
 
 - `cargo test --all-features --locked` gegen die Datenbank, die `DATABASE_URL` nennt: PostgreSQL, MySQL, MariaDB oder
   SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
-- `scripts/rust-like-ci.sh` führt die Rust- und Datenbank-Jobs der CI in Docker aus; `scripts/concurrency.sh` den
-  Test zweier gleichzeitiger Änderungen auf jeder Datenbank.
-- `cargo test --test chat measuring -- --ignored --nocapture` zeigt, wie lange Lesen und Senden in einer Unterhaltung
-  mit 10 000 Nachrichten dauern, und den Plan einer Seite.
+- `scripts/rust-like-ci.sh` führt die Rust- und Datenbank-Jobs der CI in Docker aus; `scripts/concurrency.sh` auf
+  jeder Datenbank die Tests gleichzeitiger Änderungen, die zeigen, wie sehr sich 20 Sender in einem Kanal aufhalten,
+  und die Messungen einer Unterhaltung mit 10 000 Nachrichten samt dem Plan einer Seite.
 
 ## Lizenz
 

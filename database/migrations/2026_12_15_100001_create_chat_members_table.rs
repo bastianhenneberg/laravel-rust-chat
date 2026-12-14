@@ -13,6 +13,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.big_integer("last_read_message_id").nullable();
             // Kept with every message, so the unread counts of a list are read from these rows instead of counted.
             table.integer("unread_count").default(0);
+            table.integer("unread_replies").default(0);
             table.integer("unread_mentions").default(0);
             table.boolean("is_pinned").default(false);
             table.timestamp("archived_at").nullable();
@@ -26,7 +27,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.check("chat_members_notify_check", col("notify").is_in(["all", "mentions", "none"]));
             table.check(
                 "chat_members_unread_check",
-                col("unread_mentions").ge(0) & col("unread_mentions").le(col("unread_count")),
+                col("unread_count").ge(0)
+                    & col("unread_replies").ge(0)
+                    & col("unread_mentions").ge(0)
+                    & col("unread_mentions").le(col("unread_count") + col("unread_replies")),
             );
 
             table.unique(["conversation_id", "member_kind", "member_id"]);

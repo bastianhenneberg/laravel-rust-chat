@@ -37,7 +37,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.index(["conversation_id", "thread_root_id", "id"]);
             table.index(["conversation_id", "id"]);
             table.index(["thread_root_id", "id"]);
-            table.unique(["conversation_id", "author_kind", "author_id", "client_ref"]);
+            table
+                .unique(["conversation_id", "author_kind", "author_id", "client_ref"])
+                .name("chat_messages_client_ref_unique");
         })
         .await
 }
