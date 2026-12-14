@@ -114,11 +114,17 @@ impl User {
 }
 
 impl ChatUser for User {
-    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(self
-            .abilities
+    /// Reads the account's rights from the database, as an application's permissions do: a change that reads them
+    /// in its transaction before it locks shows up in the tests of changes at the same time.
+    async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
+        let abilities: Option<String> = db::table("users")
+            .filter(col("id").eq(self.id))
+            .value("abilities")
+            .await?;
+        Ok(abilities
+            .unwrap_or_default()
             .split(',')
-            .any(|granted| granted == format!("{ability:?}"))))
+            .any(|granted| granted == format!("{ability:?}")))
     }
 
     async fn account(id: i64) -> laravel::Result<Option<Self>> {

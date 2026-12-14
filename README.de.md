@@ -176,7 +176,9 @@ Jedes Werkzeug fragt in dieser Reihenfolge, bevor es den Rest seiner Argumente l
 (`Use`) und tun darf, was das Werkzeug tut (`CreateGroups`, `CreateChannels`), und ob er Mitglied der Unterhaltung ist,
 die es nennt; eine Nachricht oder eine Datei wird mit ihrer Unterhaltung genannt. Wer nicht darf, hört „das darfst du
 nicht“, wer kein Mitglied ist, „nicht gefunden“. Ein Werkzeug, das etwas ändert, sperrt seine Unterhaltung als Erstes
-in seiner Transaktion, damit es wie die Routen auf eine andere Änderung an ihr wartet.
+in seiner Transaktion, bevor die Anwendung etwas gefragt wird, damit es wie die Routen auf eine andere Änderung an ihr
+wartet; wer eine direkte Unterhaltung oder den Kanal eines Kontexts öffnet, wartet zuerst, wie jedes Öffnen, bis er an
+der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änderung-einhält).
 
 | Werkzeuge | Was sie tun |
 |---|---|
@@ -184,7 +186,7 @@ in seiner Transaktion, damit es wie die Routen auf eine andere Änderung an ihr 
 | `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Unterhaltungen und der eigene Platz darin |
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Nachrichten; ein `client_ref` lässt erneutes Senden die Nachricht finden |
 | `chat_message_append` | Hängt Text an die eigene Nachricht in den ersten zwei Minuten nach dem Senden, für eine Antwort, die gestreamt wird: Jeder Teil erreicht die Mitglieder sofort als `MessageAppended` und zählt als eine ungelesene Nachricht |
-| `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt |
+| `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt, solange der Inhaber den Chat noch nutzen darf (`Use`) und Mitglied ist |
 | `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert; beim Senden muss er noch Mitglied sein und den Chat nutzen dürfen (`Use`), und `<@all>` und Sprache brauchen das Recht beim Ausstellen und beim Senden; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
 
 Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert und brauchen keine Sitzung, und wer
@@ -286,6 +288,10 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
   schreibt; zwei Änderungen einer Unterhaltung warten aufeinander, und eine Ablehnung kommt, bevor etwas geschrieben
   ist. Auf SQLite, das keine Zeilensperren kennt, nimmt ein Schreiben, das nichts ändert, zuerst die Sperre der
   Datenbank.
+- Wer eine direkte Unterhaltung oder den Kanal eines Kontexts öffnet, die es vielleicht noch nicht gibt, sperrt zuerst
+  die eine Zeile von `chat_locks`, dann die Unterhaltung, wenn es sie gibt: Öffnungen kommen nacheinander an die
+  Reihe, und eine findet, was die vorige geöffnet hat. Eine Sperre auf einen Schlüssel, den es nicht gibt, sperrte
+  auf MySQL und MariaDB eine Lücke des Index, und zwei Öffnungen benachbarter Schlüssel warteten dann aufeinander.
 - Wer kein Mitglied ist, bekommt `404`; so bleibt verborgen, dass es die Unterhaltung gibt. Ein Mitglied, das etwas
   nicht darf, bekommt `Refused` (`403`): nur ein Besitzer ändert die Mitglieder, nur der Verfasser ändert oder löscht
   eine Nachricht. Eingaben, die nicht passen, ergeben einen Validierungsfehler (`422`) unter ihrem Feld, dessen

@@ -168,8 +168,10 @@ impl ChatUser for User {
 Each tool asks, in this order, before it reads the rest of its arguments: whether the holder may `Use` the chat and do
 what the tool does (`CreateGroups`, `CreateChannels`), and whether they are a member of the conversation it names; a
 message or a file is named together with its conversation. Who may not hears "you may not do that", who isn't a member
-"not found". A tool that changes something locks its conversation as the first thing its transaction does, so that
-it waits for another change of it as the routes do.
+"not found". A tool that changes something locks its conversation as the first thing its transaction does, before
+the application is asked anything, so that it waits for another change of it as the routes do; opening a direct
+conversation or a context's channel first takes its turn as every opening does, see
+[Rules every change keeps](#rules-every-change-keeps).
 
 | Tools | What they do |
 |---|---|
@@ -177,7 +179,7 @@ it waits for another change of it as the routes do.
 | `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Conversations and the holder's place in them |
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Messages; a `client_ref` makes sending again find the message |
 | `chat_message_append` | Adds text to the end of the holder's own message in the first two minutes after it was sent, for an answer that is streamed: each part reaches the members at once as `MessageAppended`, and counts as one unread message |
-| `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes |
+| `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes, while the holder may still `Use` the chat and is a member |
 | `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation; when it is used, the holder must still be a member who may `Use` the chat, and `<@all>` and voice need the right both when it was given and when it is used; posting to it again answers with the message it sent |
 
 A file never passes through MCP itself: its addresses are signed for one member and need no session, and a member who
@@ -274,6 +276,10 @@ full-text index; SQLite finds each word as part of a word.
   transaction that locks the conversation's row first, then reads, checks and writes; two changes of one conversation
   wait for each other, and a refusal comes before anything is written. On SQLite, which has no row locks, a write that
   changes nothing takes the database's lock first.
+- Opening a direct conversation or the channel of a context, which may not be there yet, first locks the one row of
+  `chat_locks`, then the conversation if it is there: openings take turns, and one finds what the one before it
+  opened. A lock of a key that isn't there would lock a gap of the index on MySQL and MariaDB, where two openings of
+  neighboring keys would then wait for each other.
 - Who isn't a member gets `404`, so a conversation's existence stays hidden. A member who may not do something gets
   `Refused` (`403`): only an owner changes the members, only its author changes or deletes a message. Input that
   doesn't pass answers with a validation error (`422`) under its field, its message one of `MESSAGES`, under the name

@@ -26,7 +26,7 @@ use crate::http::conversations::{self, ReadInput};
 use crate::http::messages::{self as routes, OlderQuery, Outgoing, PageQuery, reaction_of};
 use crate::http::parsed;
 use crate::http::signed::{address_for, upload_address};
-use crate::locking::{lock_ahead, lock_on_sqlite, membership};
+use crate::locking::{Opening, direct_key, lock_ahead, lock_on_sqlite, locked_for_opening, membership};
 use crate::messages::{
     TOOL_ATTACHMENT_GET, TOOL_ATTACHMENT_UPLOAD_URL, TOOL_BOOKMARK, TOOL_BOOKMARKS_LIST, TOOL_CHANNEL_JOIN,
     TOOL_CHANNEL_OPEN, TOOL_CONVERSATION_GET, TOOL_CONVERSATIONS_LIST, TOOL_DIRECT_OPEN, TOOL_DRAFT_SAVE,
@@ -37,7 +37,7 @@ use crate::messages::{
 };
 use crate::refused::refused;
 use crate::rows::MessageRow;
-use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, Member, MessageId, ONLY_THE_AUTHOR, Role};
+use crate::{AttachmentId, ChatAbility, ChatUser, Context, ConversationId, Member, MessageId, ONLY_THE_AUTHOR, Role};
 
 /// A holder of MCP tokens who may be someone the chat asks: the application's account behind a token, a person or an
 /// AI agent.
@@ -62,7 +62,8 @@ use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, Member, Message
 /// An AI agent is an account of its own, such as a service account, whose [`ChatUser::member`] is
 /// [`Member::Agent`]: it writes as itself, with the rights the application gives it.
 pub trait ChatHolder: McpHolder {
-    /// The application's account, which the chat asks what it may do.
+    /// The application's account, which the chat asks what it may do: the type of `routes::<User>`, whose signed
+    /// routes open the addresses of files the tools hand out.
     type User: ChatUser;
 
     /// The account behind the token; none for a holder the chat doesn't know, whom the tools answer "you may not do
@@ -473,13 +474,16 @@ impl Action {
     /// Locks what it changes first, then asks for the rights, then for the membership, then reads the arguments, then
     /// does what the route does.
     async fn run<H: ChatHolder>(self, holder: &H, input: Value) -> laravel::Result<Value> {
+        let user = holder.chat_user().or_abort(403)?;
         if self.effect() != Effect::Reads {
-            match conversation_named(&input) {
-                Some(conversation) => lock_ahead(conversation).await?,
-                None => lock_on_sqlite(ConversationId::new(0)).await?,
+            if let Some(opening) = self.opening(user.member(), &input) {
+                locked_for_opening(&opening).await?;
+            } else if let Some(conversation) = conversation_named(&input) {
+                lock_ahead(conversation).await?;
+            } else {
+                lock_on_sqlite(ConversationId::new(0)).await?;
             }
         }
-        let user = holder.chat_user().or_abort(403)?;
         let may = user.may(ChatAbility::Use).await?
             && (self.ability() == ChatAbility::Use || user.may(self.ability()).await?);
         laravel::abort_unless(may, 403)?;
@@ -506,9 +510,26 @@ impl Action {
             Names::Attachment => {
                 let AttachmentKey { attachment } = key(&input).await?;
                 attachment_in(conversation, attachment).await?;
-                answer(&Download::of(attachment, member).await?)
+                answer(&Download::of(attachment, user).await?)
             }
             Names::Conversation | Names::Nothing => self.in_conversation(user, conversation, own.role, input).await,
+        }
+    }
+
+    /// The direct conversation or the context's channel the tool opens, as its arguments name it, read without
+    /// checking them: arguments that name none are refused later.
+    fn opening(self, member: Member, input: &Value) -> Option<Opening> {
+        match self {
+            Self::DirectOpen => {
+                let other = input.get("member")?.as_str()?.parse::<Member>().ok()?;
+                (other != member).then(|| Opening::Direct(direct_key(member, other)))
+            }
+            Self::ChannelOpen => {
+                let kind = input.get("context_kind")?.as_str()?;
+                let id = input.get("context_id")?.as_i64()?;
+                Context::new(kind, id).ok().map(Opening::Context)
+            }
+            _ => None,
         }
     }
 
@@ -801,11 +822,11 @@ struct Download {
 }
 
 impl Download {
-    /// The file `id` with the address that hands it out to `member` for the next five minutes.
-    async fn of(id: AttachmentId, member: Member) -> laravel::Result<Self> {
+    /// The file `id` with the address that hands it out to `user` for the next five minutes.
+    async fn of(id: AttachmentId, user: &impl ChatUser) -> laravel::Result<Self> {
         Ok(Self {
-            attachment: crate::attachment(id, member).await?,
-            url: address_for(id, member)?,
+            attachment: crate::attachment(id, user.member()).await?,
+            url: address_for(id, user)?,
             expires_in_seconds: SIGNED_FOR_MINUTES * 60,
         })
     }

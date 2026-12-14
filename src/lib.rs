@@ -127,8 +127,8 @@ const TYPING_PER_MINUTE: u32 = 30;
 ///
 /// Each route is for signed-in accounts that [may use](ChatAbility::Use) the chat, and for members of the conversation
 /// it names: everyone else hears `404`, as for a conversation that isn't there. With the feature `mcp`, two routes are
-/// for clients without a session, and open only with the signed address the chat's MCP tools hand out for one member
-/// and five minutes: `/files/{attachment}/{member}` hands out a file, `/uploads/{conversation}/{account}` sends a
+/// for clients without a session, and open only with the signed address the chat's MCP tools hand out for one account
+/// and five minutes: `/files/{attachment}/{account}` hands out a file, `/uploads/{conversation}/{account}` sends a
 /// message with files.
 pub fn routes<U: ChatUser>(route: &mut Router) {
     use ChatAbility::{CreateChannels, CreateGroups, Use};
@@ -196,7 +196,7 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
         .middleware(ValidateSignature)
         .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
         .group(|route| {
-            route.get("/files/{attachment}/{member}", http::signed::file_for_member);
+            route.get("/files/{attachment}/{account}", http::signed::file_for_account::<U>);
             route
                 .post("/uploads/{conversation}/{account}", http::signed::store_upload::<U>)
                 .middleware(LimitBody::bytes(http::BODY_LIMIT))

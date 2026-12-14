@@ -10,7 +10,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 
 use crate::rows::{ConversationRow, MemberRow};
-use crate::{ConversationId, Member, MessageId};
+use crate::{Context, ConversationId, Member, MessageId};
 
 /// How often a change runs again when the database cancels its transaction for another one, such as MySQL for a
 /// deadlock, or SQLite when its busy timeout runs out.
@@ -91,6 +91,48 @@ pub(crate) async fn lock_ahead(id: ConversationId) -> laravel::Result<()> {
         .lock_for_update()
         .first::<ConversationRow>()
         .await?;
+    Ok(())
+}
+
+/// What is opened when the conversation it opens may not be there yet: the direct conversation of a pair, or the
+/// channel of a context.
+pub(crate) enum Opening {
+    /// The direct conversation with this `direct_key`, see [`direct_key`].
+    Direct(String),
+    /// The channel of this context.
+    Context(Context),
+}
+
+/// The key that makes the direct conversation of `one` and `other` unique, whoever opens it.
+pub(crate) fn direct_key(one: Member, other: Member) -> String {
+    let (lower, higher) = if one < other { (one, other) } else { (other, one) };
+    format!("{lower}/{higher}")
+}
+
+/// Locks the row `opening` of `chat_locks`, then the conversation `opening` opens when it is there, as the first
+/// things a transaction does.
+///
+/// A conversation that isn't there yet has no row to lock, and a lock of its key in an index would lock the gap
+/// around it on MySQL and MariaDB, where two openings of neighboring keys then wait for each other. Every opening
+/// therefore takes its turn on one row that is always there: an opening is short, and only openings wait for it. The
+/// conversation is then locked before the change reads anything, so that MySQL's and MariaDB's transaction sees what
+/// the opening before it left, also in a transaction the change didn't open, such as an MCP tool's.
+pub(crate) async fn locked_for_opening(opening: &Opening) -> laravel::Result<()> {
+    lock_on_sqlite(ConversationId::new(0)).await?;
+    let lock: Option<String> = db::table("chat_locks")
+        .filter(col("name").eq("opening"))
+        .lock_for_update()
+        .value("name")
+        .await?;
+    lock.ok_or_else(|| laravel::Error::msg("the table `chat_locks` has no row `opening`: run the chat's migrations"))?;
+    let conversation = db::table("chat_conversations");
+    let conversation = match opening {
+        Opening::Direct(key) => conversation.filter(col("direct_key").eq(key.as_str())),
+        Opening::Context(context) => conversation
+            .filter(col("context_kind").eq(context.kind()))
+            .filter(col("context_id").eq(context.id())),
+    };
+    conversation.lock_for_update().first::<ConversationRow>().await?;
     Ok(())
 }
 

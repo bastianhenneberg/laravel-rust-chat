@@ -194,13 +194,9 @@ fn pace(app: &Application, calls: &mut u32) {
     }
 }
 
-/// `url` with the member it was signed for changed from `from` to `to`.
+/// `url` with the account it was signed for changed from `from` to `to`.
 fn forged(url: &str, from: &User, to: &User) -> String {
-    let (from, to) = (from.member().to_string(), to.member().to_string());
-    let encoded = |member: &str| member.replace(':', "%3A");
-    let changed = url
-        .replace(&format!("/{from}?"), &format!("/{to}?"))
-        .replace(&format!("/{}?", encoded(&from)), &format!("/{}?", encoded(&to)));
+    let changed = url.replace(&format!("/{}?", from.id), &format!("/{}?", to.id));
     assert_ne!(changed, url, "{url}");
     changed
 }
@@ -581,6 +577,15 @@ async fn a_file_is_handed_out_through_its_address_to_a_member_only(app: Applicat
     downloaded.assert_ok();
     assert_eq!(downloaded.text(), "%PDF");
     forged.assert_forbidden();
+    let may_do = |abilities: &'static str| {
+        db::table("users")
+            .filter(col("id").eq(grace.id))
+            .update(laravel::db::values! { abilities: abilities })
+    };
+    may_do("").await?;
+    app.get(&url).await.assert_forbidden();
+    may_do("Use").await?;
+    app.get(&url).await.assert_ok();
     laravel_rust_chat::remove_member(chat.conversation, ada.member(), grace.member()).await?;
     app.get(&url).await.assert_not_found();
     app.travel(301.seconds());

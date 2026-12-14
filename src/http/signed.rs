@@ -1,7 +1,12 @@
 //! The addresses the chat's MCP tools hand out to a client without a session: a file to download, and a message with
-//! files to send. Each is signed for one member and lasts five minutes; the signature alone opens it, and its member
-//! must still be a member of the conversation. An upload address sends one message, as its account may when it is
-//! used: posting to it again answers with the message it sent.
+//! files to send. Each is signed for one account and lasts five minutes; the signature alone opens it, and when it is
+//! used, the account must still be allowed to use the chat and be a member of the conversation. An upload address
+//! sends one message: posting to it again answers with the message it sent.
+//!
+//! The routes are those of `routes::<U>`, and an address is signed for the routes of [`ChatHolder::User`]: when the
+//! two types differ, no address is found, and the tool fails with an error that says so.
+//!
+//! [`ChatHolder::User`]: crate::mcp::ChatHolder::User
 
 use laravel::prelude::*;
 use laravel::url;
@@ -12,20 +17,36 @@ use super::member_of;
 use super::messages::{NewMessageInput, Outgoing, answered, sent};
 use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, Member};
 
-/// The address of the attachment `id` for `member`, which the signature alone opens for five minutes.
-pub(crate) fn address_for(id: AttachmentId, member: Member) -> laravel::Result<String> {
+/// The address of the attachment `id` for `user`, which the signature alone opens for five minutes.
+pub(crate) fn address_for<U: ChatUser>(id: AttachmentId, user: &U) -> laravel::Result<String> {
     url::temporary_signed_route(
-        file_for_member,
+        file_for_account::<U>,
         SIGNED_FOR_MINUTES.minutes(),
-        [("attachment", id.get().to_string()), ("member", member.to_string())],
+        [
+            ("attachment", id.get().to_string()),
+            ("account", user.auth_id().to_string()),
+        ],
     )
+    .map_err(|error| not_routed::<U>(&error))
 }
 
-/// `GET /files/{attachment}/{member}`, signed: the file, for the member it was signed for while they are still a
-/// member, without a session.
-pub(crate) async fn file_for_member(Params((id, member)): Params<(AttachmentId, String)>) -> laravel::Result<Response> {
-    let member = member.parse::<Member>().ok().or_abort(404)?;
-    handed_out(id, member).await
+/// The error of an address the routes of `U` don't have: `routes::<U>` registers them for another account type.
+fn not_routed<U>(error: &laravel::Error) -> laravel::Error {
+    let account = std::any::type_name::<U>();
+    laravel::Error::msg(format!(
+        "the chat's signed routes aren't those of `{account}`: register `laravel_rust_chat::routes::<{account}>`, the \
+         type `ChatHolder::User` names ({error})"
+    ))
+}
+
+/// `GET /files/{attachment}/{account}`, signed: the file, for the account it was signed for while it may use the chat
+/// and is a member of the file's conversation, asked when the address is used, without a session.
+pub(crate) async fn file_for_account<U: ChatUser>(
+    Params((id, account)): Params<(AttachmentId, i64)>,
+) -> laravel::Result<Response> {
+    let user = U::account(account).await?.or_abort(404)?;
+    laravel::abort_unless(user.may(ChatAbility::Use).await?, 403)?;
+    handed_out(id, user.member()).await
 }
 
 /// What a signed upload address lets its account do besides sending text and files, as the application answered when
@@ -79,6 +100,7 @@ pub(crate) async fn upload_address<U: ChatUser>(id: ConversationId, user: &U) ->
             ("everyone", could(user.may(ChatAbility::MentionEveryone).await?)),
         ],
     )
+    .map_err(|error| not_routed::<U>(&error))
 }
 
 /// `POST /uploads/{conversation}/{account}`, signed: sends a message with files as the account the address names, as

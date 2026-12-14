@@ -403,3 +403,209 @@ async fn an_mcp_message_sent_twice_at_the_same_time_is_sent_once(app: Applicatio
     );
     Ok(())
 }
+
+/// Opening the channel of a context or a direct conversation at the same time, over MCP and over the routes, with an
+/// application that reads its rights from the database as a real one does: no opening fails, and there is one
+/// conversation with each member once.
+#[cfg(feature = "mcp")]
+mod opening {
+    use laravel::broadcast;
+    use laravel::db::{self, col};
+    use laravel::testing::prelude::*;
+    use laravel_rust_chat::{ChatUser, Context, NewChannel, NewMessage, open_channel, open_direct, send};
+    use serde_json::{Value, json};
+
+    use super::ROUNDS;
+    use crate::common::{self, body, count};
+    use crate::web::mcp::{done, token};
+    use crate::web::{OPEN_PROJECT, User};
+
+    /// The arguments that open the channel of the project everyone takes part in.
+    fn the_project() -> Value {
+        json!({ "context_kind": "project", "context_id": OPEN_PROJECT })
+    }
+
+    /// The conversation a route opened.
+    async fn opened(app: &Application, path: &str, user: &User, arguments: Value) -> Value {
+        let response = crate::web::send(app, "POST", path, Some(user), Some(arguments)).await;
+        response.assert_successful();
+        response.json()["id"].take()
+    }
+
+    /// How many times `user` is a member of the conversation `id`.
+    async fn places(id: &Value, user: &User) -> laravel::Result<u64> {
+        db::table("chat_members")
+            .filter(col("conversation_id").eq(id.as_i64().unwrap_or_default()))
+            .filter(col("member_kind").eq("person"))
+            .filter(col("member_id").eq(user.id))
+            .count()
+            .await
+    }
+
+    #[laravel::test(app = crate::web::mcp::mcp_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_channel_that_is_there_is_joined_twice_at_the_same_time(app: Application) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let _broadcasts = broadcast::fake();
+        let ada = User::admin("Ada").await?;
+        let channel = open_channel(ada.member(), NewChannel::of(Context::new("project", OPEN_PROJECT)?)).await?;
+
+        for round in 0..ROUNDS {
+            let agent = User::admin(&format!("Agent {round}")).await?;
+            let person = User::admin(&format!("Person {round}")).await?;
+            let (one, two) = (token(&agent).await?, token(&agent).await?);
+            let (first, second, third, fourth) = tokio::join!(
+                done(&app, &one, "chat_channel_open", the_project()),
+                done(&app, &two, "chat_channel_open", the_project()),
+                opened(&app, "/chat/channels", &person, the_project()),
+                opened(&app, "/chat/channels", &person, the_project()),
+            );
+            for id in [&first["id"], &second["id"], &third, &fourth] {
+                assert_eq!(*id, json!(channel.id), "round {round}");
+            }
+            assert_eq!(places(&third, &agent).await?, 1, "round {round}");
+            assert_eq!(places(&third, &person).await?, 1, "round {round}");
+        }
+        assert_eq!(count("chat_conversations").await?, 1);
+        Ok(())
+    }
+
+    #[laravel::test(app = crate::web::mcp::mcp_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_new_channel_is_opened_by_two_at_the_same_time(app: Application) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let _broadcasts = broadcast::fake();
+
+        for round in 0..ROUNDS {
+            for over_mcp in [true, false] {
+                db::table("chat_members").delete().await?;
+                db::table("chat_conversations").delete().await?;
+                let ada = User::admin(&format!("Ada {round} {over_mcp}")).await?;
+                let grace = User::admin(&format!("Grace {round} {over_mcp}")).await?;
+                let (first, second) = if over_mcp {
+                    let (ada_token, grace_token) = (token(&ada).await?, token(&grace).await?);
+                    let (mut first, mut second) = tokio::join!(
+                        done(&app, &ada_token, "chat_channel_open", the_project()),
+                        done(&app, &grace_token, "chat_channel_open", the_project()),
+                    );
+                    (first["id"].take(), second["id"].take())
+                } else {
+                    tokio::join!(
+                        opened(&app, "/chat/channels", &ada, the_project()),
+                        opened(&app, "/chat/channels", &grace, the_project()),
+                    )
+                };
+                assert_eq!(first, second, "round {round}, over MCP: {over_mcp}");
+                assert_eq!(count("chat_conversations").await?, 1);
+                assert_eq!(places(&first, &ada).await? + places(&first, &grace).await?, 2);
+            }
+        }
+        Ok(())
+    }
+
+    #[laravel::test(app = crate::web::mcp::mcp_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_new_direct_conversation_is_opened_by_both_at_the_same_time(app: Application) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let _broadcasts = broadcast::fake();
+
+        for round in 0..ROUNDS {
+            let ada = User::admin(&format!("Ada {round}")).await?;
+            let grace = User::admin(&format!("Grace {round}")).await?;
+            let (ada_token, grace_token) = (token(&ada).await?, token(&grace).await?);
+            let (mut over_mcp, mut back) = tokio::join!(
+                done(
+                    &app,
+                    &ada_token,
+                    "chat_direct_open",
+                    json!({ "member": grace.member().to_string() })
+                ),
+                done(
+                    &app,
+                    &grace_token,
+                    "chat_direct_open",
+                    json!({ "member": ada.member().to_string() })
+                ),
+            );
+            assert_eq!(over_mcp["id"], back["id"], "round {round}");
+            let first = over_mcp["id"].take();
+            assert_eq!(places(&first, &ada).await? + places(&first, &grace).await?, 2);
+            back.take();
+
+            let linus = User::admin(&format!("Linus {round}")).await?;
+            let ken = User::admin(&format!("Ken {round}")).await?;
+            let (one, other) = tokio::join!(
+                opened(
+                    &app,
+                    "/chat/directs",
+                    &linus,
+                    json!({ "member": ken.member().to_string() })
+                ),
+                opened(
+                    &app,
+                    "/chat/directs",
+                    &ken,
+                    json!({ "member": linus.member().to_string() })
+                ),
+            );
+            assert_eq!(one, other, "round {round}");
+        }
+        assert_eq!(
+            count("chat_conversations").await?,
+            u64::try_from(ROUNDS * 2).unwrap_or_default()
+        );
+        Ok(())
+    }
+
+    /// While a message is sent in it, which changes the conversation's row.
+    #[laravel::test(app = crate::web::mcp::mcp_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_direct_conversation_that_is_there_is_opened_while_a_message_is_sent(
+        app: Application,
+    ) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let _broadcasts = broadcast::fake();
+        let ada = User::admin("Ada").await?;
+        let grace = User::admin("Grace").await?;
+        let direct = open_direct(ada.member(), grace.member()).await?;
+        let (ada_token, grace_token) = (token(&ada).await?, token(&grace).await?);
+
+        for round in 0..ROUNDS {
+            let (mut over_mcp, mut back, over_the_route, sent) = tokio::join!(
+                done(
+                    &app,
+                    &ada_token,
+                    "chat_direct_open",
+                    json!({ "member": grace.member().to_string() })
+                ),
+                done(
+                    &app,
+                    &grace_token,
+                    "chat_direct_open",
+                    json!({ "member": ada.member().to_string() })
+                ),
+                opened(
+                    &app,
+                    "/chat/directs",
+                    &ada,
+                    json!({ "member": grace.member().to_string() })
+                ),
+                send(direct.id, grace.member(), NewMessage::text(body("Hello"))),
+            );
+            sent?;
+            for id in [over_mcp["id"].take(), back["id"].take(), over_the_route] {
+                assert_eq!(id, json!(direct.id), "round {round}");
+            }
+            if round % 20 == 19 {
+                app.travel(61.seconds());
+            }
+        }
+        assert_eq!(count("chat_conversations").await?, 1);
+        assert_eq!(count("chat_messages").await?, u64::try_from(ROUNDS).unwrap_or_default());
+        Ok(())
+    }
+}

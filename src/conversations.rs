@@ -6,7 +6,9 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::events::MembersChanged;
-use crate::locking::{ATTEMPTS, lock_on_sqlite, locked, membership, now, recipients};
+use crate::locking::{
+    ATTEMPTS, Opening, direct_key, lock_on_sqlite, locked, locked_for_opening, membership, now, recipients,
+};
 use crate::member::any_of;
 use crate::messages::{DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, ONLY_OWNERS, TOO_MANY_MEMBERS};
 use crate::refused::{invalid, refused};
@@ -123,10 +125,10 @@ pub async fn open_direct(one: Member, other: Member) -> laravel::Result<Conversa
         return Err(invalid("member", DIRECT_WITH_ONESELF));
     }
     let (lower, higher) = if one < other { (one, other) } else { (other, one) };
-    let direct_key = format!("{lower}/{higher}");
+    let direct_key = direct_key(one, other);
 
-    db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        lock_on_sqlite(ConversationId::new(0)).await?;
+    db::transaction_with_attempts(ATTEMPTS, async |_| {
+        locked_for_opening(&Opening::Direct(direct_key.clone())).await?;
         let now = now()?;
         let inserted = db::table("chat_conversations")
             .insert_or_ignore(
@@ -195,7 +197,10 @@ pub async fn create_group(owner: Member, group: NewGroup) -> laravel::Result<Con
 pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result<Conversation> {
     let members = others(owner, &channel.members)?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        lock_on_sqlite(ConversationId::new(0)).await?;
+        match &channel.context {
+            Some(context) => locked_for_opening(&Opening::Context(context.clone())).await?,
+            None => lock_on_sqlite(ConversationId::new(0)).await?,
+        }
         let now = now()?;
         let mut row = conversation_row(ConversationKind::Channel, channel.context.as_ref(), now);
         if let Some(title) = &channel.title {

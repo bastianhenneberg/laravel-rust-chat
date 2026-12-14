@@ -81,7 +81,8 @@ pub fn recording() -> Arc<Mutex<Vec<(Driver, String)>>> {
     statements
 }
 
-/// The statements that read or write, without those of the transaction itself.
+/// The statements that read or write, without those of the transaction itself and without the application's own
+/// reads of what an account may do (`ChatUser::may`), which a measurement of the chat leaves out.
 pub fn queries(statements: &Arc<Mutex<Vec<(Driver, String)>>>) -> Vec<String> {
     statements
         .lock()
@@ -93,6 +94,7 @@ pub fn queries(statements: &Arc<Mutex<Vec<(Driver, String)>>>) -> Vec<String> {
                 .iter()
                 .any(|verb| sql.starts_with(verb))
         })
+        .filter(|sql| !sql.starts_with("select `abilities`") && !sql.starts_with("select \"abilities\""))
         .collect()
 }
 
