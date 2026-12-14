@@ -8,14 +8,14 @@ use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 use serde::Serialize;
 
-use super::{Profiled, application, member_of, parsed};
+use super::{Actor, Profiled, application, member_of, parsed};
 use crate::events::Typing;
 use crate::locking::{membership, recipients};
 use crate::messages::{CHANNEL_NEEDS_TITLE, CONTEXT_KIND_INVALID};
 use crate::refused::invalid;
 use crate::{
-    ChatAbility, ChatUser, Context, ContextLink, ConversationId, Draft, Listed, Member, MessageId, NewChannel,
-    NewGroup, Notify, Preferences, Present, Role, Shelf, Title,
+    ChatAbility, ChatUser, Context, ContextLink, Conversation, ConversationId, Draft, Listed, Member, Membership,
+    MessageId, NewChannel, NewGroup, Notify, Preferences, Present, Role, Shelf, Title,
 };
 
 /// Which page of the list: the archive or not, and after which conversation.
@@ -35,6 +35,11 @@ pub(crate) async fn index<U: ChatUser>(
     user: Authenticated<U>,
     Query(asked): Query<ListQuery>,
 ) -> laravel::Result<Json<Vec<Listed>>> {
+    Ok(Json(listed(user.member(), asked).await?))
+}
+
+/// The page of `member`'s conversations that `asked` names.
+pub(crate) async fn listed(member: Member, asked: ListQuery) -> laravel::Result<Vec<Listed>> {
     let mut shelf = if asked.archive {
         Shelf::archive()
     } else {
@@ -43,7 +48,7 @@ pub(crate) async fn index<U: ChatUser>(
     if let (Some(id), Some(at)) = (asked.after, asked.after_activity) {
         shelf = shelf.after_activity(at, id);
     }
-    Ok(Json(crate::conversations_of(user.member(), shelf).await?))
+    crate::conversations_of(member, shelf).await
 }
 
 /// Whom to write to.
@@ -56,14 +61,14 @@ pub(crate) struct DirectInput {
 
 /// `POST /directs`: the direct conversation of the user and another member, opened if it isn't there yet.
 pub(crate) async fn store_direct<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
-    let DirectInput { member } = request.parse()?;
-    let other = parsed("member", member.parse::<Member>())?;
-    application()
-        .await?
-        .check_reachable("member", user.member(), &[other])
-        .await?;
-    let conversation = crate::open_direct(user.member(), other).await?;
-    Ok(Json(conversation).into_response())
+    Ok(Json(opened_direct(user.member(), request.parse()?).await?).into_response())
+}
+
+/// The direct conversation of `member` and the one `input` names, opened if it isn't there yet.
+pub(crate) async fn opened_direct(member: Member, input: DirectInput) -> laravel::Result<Conversation> {
+    let other = parsed("member", input.member.parse::<Member>())?;
+    application().await?.check_reachable("member", member, &[other]).await?;
+    crate::open_direct(member, other).await
 }
 
 /// A group or a channel to create.
@@ -96,35 +101,41 @@ impl NewConversationInput {
 
 /// `POST /groups`: a new group the user owns.
 pub(crate) async fn store_group<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
-    let input: NewConversationInput = request.parse()?;
+    Ok(Created(created_group(user.member(), request.parse()?).await?).into_response())
+}
+
+/// A new group `owner` owns, as `input` describes it.
+pub(crate) async fn created_group(owner: Member, input: NewConversationInput) -> laravel::Result<Conversation> {
     let members = input.members()?;
-    application()
-        .await?
-        .check_reachable("members", user.member(), &members)
-        .await?;
+    application().await?.check_reachable("members", owner, &members).await?;
     let mut group = NewGroup::new().with_members(members);
     if let Some(title) = title_of(input.title.as_deref())? {
         group = group.titled(title);
     }
-    Ok(Created(crate::create_group(user.member(), group).await?).into_response())
+    crate::create_group(owner, group).await
 }
 
 /// `POST /channels`: a new channel the user owns, or the channel of a context, which the user joins when it is there
 /// already. The application says whether they may, and who besides them takes part in the context.
 pub(crate) async fn store_channel<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
-    let input: NewConversationInput = request.parse()?;
+    Ok(Created(opened_channel(user.member(), request.parse()?).await?).into_response())
+}
+
+/// A new channel `owner` owns, or the channel of the context `input` names, which `owner` joins when it is there
+/// already.
+pub(crate) async fn opened_channel(owner: Member, input: NewConversationInput) -> laravel::Result<Conversation> {
     let context = input.context()?;
     let application = application().await?;
     if let Some(context) = &context {
-        laravel::abort_unless(application.may_open(user.member(), context).await?, 403)?;
+        laravel::abort_unless(application.may_open(owner, context).await?, 403)?;
     }
     let mut members = input.members()?;
     let title = title_of(input.title.as_deref())?;
-    application.check_reachable("members", user.member(), &members).await?;
+    application.check_reachable("members", owner, &members).await?;
     let mut channel = match context {
         Some(context) => {
             members.extend(application.members_of(&context).await?);
-            members.retain(|member| *member != user.member());
+            members.retain(|member| *member != owner);
             NewChannel::of(context).or_join()
         }
         None => match title.clone() {
@@ -135,8 +146,7 @@ pub(crate) async fn store_channel<U: ChatUser>(user: Authenticated<U>, request: 
     if let Some(title) = title {
         channel = channel.with_title(title);
     }
-    let conversation = crate::open_channel(user.member(), channel.with_members(members)).await?;
-    Ok(Created(conversation).into_response())
+    crate::open_channel(owner, channel.with_members(members)).await
 }
 
 /// A conversation with its members' profiles, in the order they joined, and its context, as the application shows
@@ -155,7 +165,12 @@ pub(crate) async fn show<U: ChatUser>(
     user: Authenticated<U>,
     Params(id): Params<ConversationId>,
 ) -> laravel::Result<Json<Shown>> {
-    let present = crate::conversation(id, user.member()).await?;
+    Ok(Json(shown(id, user.member()).await?))
+}
+
+/// The conversation `id` as `viewer` sees it, with its members' profiles and its context.
+pub(crate) async fn shown(id: ConversationId, viewer: Member) -> laravel::Result<Shown> {
+    let present = crate::conversation(id, viewer).await?;
     let application = application().await?;
     let mut profiles = application.profiles(&present.members).await?;
     let profiles = present
@@ -170,11 +185,11 @@ pub(crate) async fn show<U: ChatUser>(
             .remove(context),
         None => None,
     };
-    Ok(Json(Shown {
+    Ok(Shown {
         present,
         profiles,
         context_link,
-    }))
+    })
 }
 
 /// `POST /conversations/{conversation}/join`: the user joins the channel of a context, when the application lets them
@@ -183,9 +198,15 @@ pub(crate) async fn join<U: ChatUser>(
     user: Authenticated<U>,
     Params(id): Params<ConversationId>,
 ) -> laravel::Result<Response> {
+    Ok(Json(joined(id, user.member()).await?).into_response())
+}
+
+/// `member` joins the channel of a context `id`, when the application lets them take part in the context; `404` for
+/// any other conversation.
+pub(crate) async fn joined(id: ConversationId, member: Member) -> laravel::Result<Conversation> {
     let context = crate::context_of(id).await?.or_abort(404)?;
-    laravel::abort_unless(application().await?.may_open(user.member(), &context).await?, 404)?;
-    Ok(Json(crate::join_channel(id, user.member()).await?).into_response())
+    laravel::abort_unless(application().await?.may_open(member, &context).await?, 404)?;
+    crate::join_channel(id, member).await
 }
 
 /// The user's settings for a conversation; what the request leaves out stays as it is.
@@ -208,7 +229,15 @@ pub(crate) async fn update_preferences<U: ChatUser>(
     request: Request,
 ) -> laravel::Result<Response> {
     member_of(id, user.member()).await?;
-    let input: PreferencesInput = request.parse()?;
+    Ok(Json(preferred(id, user.member(), request.parse()?).await?).into_response())
+}
+
+/// `member`'s settings for the conversation `id`, changed as `input` says.
+pub(crate) async fn preferred(
+    id: ConversationId,
+    member: Member,
+    input: PreferencesInput,
+) -> laravel::Result<Membership> {
     let mut preferences = Preferences::new();
     if let Some(notify) = input.notify.present().copied() {
         preferences = preferences.notify(notify);
@@ -228,7 +257,7 @@ pub(crate) async fn update_preferences<U: ChatUser>(
         Some(false) => preferences = preferences.unarchived(),
         None => {}
     }
-    Ok(Json(crate::set_preferences(id, user.member(), preferences).await?).into_response())
+    crate::set_preferences(id, member, preferences).await
 }
 
 /// What the user started writing.
@@ -245,9 +274,16 @@ pub(crate) async fn update_draft<U: ChatUser>(
     request: Request,
 ) -> laravel::Result<Response> {
     member_of(id, user.member()).await?;
-    let DraftInput { draft } = request.parse()?;
-    let draft = draft.map(|text| parsed("draft", Draft::parse(&text))).transpose()?;
-    Ok(Json(crate::save_draft(id, user.member(), draft).await?).into_response())
+    Ok(Json(drafted(id, user.member(), request.parse()?).await?).into_response())
+}
+
+/// Keeps the draft `input` holds as `member`'s in the conversation `id`.
+pub(crate) async fn drafted(id: ConversationId, member: Member, input: DraftInput) -> laravel::Result<()> {
+    let draft = input
+        .draft
+        .map(|text| parsed("draft", Draft::parse(&text)))
+        .transpose()?;
+    crate::save_draft(id, member, draft).await
 }
 
 /// Whom to add.
@@ -265,14 +301,15 @@ pub(crate) async fn store_members<U: ChatUser>(
     request: Request,
 ) -> laravel::Result<NoContent> {
     crate::conversations::may_add_members(id, user.member()).await?;
-    let MembersInput { members } = request.parse()?;
-    let members = members_of(&members)?;
-    application()
-        .await?
-        .check_reachable("members", user.member(), &members)
-        .await?;
-    crate::add_members(id, user.member(), members).await?;
+    added(id, user.member(), request.parse()?).await?;
     Ok(NoContent)
+}
+
+/// `owner` adds the members `input` names to the conversation `id`.
+pub(crate) async fn added(id: ConversationId, owner: Member, input: MembersInput) -> laravel::Result<()> {
+    let members = members_of(&input.members)?;
+    application().await?.check_reachable("members", owner, &members).await?;
+    crate::add_members(id, owner, members).await
 }
 
 /// `DELETE /conversations/{conversation}/members/{member}`: the user leaves, an owner takes a member out, or a
@@ -283,20 +320,25 @@ pub(crate) async fn destroy_member<U: ChatUser>(
 ) -> laravel::Result<NoContent> {
     let own = membership(id, user.member()).await?;
     let member = member.parse::<Member>().ok().or_abort(404)?;
-    let moderates = member != user.member() && own.role != Role::Owner && user.may(ChatAbility::Moderate).await?;
-    if moderates {
-        crate::remove_member_as_moderator(id, user.member(), member).await?;
-    } else {
-        crate::remove_member(id, user.member(), member).await?;
-    }
+    removed(id, &*user, own.role, member).await?;
     Ok(NoContent)
+}
+
+/// `actor`, a member of the conversation `id` as `role`, takes `member` out: themselves, as an owner, or as a moderator.
+pub(crate) async fn removed(id: ConversationId, actor: &impl Actor, role: Role, member: Member) -> laravel::Result<()> {
+    let moderates = member != actor.member() && role != Role::Owner && actor.may(ChatAbility::Moderate).await?;
+    if moderates {
+        crate::remove_member_as_moderator(id, actor.member(), member).await
+    } else {
+        crate::remove_member(id, actor.member(), member).await
+    }
 }
 
 /// Up to which message the user read.
 #[laravel::input]
 pub(crate) struct ReadInput {
     #[validate(required)]
-    up_to: MessageId,
+    pub(crate) up_to: MessageId,
 }
 
 /// `PUT /conversations/{conversation}/read`: marks the conversation read up to a message.
@@ -316,8 +358,13 @@ pub(crate) async fn store_typing<U: ChatUser>(
     user: Authenticated<U>,
     Params(id): Params<ConversationId>,
 ) -> laravel::Result<NoContent> {
-    let typing = user.member();
-    member_of(id, typing).await?;
+    member_of(id, user.member()).await?;
+    typed(id, user.member()).await?;
+    Ok(NoContent)
+}
+
+/// Tells the other members of the conversation `id` that `typing` is typing.
+pub(crate) async fn typed(id: ConversationId, typing: Member) -> laravel::Result<()> {
     let others = recipients(id)
         .await?
         .into_iter()
@@ -329,7 +376,7 @@ pub(crate) async fn store_typing<U: ChatUser>(
         recipients: others,
     })
     .await?;
-    Ok(NoContent)
+    Ok(())
 }
 
 /// `GET /conversations/{conversation}/pins`: the conversation's pinned messages.

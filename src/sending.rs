@@ -7,12 +7,13 @@ use laravel::time::Timestamp;
 
 use crate::attachment::is_recording;
 use crate::conversations::touch;
-use crate::events::{MessageDeleted, MessageEdited, MessageSent};
+use crate::events::{MessageAppended, MessageDeleted, MessageEdited, MessageSent};
+use crate::http::parsed;
 use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now, recipients};
 use crate::member::any_of;
 use crate::messages::{
-    MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID, VOICE_HAS_NO_TEXT,
-    VOICE_NEEDS_ONE_RECORDING,
+    APPEND_NEW_MENTION, APPEND_TOO_LATE, MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID,
+    VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING,
 };
 use crate::refused::{invalid, refused};
 use crate::rows::{MemberRow, MessageRow, attachments_of, loaded};
@@ -208,6 +209,76 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         }
         .dispatch()
         .await?;
+        Ok(message)
+    })
+    .await
+}
+
+/// How long after sending a message its author may still [`append`] to it: an answer written as it comes, not a
+/// later change, which [`edit`] makes and marks.
+pub const APPEND_WINDOW_SECONDS: i64 = 120;
+
+/// Adds `text` to the end of the message `id`, as its author `author`, while they are still writing it: an agent's
+/// answer, sent as it comes. Each member's page gets the whole text again as [`MessageAppended`].
+///
+/// `text` is joined to the text as stored, which ends without whitespace: a part starts with the space or line breaks
+/// that separate it from the text before. The message isn't marked as edited, and nobody has a further unread message
+/// or mention: a part may not mention anyone the message didn't mention when it was sent.
+///
+/// # Errors
+///
+/// - `404` when the message isn't there or was deleted, or `author` isn't a member of its conversation.
+/// - [`Refused`](crate::Refused) (`403`) when `author` didn't write it.
+/// - A validation error (`422`) under `message` when it was sent more than [`APPEND_WINDOW_SECONDS`] ago, and under
+///   `text` for a voice message, which has no text, for a new mention, or when the whole text isn't a message's
+///   [`Body`], such as one longer than [`MAX_BODY_CHARS`](crate::MAX_BODY_CHARS).
+/// - The database's error.
+pub async fn append(id: MessageId, author: Member, text: &str) -> laravel::Result<Message> {
+    let conversation = conversation_of(id).await?;
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let conversation = locked(conversation).await?;
+        membership(conversation.id, author).await?;
+        let before = own_message(id, author).await?;
+        if before.kind == MessageKind::Voice {
+            return Err(invalid("text", VOICE_HAS_NO_TEXT));
+        }
+        if before.created_at.diff_in_seconds(&now()?) > APPEND_WINDOW_SECONDS {
+            return Err(invalid("message", APPEND_TOO_LATE));
+        }
+        let so_far = before.body.as_ref().map_or("", Body::as_str);
+        let body = parsed("text", Body::parse(&format!("{so_far}{text}")))?;
+        if before.body.as_ref() == Some(&body) {
+            return Ok(loaded(vec![before]).await?.remove(0));
+        }
+        let mentioned_before = before.body.as_ref().map_or_default(Body::mentions);
+        let everyone_before = before.body.as_ref().is_some_and(Body::mentions_everyone);
+        let is_new_mention = body.mentions().iter().any(|member| !mentioned_before.contains(member))
+            || (body.mentions_everyone() && !everyone_before);
+        if is_new_mention {
+            return Err(invalid("text", APPEND_NEW_MENTION));
+        }
+
+        let mut message = loaded(vec![before]).await?.remove(0);
+        let words = search_text(
+            Some(&body),
+            message
+                .attachments
+                .iter()
+                .flat_map(|file| std::iter::once(file.name.as_str()).chain(file.transcript.as_deref())),
+        );
+        db::table("chat_messages")
+            .filter(col("id").eq(id))
+            .update(values! { body: &body, search_text: words })
+            .await?;
+        MessageAppended {
+            conversation_id: conversation.id,
+            message_id: id,
+            body: body.clone(),
+            recipients: recipients(conversation.id).await?,
+        }
+        .dispatch()
+        .await?;
+        message.body = Some(body);
         Ok(message)
     })
     .await

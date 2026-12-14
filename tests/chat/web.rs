@@ -19,20 +19,28 @@ use serde_json::Value;
 laravel::db::migrations!(fn migrations = "tests/migrations");
 
 pub fn configure() -> ApplicationBuilder {
+    configure_chat(chat()).refresh_database()
+}
+
+/// The chat as this application gives it: its directory, its projects, its announcer and its speech-to-text fake.
+pub fn chat() -> ChatServiceProvider {
+    ChatServiceProvider::new()
+        .directory(Directory)
+        .contexts(Projects)
+        .events(Announcer)
+        .transcribe_with(Whisper)
+}
+
+/// The application with `chat`, on the database as it is.
+pub fn configure_chat(chat: ChatServiceProvider) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_migrations(migrations())
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>().discover(env!("CARGO_CRATE_NAME"));
         })
-        .with_providers(|providers| {
-            providers.add(
-                ChatServiceProvider::new()
-                    .directory(Directory)
-                    .contexts(Projects)
-                    .events(Announcer)
-                    .transcribe_with(Whisper),
-            );
+        .with_providers(move |providers| {
+            providers.add(chat);
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
@@ -51,7 +59,6 @@ pub fn configure() -> ApplicationBuilder {
             ("REVERB_HOST", "127.0.0.1"),
             ("REVERB_PORT", "9"),
         ])
-        .refresh_database()
 }
 
 pub fn create_app() -> Application {
@@ -112,6 +119,15 @@ impl ChatUser for User {
             .abilities
             .split(',')
             .any(|granted| granted == format!("{ability:?}"))))
+    }
+
+    /// The account called `Assistant` is the [`ASSISTANT`], an AI agent with an account of its own.
+    fn member(&self) -> Member {
+        if self.name == "Assistant" {
+            ASSISTANT
+        } else {
+            Member::Person(self.id)
+        }
     }
 }
 
@@ -266,5 +282,178 @@ pub async fn send(
     match body {
         Some(body) => request.json(body).await,
         None => request.await,
+    }
+}
+
+/// The application with the chat's tools for MCP clients, in an area every token reaches, so that the tools alone keep
+/// out whoever may not do what they do.
+#[cfg(feature = "mcp")]
+pub mod mcp {
+    use laravel::testing::TestResponse;
+    use laravel::testing::prelude::*;
+    use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
+    use laravel_rust_chat::mcp::ChatHolder;
+    use laravel_rust_mcp_access::{Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, issue};
+    use serde_json::Value;
+
+    use laravel::foundation::ApplicationBuilder;
+
+    use super::{User, configure};
+
+    pub const FORBIDDEN: &str = "[mcp-access.forbidden] You may not do that.";
+    pub const NOT_FOUND: &str = "[mcp-access.not_found] Not found.";
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Chat;
+
+    impl McpArea for Chat {
+        const ALL: &'static [Self] = &[Chat];
+
+        fn ability(self) -> Ability {
+            const CHAT: Ability = Ability::new("chat", "Chat").preselected();
+            CHAT
+        }
+    }
+
+    impl HasApiTokens for User {
+        type Key = i64;
+
+        async fn find_token_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+            if kind != USER {
+                return Ok(None);
+            }
+            User::query().find(id).await
+        }
+
+        fn token_holder_id(&self) -> i64 {
+            self.id
+        }
+
+        fn may_use_tokens(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+
+        fn may_grant(&self, _: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+    }
+
+    impl McpHolder for User {
+        type Area = Chat;
+
+        fn holder_name(&self) -> String {
+            self.name.clone()
+        }
+
+        fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+
+        fn may_reach(&self, _: Chat) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+
+        fn translate(&self, notice: Notice) -> String {
+            format!("[{}] {}", notice.key(), notice.english())
+        }
+    }
+
+    /// The account called `Robot` stands for a holder the chat doesn't know, though it may do everything.
+    impl ChatHolder for User {
+        type User = User;
+
+        fn chat_user(&self) -> Option<&User> {
+            (self.name != "Robot").then_some(self)
+        }
+    }
+
+    pub fn create_app() -> Application {
+        with_mcp(configure())
+    }
+
+    /// The application with its tools on the database as it is, for the tests that change one at the same time.
+    pub fn mcp_on_the_database() -> Application {
+        with_mcp(super::configure_chat(super::chat()))
+    }
+
+    fn with_mcp(builder: ApplicationBuilder) -> Application {
+        builder
+            .with_providers(|providers| {
+                providers.add(
+                    ApiTokensServiceProvider::new::<User>()
+                        .prefix("cht")
+                        .abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Chat>())),
+                );
+                providers.add(McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(
+                    Chat,
+                )));
+            })
+            .with_routing(|routing, _| {
+                routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
+            })
+            .create()
+    }
+
+    /// A token of `user` that reads and writes.
+    pub async fn token(user: &User) -> laravel::Result<String> {
+        issued(user, Access::ReadWrite).await
+    }
+
+    /// A token of `user` that only reads.
+    pub async fn reading_token(user: &User) -> laravel::Result<String> {
+        issued(user, Access::Read).await
+    }
+
+    async fn issued(user: &User, access: Access) -> laravel::Result<String> {
+        let new = NewToken {
+            name: "Agent".to_owned(),
+            access,
+            areas: vec![Chat],
+            expires_in_days: None,
+        };
+        Ok(issue(user, new).await?.plain_text_token.expose().to_owned())
+    }
+
+    /// A JSON-RPC request as an MCP client sends it.
+    pub async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> TestResponse {
+        app.post("/mcp")
+            .header("authorization", format!("Bearer {token}"))
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+            .await
+    }
+
+    /// The result of calling `tool` with `arguments`.
+    pub async fn call(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+        let response = rpc(
+            app,
+            token,
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        )
+        .await;
+        response.assert_ok();
+        response.json()["result"].take()
+    }
+
+    /// The structured result of a call that did its work.
+    pub async fn done(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+        let mut result = call(app, token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(false), "{tool}: {result}");
+        result["structuredContent"].take()
+    }
+
+    /// The text of a call that was refused.
+    pub async fn refused(app: &Application, token: &str, tool: &str, arguments: Value) -> String {
+        let result = call(app, token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(true), "{tool}: {result}");
+        result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// The fields a refused call names, with their messages.
+    pub async fn invalid(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+        let mut result = call(app, token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(true), "{tool}: {result}");
+        result["structuredContent"]["errors"].take()
     }
 }

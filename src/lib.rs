@@ -52,6 +52,8 @@ mod events;
 mod history;
 mod http;
 mod locking;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 mod member;
 mod message;
 mod messages;
@@ -67,6 +69,8 @@ mod sending;
 mod title;
 mod transcription;
 mod visible;
+#[cfg(feature = "webhooks")]
+mod webhooks;
 
 pub use application::{
     ChatAbility, ChatContext, ChatDirectory, ChatEvents, ChatUser, ContextLink, Delivery, Profile, Recipient,
@@ -83,8 +87,8 @@ pub use draft::Draft;
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
-    Change, MembersChanged, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed, PinChanged,
-    ReactionChanged, ReadUpTo, Typing,
+    Change, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed,
+    PinChanged, ReactionChanged, ReadUpTo, Typing,
 };
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
@@ -99,9 +103,13 @@ pub use reactions::{MAX_REACTIONS, react, unreact};
 pub use reading::{Unread, mark_read, unread_of};
 pub use refused::Refused;
 pub use search::{MAX_SEARCH_CHARS, Search, search};
-pub use sending::{Sent, delete, delete_as_moderator, edit, send};
+pub use sending::{APPEND_WINDOW_SECONDS, Sent, append, delete, delete_as_moderator, edit, send};
 pub use title::Title;
 pub use transcription::{Recording, Transcriber};
+#[cfg(feature = "webhooks")]
+pub use webhooks::{
+    Endpoint, EndpointId, InvalidSecret, SignedWebhooks, WebhookDelivery, WebhookSecret, WebhookSubscribers,
+};
 
 use laravel::auth::Authenticate;
 use laravel::broadcast::Channels;
@@ -118,7 +126,10 @@ const TYPING_PER_MINUTE: u32 = 30;
 /// ```
 ///
 /// Each route is for signed-in accounts that [may use](ChatAbility::Use) the chat, and for members of the conversation
-/// it names: everyone else hears `404`, as for a conversation that isn't there.
+/// it names: everyone else hears `404`, as for a conversation that isn't there. With the feature `mcp`, two routes are
+/// for clients without a session, and open only with the signed address the chat's MCP tools hand out for
+/// one member and five minutes: `/files/{attachment}/{member}` hands out a file, `/uploads/{conversation}/{member}` sends a message
+/// with files.
 pub fn routes<U: ChatUser>(route: &mut Router) {
     use ChatAbility::{CreateChannels, CreateGroups, Use};
     use http::{Allows, attachments, conversations, messages};
@@ -177,6 +188,17 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
             });
             route
                 .post("/conversations/{conversation}/messages", messages::store::<U>)
+                .middleware(LimitBody::bytes(http::BODY_LIMIT))
+                .middleware(LimitUploads::bytes(http::UPLOAD_LIMIT));
+        });
+    #[cfg(feature = "mcp")]
+    route
+        .middleware(ValidateSignature)
+        .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
+        .group(|route| {
+            route.get("/files/{attachment}/{member}", http::signed::file_for_member);
+            route
+                .post("/uploads/{conversation}/{member}", http::signed::store_upload)
                 .middleware(LimitBody::bytes(http::BODY_LIMIT))
                 .middleware(LimitUploads::bytes(http::UPLOAD_LIMIT));
         });

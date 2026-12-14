@@ -23,6 +23,12 @@ features = ["laravel-rust/database-postgres"]
 [package.metadata.cargo-shear]
 ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 
+[features]
+# The chat's tools for MCP clients, on laravel-rust-mcp-access.
+mcp = ["dep:laravel-rust-mcp-access"]
+# `SignedWebhooks`: the chat's events, sent to the endpoints the application names as Standard Webhooks.
+webhooks = ["dep:base64", "dep:hmac", "dep:sha2", "dep:tokio"]
+
 [dependencies]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
 # What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't
@@ -39,6 +45,16 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 # Unicode's character properties from ICU4X (Unicode-3.0, the Unicode Consortium), which the framework brings through
 # idna: a reaction is an emoji as UTS #51 defines it, not any text.
 icu_properties = "2"
+# Our own MCP server with tokens, areas and its log (MIT), as the other Laravel for Rust packages use it.
+laravel-rust-mcp-access = { version = "0.9.1", optional = true }
+# HMAC-SHA256 from RustCrypto (MIT/Apache-2.0), which the framework brings: its own HMAC is internal and hex, a
+# Standard Webhooks signature is base64 and checked in constant time.
+hmac = { version = "0.13", optional = true }
+sha2 = { version = "0.11", optional = true }
+# Base64 (MIT/Apache-2.0), which the framework brings: the signature and the `whsec_` secret are base64.
+base64 = { version = "0.23", optional = true }
+# The DNS lookup of the resolver that keeps webhooks out of private networks (MIT, comes with the framework).
+tokio = { version = "1", features = ["net"], optional = true }
 
 [dev-dependencies]
 # The tests run on every database the framework supports.
@@ -52,6 +68,8 @@ laravel-rust = { version = "0.3.0", default-features = false, features = [
 tokio = { version = "1", features = ["macros", "rt"] }
 # How the values are written as JSON (MIT/Apache-2.0, comes with the framework).
 serde_json = "1"
+# The tokens the MCP tests sign in with, as an application issues them (MIT, our own).
+laravel-rust-api-tokens = "0.6"
 
 # Lint set of the Pragmatic Rust Guidelines (M-STATIC-VERIFICATION), plus the rules of AGENTS.md.
 [lints.rust]

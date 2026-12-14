@@ -6,7 +6,7 @@ threads, mentions, reactions, pins, bookmarks, drafts and unread counts, in the 
 This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](README.de.md)
 
 **In development.** Nothing is released yet. The crate holds the conversations and their messages as a Rust API and as
-JSON routes with their channels, files, voice messages and search; pages and MCP tools follow. Report vulnerabilities
+JSON routes with their channels, files, voice messages and search, as MCP tools and as signed webhooks; pages follow. Report vulnerabilities
 as described in [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md).
 
 ## Members
@@ -125,6 +125,72 @@ field.
 | `GET /people?q` | People to mention or add, from `ChatDirectory` |
 | `GET /attachments/{a}` | Leads to a file's signed address; see [Files](#files-and-voice-messages) |
 
+## MCP tools
+
+With the feature `mcp`, `mcp::tools::<User>(area)` gives the chat's tools to
+[laravel-rust-mcp-access](https://crates.io/crates/laravel-rust-mcp-access), one for each route: an AI agent of the
+application reads and writes in the chat with its own token, as itself, with the rights the application gives its
+account. The token's holder implements `mcp::ChatHolder`, which names the account the chat asks:
+
+```rust
+impl ChatHolder for User {
+    type User = User;
+
+    fn chat_user(&self) -> Option<&User> {
+        Some(self)
+    }
+}
+
+McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(Area::Chat))
+```
+
+Each tool asks, in this order, before it reads the rest of its arguments: whether the holder may `Use` the chat and do
+what the tool does (`CreateGroups`, `CreateChannels`), and whether they are a member of the conversation it names; a
+message or a file is named together with its conversation. Who may not hears "you may not do that", who isn't a member
+"not found". A tool that changes something locks its conversation as the first thing its transaction does, so that
+it waits for another change of it as the routes do.
+
+| Tools | What they do |
+|---|---|
+| `chat_conversations_list`, `chat_conversation_get`, `chat_messages_list`, `chat_thread_get`, `chat_pins_list`, `chat_bookmarks_list`, `chat_search`, `chat_unread`, `chat_people` | Read as the routes do |
+| `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Conversations and the holder's place in them |
+| `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Messages; a `client_ref` makes sending again find the message |
+| `chat_message_append` | Adds text to the end of the holder's own message in the first two minutes after it was sent, for an answer that is streamed: each part reaches the members at once as `MessageAppended`, and counts as one unread message |
+| `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes |
+| `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation, and allows `<@all>` and voice only when the holder may |
+
+A file never passes through MCP itself: its addresses are signed for one member and need no session, and a member who
+left since is refused. A tool's description is one of `MESSAGES` (`chat_tool_…`), which `ChatHolder::translate_tool`
+translates.
+
+## Webhooks
+
+With the feature `webhooks`, `ChatServiceProvider::webhooks(SignedWebhooks::new(subscribers))` sends the chat's events
+to endpoints the application names, signed as [Standard Webhooks](https://www.standardwebhooks.com) asks: the service
+of an AI agent hears of a message for it, answers through the MCP tools, and needs nothing else of the application.
+
+| Type | For whom |
+|---|---|
+| `chat.message.created`, `chat.mention` | Each member the settings let hear of a new message; `chat.mention` when it mentions them |
+| `chat.member.added`, `chat.member.removed` | The member added to a conversation, or who left it or was taken out |
+
+The body is `{"type", "timestamp", "data"}`, with the headers `webhook-id` (the same on every try),
+`webhook-timestamp` and `webhook-signature` (`v1,` and the HMAC-SHA256 in Base64). `data` holds the conversation, the
+member and, for a message, the message as the member reads it, when it is sent: a message deleted since, or a member
+who left since, is not told.
+
+The application implements `WebhookSubscribers`: the endpoints of members, all in one go, and each endpoint with its
+URL and `WebhookSecret` when it is sent, so that the chat keeps no secret, not even in its queue; and what to do when
+an endpoint answers `410 Gone`. Each event goes to each endpoint in a queued job of its own, `chat.webhook`: `2xx`
+takes it; `429`, `5xx`, a timeout of 15 seconds or no answer is tried again after 10 seconds, a minute, 5 and 30
+minutes, 2 and 6 hours, or after a `Retry-After` up to 6 hours, eight times in all; any other answer is given up on.
+
+The chat sends only over HTTPS to a host on the public internet: an address of the server's own networks
+(loopback, private, link-local such as `169.254.169.254`, shared, IPv6 forms of them) is refused, a host name is
+checked when it is resolved and the connection uses the addresses checked, so a name that points elsewhere a moment
+later reaches nothing new. No redirect is followed and no proxy asked. `SignedWebhooks::allow_private_networks` lifts
+this for a test or a development machine.
+
 ## Real time
 
 | Channel | Who may listen | What it carries |
@@ -192,7 +258,7 @@ full-text index; SQLite finds each word as part of a word.
   doesn't pass answers with a validation error (`422`) under its field, its message one of `MESSAGES`, under the name
   an application translates it by.
 - Each change tells the application by an event once the transaction commits: `MessageSent`, `MessageEdited`,
-  `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are broadcast on the own
+  `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are broadcast on the own
   channel `chat.members.person.{id}` of each member the change reads after its lock; `ReadUpTo` only on the reader's,
   and `MembersChanged` also on the channels of who left. A conversation has no channel of its own.
 
@@ -202,7 +268,7 @@ full-text index; SQLite finds each word as part of a word.
 - Someone who may no longer `Use` the chat, or whose account is barred, keeps their own channel and `chat.presence` on
   a page still open until it reconnects: Reverb has no way yet to end a subscription from the server. They hear only
   what happens in conversations they are still a member of; remove them from those, too.
-- Read receipts per person, pages, MCP tools, thumbnails, deleting old messages and calls come later.
+- Read receipts per person, pages, thumbnails, deleting old messages and calls come later.
 
 ## Developing
 

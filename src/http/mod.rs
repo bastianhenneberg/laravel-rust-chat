@@ -8,6 +8,8 @@ pub(crate) mod attachments;
 pub(crate) mod channels;
 pub(crate) mod conversations;
 pub(crate) mod messages;
+#[cfg(feature = "mcp")]
+pub(crate) mod signed;
 
 use std::marker::PhantomData;
 
@@ -48,6 +50,25 @@ impl<U: ChatUser> Middleware for Allows<U> {
         let user = request.user::<U>().await?.or_abort(401)?;
         laravel::abort_unless(user.may(self.ability).await?, 403)?;
         Ok(next.run(request).await)
+    }
+}
+
+/// Who acts through a route, a tool or a signed address, and what the application lets them do.
+pub(crate) trait Actor: Sync {
+    /// Who acts, as a member of conversations.
+    fn member(&self) -> Member;
+
+    /// Whether they may do `ability`.
+    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
+}
+
+impl<U: ChatUser> Actor for U {
+    fn member(&self) -> Member {
+        ChatUser::member(self)
+    }
+
+    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
+        ChatUser::may(self, ability)
     }
 }
 

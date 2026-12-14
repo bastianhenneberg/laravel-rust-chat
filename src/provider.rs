@@ -58,6 +58,13 @@ impl ChatServiceProvider {
         self
     }
 
+    /// Sends the chat's events as signed webhooks too, such as to the service of an AI agent, each in a queued job.
+    #[cfg(feature = "webhooks")]
+    pub fn webhooks(mut self, webhooks: crate::SignedWebhooks) -> Self {
+        self.application.with_webhooks(webhooks);
+        self
+    }
+
     /// How large and how many the files of one message may be.
     pub const fn uploads(mut self, uploads: Uploads) -> Self {
         self.uploads = uploads;

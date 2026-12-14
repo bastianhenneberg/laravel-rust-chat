@@ -5,15 +5,16 @@
 
 use std::time::{Duration, Instant};
 
-use laravel::db::{self, Driver, col, values};
+use laravel::broadcast;
+use laravel::db::{self, col, values};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ClientRef, Context, ConversationId, Emoji, Member, NewChannel, NewMessage, bookmark, delete, edit, join_channel,
-    mark_read, membership_of, open_channel, open_direct, pin, react, remove_member, send,
+    ClientRef, Context, ConversationId, Emoji, Member, MembersChanged, NewChannel, NewMessage, append, bookmark,
+    delete, edit, join_channel, mark_read, membership_of, open_channel, open_direct, pin, react, remove_member, send,
 };
 
-use crate::common::{self, ADA, GRACE, body, count, group_of, rows_of, said, unread};
+use crate::common::{self, ADA, GRACE, ROBOT, body, count, group_of, rows_of, said, unread};
 
 const ROUNDS: i64 = 20;
 
@@ -249,14 +250,15 @@ async fn a_deletion_waiting_for_an_edit_takes_its_mention_away(app: Application)
     Ok(())
 }
 
-/// Two joins of one person that wait in turn leave one membership, and a removal that waited for a join finds her
-/// in: whoever comes second reads what the first wrote.
+/// Two joins of one person and a removal leave one membership, and she is in exactly when the last change that told
+/// of her let her in: whoever comes later reads what came before, in whichever order the database let them in.
 #[laravel::test(app = common::create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
 async fn joins_and_a_removal_waiting_in_turn_keep_one_membership(app: Application) -> laravel::Result<()> {
     common::given_a_database_of_its_own();
     app.command("migrate:fresh --force").await.assert_successful();
     let channel = open_channel(ADA, NewChannel::of(Context::new("project", 1)?)).await?;
+    let broadcasts = broadcast::fake();
 
     let held = task::spawn(holding(channel.id));
     a_moment().await;
@@ -268,7 +270,9 @@ async fn joins_and_a_removal_waiting_in_turn_keep_one_membership(app: Applicatio
     held.await??;
     first.await??;
     second.await??;
-    let removed = removal.await?;
+    if let Err(refused) = removal.await? {
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    }
 
     let graces = db::table("chat_members")
         .filter(col("conversation_id").eq(channel.id))
@@ -277,16 +281,125 @@ async fn joins_and_a_removal_waiting_in_turn_keep_one_membership(app: Applicatio
         .count()
         .await?;
     assert_eq!(graces, 1);
-    // SQLite hands its lock to whichever waiter tries first: the removal may come before both joins, or between them,
-    // and then the second join brings Grace back. The other databases queue the waiters in turn.
-    let in_turn = db::default_connection()?.driver() != Driver::Sqlite;
-    match removed {
-        Ok(()) if in_turn => assert_eq!(
-            membership_of(channel.id, GRACE).await.unwrap_err().status(),
-            StatusCode::NOT_FOUND
-        ),
-        Ok(()) => {}
-        Err(refused) => assert_eq!(refused.status(), StatusCode::NOT_FOUND),
+    let grace = serde_json::json!({ "kind": "person", "id": GRACE.id() });
+    let told: Vec<bool> = broadcasts
+        .broadcasted::<MembersChanged>()
+        .iter()
+        .filter_map(|event| {
+            let has = |list: &str| {
+                event.payload[list]
+                    .as_array()
+                    .is_some_and(|members| members.contains(&grace))
+            };
+            if has("added") {
+                Some(true)
+            } else if has("removed") {
+                Some(false)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(told.first(), Some(&true), "{told:?}");
+    let is_in = membership_of(channel.id, GRACE).await.is_ok();
+    assert_eq!(told.last(), Some(&is_in), "{told:?}");
+    Ok(())
+}
+
+/// Parts of a message appended at the same time each wait for the one before: every part is kept, once.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn parts_appended_at_the_same_time_are_all_kept(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let direct = open_direct(ADA, ROBOT).await?;
+    let answer = said(direct.id, ROBOT, "Parts:").await?;
+
+    let parts: Vec<_> = (0..ROUNDS)
+        .map(|round| task::spawn(async move { append(answer.id, ROBOT, &format!(" [{round}]")).await }))
+        .collect();
+    for part in parts {
+        part.await??;
     }
+
+    let text: String = db::table("chat_messages")
+        .filter(col("id").eq(answer.id))
+        .value("body")
+        .await?
+        .unwrap();
+    for round in 0..ROUNDS {
+        assert_eq!(text.matches(&format!(" [{round}]")).count(), 1, "{text}");
+    }
+    assert_eq!(unread(direct.id, ADA).await?, (1, 0));
+    Ok(())
+}
+
+/// A part that waited for the deletion of its message finds it deleted and leaves no text on the tombstone.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn a_part_waiting_for_a_deletion_finds_the_message_deleted(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let direct = open_direct(ADA, ROBOT).await?;
+    let answer = said(direct.id, ROBOT, "Soon gone").await?;
+
+    let held = task::spawn(holding(direct.id));
+    a_moment().await;
+    let deletion = task::spawn(delete(answer.id, ROBOT));
+    a_moment().await;
+    let part = task::spawn(append(answer.id, ROBOT, " and more"));
+    held.await??;
+    deletion.await??;
+    // SQLite hands its lock to whichever waiter tries first: the part may come before the deletion.
+    if let Err(refused) = part.await? {
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    }
+
+    let text: Option<String> = db::table("chat_messages")
+        .filter(col("id").eq(answer.id))
+        .value("body")
+        .await?
+        .flatten();
+    assert_eq!(text, None);
+    Ok(())
+}
+
+/// An agent's client that sends again before the first answer came, as one does after a timeout: one message, which
+/// both calls answer with.
+#[cfg(feature = "mcp")]
+#[laravel::test(app = crate::web::mcp::mcp_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn an_mcp_message_sent_twice_at_the_same_time_is_sent_once(app: Application) -> laravel::Result<()> {
+    use laravel_rust_chat::ChatUser;
+    use serde_json::json;
+
+    use crate::web::User;
+    use crate::web::mcp::{done, token};
+
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let assistant = User::using("Assistant").await?;
+    let direct = open_direct(ada.member(), assistant.member()).await?;
+    let token = token(&assistant).await?;
+
+    for round in 0..ROUNDS {
+        let arguments = json!({ "conversation": direct.id, "body": "Done.", "client_ref": format!("answer-{round}") });
+        let (first, second) = tokio::join!(
+            done(&app, &token, "chat_message_send", arguments.clone()),
+            done(&app, &token, "chat_message_send", arguments)
+        );
+        assert_eq!(first["message"]["id"], second["message"]["id"], "round {round}");
+        assert_ne!(first["is_new"], second["is_new"], "round {round}");
+        if round % 20 == 19 {
+            app.travel(61.seconds());
+        }
+    }
+    assert_eq!(count("chat_messages").await?, u64::try_from(ROUNDS).unwrap());
+    assert_eq!(
+        unread(direct.id, ada.member()).await?,
+        (u32::try_from(ROUNDS).unwrap(), 0)
+    );
     Ok(())
 }

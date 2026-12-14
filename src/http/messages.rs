@@ -8,7 +8,7 @@ use laravel::storage;
 use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 
-use super::{Profiled, conversation_seen_by, member_of, parsed};
+use super::{Actor, Profiled, conversation_seen_by, member_of, parsed};
 use crate::messages::{
     FILE_TOO_LARGE, MENTION_EVERYONE_NOT_ALLOWED, TOO_MANY_FILES, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING,
     VOICE_NOT_ALLOWED,
@@ -16,8 +16,8 @@ use crate::messages::{
 use crate::refused::{invalid, refused};
 use crate::rows::MessageRow;
 use crate::{
-    Body, ChatAbility, ChatUser, ClientRef, ConversationId, Emoji, FileName, Member, MessageId, NewAttachment,
-    NewMessage, Page, Search, Uploads,
+    Body, ChatAbility, ChatUser, ClientRef, ConversationId, Emoji, FileName, Member, Message, MessageId, Messages,
+    NewAttachment, NewMessage, Page, Search, Sent, Uploads,
 };
 
 /// Which page of messages: the newest, or before or after a message.
@@ -30,7 +30,7 @@ pub(crate) struct PageQuery {
 }
 
 impl PageQuery {
-    const fn page(&self) -> Page {
+    pub(crate) const fn page(&self) -> Page {
         match (self.before, self.after) {
             (Some(before), _) => Page::Before(before),
             (None, Some(after)) => Page::After(after),
@@ -57,9 +57,10 @@ pub(crate) async fn thread<U: ChatUser>(
     Ok(Json(crate::thread(id, user.member(), asked.page()).await?).into_response())
 }
 
-/// A message to send: its text, its files, or one recording as a voice message.
+/// A message to send: its text, its files, or one recording as a voice message. Who sends it the route decides: the
+/// signed-in user, or the member a signed address names.
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(anyone)]
 pub(crate) struct NewMessageInput {
     /// Its text, as `CommonMark`.
     body: Option<String>,
@@ -85,30 +86,68 @@ pub(crate) async fn store<U: ChatUser>(
 ) -> laravel::Result<Response> {
     member_of(id, user.member()).await?;
     let input: NewMessageInput = request.validate().await?;
-    let uploaded = input.files.present().cloned().unwrap_or_default();
+    let sent = sent(id, &*user, input.into()).await?;
+    Ok(answered(sent))
+}
+
+/// `201` with a message just sent, `200` with one sent before under the same `client_ref`.
+pub(crate) fn answered(sent: Sent) -> Response {
+    if sent.is_new {
+        Created(sent.message).into_response()
+    } else {
+        Json(sent.message).into_response()
+    }
+}
+
+/// A message to send, however it came: from a page, a signed address or a tool.
+#[derive(Default)]
+pub(crate) struct Outgoing {
+    pub(crate) body: Option<String>,
+    pub(crate) files: Vec<UploadedFile>,
+    pub(crate) is_voice: bool,
+    pub(crate) thread_root: Option<MessageId>,
+    pub(crate) client_ref: Option<String>,
+}
+
+impl From<NewMessageInput> for Outgoing {
+    fn from(input: NewMessageInput) -> Self {
+        Self {
+            body: input.body,
+            files: input.files.present().cloned().unwrap_or_default(),
+            is_voice: input.voice == Some(true),
+            thread_root: input.thread_root,
+            client_ref: input.client_ref,
+        }
+    }
+}
+
+/// Sends `outgoing` to the conversation `id` as `actor`, with its files stored first: the message as sent, or as sent
+/// before under the same `client_ref`. The files of a message that isn't sent are deleted again.
+pub(crate) async fn sent(id: ConversationId, actor: &impl Actor, outgoing: Outgoing) -> laravel::Result<Sent> {
+    let uploaded = outgoing.files;
     let uploads = laravel::resolve::<Uploads>().await?;
     check_files(&uploaded, &uploads)?;
-    let is_voice = input.voice == Some(true);
+    let is_voice = outgoing.is_voice;
     if is_voice {
-        if !user.may(ChatAbility::UseVoice).await? {
+        if !actor.may(ChatAbility::UseVoice).await? {
             return Err(refused(VOICE_NOT_ALLOWED));
         }
         if uploaded.len() != 1 {
             return Err(invalid("files", VOICE_NEEDS_ONE_RECORDING));
         }
-        if input.body.is_some() {
+        if outgoing.body.is_some() {
             return Err(invalid("body", VOICE_HAS_NO_TEXT));
         }
     }
-    let body = input
+    let body = outgoing
         .body
         .as_deref()
         .map(|text| parsed("body", Body::parse(text)))
         .transpose()?;
-    if body.as_ref().is_some_and(Body::mentions_everyone) && !user.may(ChatAbility::MentionEveryone).await? {
+    if body.as_ref().is_some_and(Body::mentions_everyone) && !actor.may(ChatAbility::MentionEveryone).await? {
         return Err(refused(MENTION_EVERYONE_NOT_ALLOWED));
     }
-    let client_ref = input
+    let client_ref = outgoing
         .client_ref
         .as_deref()
         .map(|text| parsed("client_ref", ClientRef::parse(text)))
@@ -124,23 +163,17 @@ pub(crate) async fn store<U: ChatUser>(
         (false, Some(body)) => NewMessage::text(body).with_attachments(files.clone()),
         (false, None) => NewMessage::files(files.clone()),
     };
-    if let Some(root) = input.thread_root {
+    if let Some(root) = outgoing.thread_root {
         message = message.in_thread_of(root);
     }
     if let Some(client_ref) = client_ref {
         message = message.with_client_ref(client_ref);
     }
-    match crate::send(id, user.member(), message).await {
-        Ok(sent) if sent.is_new => Ok(Created(sent.message).into_response()),
-        Ok(sent) => {
-            remove_stored(&files).await;
-            Ok(Json(sent.message).into_response())
-        }
-        Err(error) => {
-            remove_stored(&files).await;
-            Err(error)
-        }
+    let sent = crate::send(id, actor.member(), message).await;
+    if !sent.as_ref().is_ok_and(|sent| sent.is_new) {
+        remove_stored(&files).await;
     }
+    sent
 }
 
 /// `422` under `files` for more files than `uploads` lets a message have, or a file larger than it lets one be.
@@ -202,12 +235,16 @@ pub(crate) async fn update<U: ChatUser>(
     request: Request,
 ) -> laravel::Result<Response> {
     conversation_seen_by(id, user.member()).await?;
-    let EditInput { body } = request.parse()?;
-    let body = parsed("body", Body::parse(&body))?;
-    if body.mentions_everyone() && !user.may(ChatAbility::MentionEveryone).await? {
+    Ok(Json(edited(id, &*user, request.parse()?).await?).into_response())
+}
+
+/// `actor` changes the text of their message `id` into the one `input` holds.
+pub(crate) async fn edited(id: MessageId, actor: &impl Actor, input: EditInput) -> laravel::Result<Message> {
+    let body = parsed("body", Body::parse(&input.body))?;
+    if body.mentions_everyone() && !actor.may(ChatAbility::MentionEveryone).await? {
         return Err(refused(MENTION_EVERYONE_NOT_ALLOWED));
     }
-    Ok(Json(crate::edit(id, user.member(), body).await?).into_response())
+    crate::edit(id, actor.member(), body).await
 }
 
 /// `DELETE /messages/{message}`: its author deletes the message, or a moderator who is a member of its conversation.
@@ -216,22 +253,27 @@ pub(crate) async fn destroy<U: ChatUser>(
     Params(id): Params<MessageId>,
 ) -> laravel::Result<NoContent> {
     conversation_seen_by(id, user.member()).await?;
+    deleted(id, &*user).await?;
+    Ok(NoContent)
+}
+
+/// `actor` deletes the message `id`: their own, or another member's as a moderator.
+pub(crate) async fn deleted(id: MessageId, actor: &impl Actor) -> laravel::Result<()> {
     let author = db::table("chat_messages")
         .filter(col("id").eq(id))
         .first::<MessageRow>()
         .await?
         .and_then(|message| message.author());
-    let moderates = author != Some(user.member()) && user.may(ChatAbility::Moderate).await?;
+    let moderates = author != Some(actor.member()) && actor.may(ChatAbility::Moderate).await?;
     if moderates {
-        crate::delete_as_moderator(id, user.member()).await?;
+        crate::delete_as_moderator(id, actor.member()).await
     } else {
-        crate::delete(id, user.member()).await?;
+        crate::delete(id, actor.member()).await
     }
-    Ok(NoContent)
 }
 
 /// The emoji of a reaction, as the path names it, or `422` under `emoji`.
-async fn reaction_of(id: MessageId, member: Member, emoji: &str) -> laravel::Result<Emoji> {
+pub(crate) async fn reaction_of(id: MessageId, member: Member, emoji: &str) -> laravel::Result<Emoji> {
     conversation_seen_by(id, member).await?;
     parsed("emoji", Emoji::parse(emoji))
 }
@@ -295,7 +337,7 @@ pub(crate) async fn destroy_bookmark<U: ChatUser>(
 /// Which page of bookmarks or search results: the newest, or older than a message.
 #[laravel::query]
 pub(crate) struct OlderQuery {
-    before: Option<MessageId>,
+    pub(crate) before: Option<MessageId>,
 }
 
 /// `GET /bookmarks`: a page of the user's bookmarks, the newest first.
@@ -332,6 +374,11 @@ pub(crate) async fn search<U: ChatUser>(
     user: Authenticated<U>,
     Query(asked): Query<SearchQuery>,
 ) -> laravel::Result<Response> {
+    Ok(Json(found(user.member(), asked).await?).into_response())
+}
+
+/// The messages `asked` searches for, among the conversations `member` is a member of.
+pub(crate) async fn found(member: Member, asked: SearchQuery) -> laravel::Result<Messages> {
     let mut search = Search::words(&asked.q)?;
     if let Some(conversation) = asked.conversation {
         search = search.in_conversation(conversation);
@@ -351,7 +398,7 @@ pub(crate) async fn search<U: ChatUser>(
     if let Some(before) = asked.before {
         search = search.before(before);
     }
-    Ok(Json(crate::search(user.member(), search).await?).into_response())
+    crate::search(member, search).await
 }
 
 /// `GET /unread`: what the user hasn't read, as the bell counts it.
@@ -374,14 +421,15 @@ pub(crate) async fn people<U: ChatUser>(
     user: Authenticated<U>,
     Query(asked): Query<PeopleQuery>,
 ) -> laravel::Result<Response> {
+    Ok(Json(people_found(user.member(), &asked).await?).into_response())
+}
+
+/// Up to twenty people and agents whose names match `asked`, whom `viewer` may write to.
+pub(crate) async fn people_found(viewer: Member, asked: &PeopleQuery) -> laravel::Result<Vec<Profiled>> {
     let text = crate::search::searched(&asked.q)?;
-    let found = super::application()
-        .await?
-        .find(user.member(), text, PEOPLE_FOUND)
-        .await?;
-    let found: Vec<Profiled> = found
+    let found = super::application().await?.find(viewer, text, PEOPLE_FOUND).await?;
+    Ok(found
         .into_iter()
         .map(|(member, profile)| Profiled::new(member, profile))
-        .collect();
-    Ok(Json(found).into_response())
+        .collect())
 }

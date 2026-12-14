@@ -232,6 +232,8 @@ pub(crate) struct Application {
     directory: Option<Arc<dyn AnyDirectory>>,
     contexts: Option<Arc<dyn AnyContext>>,
     events: Option<Arc<dyn AnyEvents>>,
+    #[cfg(feature = "webhooks")]
+    webhooks: Option<crate::SignedWebhooks>,
 }
 
 impl fmt::Debug for Application {
@@ -240,6 +242,7 @@ impl fmt::Debug for Application {
             .field("directory", &self.directory.is_some())
             .field("contexts", &self.contexts.is_some())
             .field("events", &self.events.is_some())
+            .field("webhooks", &self.sends_webhooks())
             .finish()
     }
 }
@@ -255,6 +258,33 @@ impl Application {
 
     pub(crate) fn with_events(&mut self, events: impl ChatEvents) {
         self.events = Some(Arc::new(events));
+    }
+
+    #[cfg(feature = "webhooks")]
+    pub(crate) fn with_webhooks(&mut self, webhooks: crate::SignedWebhooks) {
+        self.webhooks = Some(webhooks);
+    }
+
+    /// The webhooks the chat sends, when it sends any.
+    #[cfg(feature = "webhooks")]
+    pub(crate) const fn webhooks(&self) -> Option<&crate::SignedWebhooks> {
+        self.webhooks.as_ref()
+    }
+
+    /// Whether the chat sends its events as webhooks.
+    #[cfg(feature = "webhooks")]
+    pub(crate) const fn sends_webhooks(&self) -> bool {
+        self.webhooks.is_some()
+    }
+
+    /// Whether the chat sends its events as webhooks: never without the feature `webhooks`.
+    #[cfg(not(feature = "webhooks"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "the same question as with the feature, which the answer needs"
+    )]
+    pub(crate) const fn sends_webhooks(&self) -> bool {
+        false
     }
 
     /// The profiles of `members`; none without a directory.
@@ -335,14 +365,16 @@ impl Application {
 }
 
 /// Queues the announcement of `message` to the `others` of its conversation whose settings let it through at `now`,
-/// when the application announces messages: every message, or only one that mentions them, and nothing while muted.
+/// when the application announces messages or the chat sends webhooks: every message, or only one that mentions them,
+/// and nothing while muted.
 pub(crate) async fn announce(
     message: &Message,
     others: &[MemberRow],
     mentioned: &[&MemberRow],
     now: Timestamp,
 ) -> laravel::Result<()> {
-    if !laravel::resolve::<Application>().await?.announces() {
+    let application = laravel::resolve::<Application>().await?;
+    if !application.announces() && !application.sends_webhooks() {
         return Ok(());
     }
     let recipients: Vec<Recipient> = others
@@ -362,6 +394,19 @@ pub(crate) async fn announce(
         })
         .collect();
     if recipients.is_empty() {
+        return Ok(());
+    }
+    #[cfg(feature = "webhooks")]
+    crate::webhooks::message_sent(
+        message.conversation_id,
+        message.id,
+        recipients
+            .iter()
+            .map(|recipient| (recipient.member, recipient.mentioned))
+            .collect(),
+    )
+    .await?;
+    if !application.announces() {
         return Ok(());
     }
     AnnounceMessage {

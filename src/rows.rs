@@ -116,7 +116,7 @@ pub(crate) struct MessageRow {
     edited_at: Option<Timestamp>,
     pub(crate) deleted_at: Option<Timestamp>,
     client_ref: Option<ClientRef>,
-    created_at: Timestamp,
+    pub(crate) created_at: Timestamp,
 }
 
 impl MessageRow {

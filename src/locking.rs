@@ -79,6 +79,21 @@ pub(crate) async fn lock_on_sqlite(id: ConversationId) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Locks the conversation `id`, when it is there, as the first thing a transaction does. An MCP tool that changes
+/// something runs in a transaction its server opened: a read before the lock would fix what MySQL's and MariaDB's
+/// transaction sees, and open SQLite's read, before the tool waits for the lock, and the change would then read what
+/// was true before the one it waited for. A conversation that isn't there leaves the answer to the change itself.
+#[cfg(feature = "mcp")]
+pub(crate) async fn lock_ahead(id: ConversationId) -> laravel::Result<()> {
+    lock_on_sqlite(id).await?;
+    db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .lock_for_update()
+        .first::<ConversationRow>()
+        .await?;
+    Ok(())
+}
+
 /// `404` unless the message `id` is there and wasn't deleted.
 pub(crate) async fn message_not_deleted(id: MessageId) -> laravel::Result<()> {
     let is_there = db::table("chat_messages")

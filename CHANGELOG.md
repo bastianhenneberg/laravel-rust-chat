@@ -8,6 +8,15 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- MCP tools with the feature `mcp`: `mcp::tools` gives laravel-rust-mcp-access one tool for each route, which asks for
+  the rights, then for the membership, then reads its arguments, and locks its conversation first when it changes
+  something. `chat_attachment_get` and `chat_attachment_upload_url` hand out addresses signed for one member and five
+  minutes, so that no file passes through MCP.
+- `append` and `chat_message_append`: an author continues their own message in the first two minutes, as a streamed
+  answer does, heard as `MessageAppended`; `APPEND_WINDOW_SECONDS`.
+- Webhooks with the feature `webhooks`: `SignedWebhooks` sends new messages, mentions and changes of membership to the
+  endpoints `WebhookSubscribers` names, signed as Standard Webhooks asks, tried again on `429`, `5xx` and no answer,
+  never into the server's own networks, and with nothing the member can no longer read.
 - Routes as JSON, `routes::<User>`, behind the traits the application implements: `ChatUser` (`may(ChatAbility)`),
   `ChatDirectory` (profiles, finding people), `ChatContext` (showing a context, its people, who may open or join its
   channel) and `ChatEvents` (announcing a new message elsewhere, in a queued job). A guest hears `401`, an account

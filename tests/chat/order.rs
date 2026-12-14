@@ -4,9 +4,9 @@
 use laravel::db::Driver;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, bookmark, delete, delete_as_moderator, edit,
-    join_channel, mark_read, open_channel, pin, react, remove_member, remove_member_as_moderator, save_draft, send,
-    set_preferences, unbookmark, unpin, unreact,
+    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, append, bookmark, delete, delete_as_moderator,
+    edit, join_channel, mark_read, open_channel, pin, react, remove_member, remove_member_as_moderator, save_draft,
+    send, set_preferences, unbookmark, unpin, unreact,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
@@ -66,6 +66,7 @@ async fn every_change_locks_the_conversation_before_it_reads_or_writes(_app: App
             NewMessage::text(body("Hi <@p:1>")).in_thread_of(sent.id)
         )
     );
+    locks_first!(s, append(sent.id, ADA, ", Grace"));
     locks_first!(s, edit(sent.id, ADA, body("Hello <@p:2>")));
     locks_first!(s, react(sent.id, GRACE, thumbs.clone()));
     locks_first!(s, unreact(sent.id, GRACE, thumbs));

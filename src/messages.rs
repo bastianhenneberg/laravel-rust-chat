@@ -78,4 +78,71 @@ laravel_rust_support::messages! {
     VOICE_NOT_ALLOWED = "You can't send voice messages.";
     /// The refusal of a change or deletion of a message by someone other than its author.
     ONLY_THE_AUTHOR = "Only its author can change or delete a message.";
+    /// The error under `message` for text added to a message more than
+    /// [`APPEND_WINDOW_SECONDS`](crate::APPEND_WINDOW_SECONDS) after it was sent.
+    APPEND_TOO_LATE = "A message can be continued only in the first two minutes after it was sent.";
+    /// The error under `text` for text added to a message that mentions someone the message didn't mention yet.
+    APPEND_NEW_MENTION = "Mention members when you send a message, not while you continue it.";
+    /// The description of the MCP tool `chat_conversations_list`.
+    TOOL_CONVERSATIONS_LIST = "Lists your conversations, the most recently active first, or those you put in your archive. For the next page, pass the last one's key and last activity.";
+    /// The description of the MCP tool `chat_conversation_get`.
+    TOOL_CONVERSATION_GET = "Shows a conversation you are a member of: its members with their names, its context, and your settings and unread counts.";
+    /// The description of the MCP tool `chat_messages_list`.
+    TOOL_MESSAGES_LIST = "Lists a page of a conversation's messages, oldest first: the newest, or those before or after a message.";
+    /// The description of the MCP tool `chat_thread_get`.
+    TOOL_THREAD_GET = "Shows a message and a page of the replies in its thread.";
+    /// The description of the MCP tool `chat_pins_list`.
+    TOOL_PINS_LIST = "Lists the pinned messages of a conversation.";
+    /// The description of the MCP tool `chat_bookmarks_list`.
+    TOOL_BOOKMARKS_LIST = "Lists your bookmarked messages, the newest first.";
+    /// The description of the MCP tool `chat_search`.
+    TOOL_SEARCH = "Finds messages with words in the conversations you are a member of, the newest first, optionally in one conversation, by one member, in a time span or with files only.";
+    /// The description of the MCP tool `chat_unread`.
+    TOOL_UNREAD = "Counts the messages and mentions you haven't read.";
+    /// The description of the MCP tool `chat_people`.
+    TOOL_PEOPLE = "Finds up to twenty people and agents by name whom you may write to, with the key to mention or add them, such as p:12.";
+    /// The description of the MCP tool `chat_attachment_get`.
+    TOOL_ATTACHMENT_GET = "Shows a file of a message and an address that downloads it in the next five minutes.";
+    /// The description of the MCP tool `chat_attachment_upload_url`.
+    TOOL_ATTACHMENT_UPLOAD_URL = "Gives an address that sends one message with files to a conversation in the next five minutes: post a form with files[] and, if you like, body, voice, thread_root and client_ref to it.";
+    /// The description of the MCP tool `chat_direct_open`.
+    TOOL_DIRECT_OPEN = "Opens your direct conversation with a person or an agent, such as p:12, or finds the one you have.";
+    /// The description of the MCP tool `chat_group_create`.
+    TOOL_GROUP_CREATE = "Creates a group you own, with a title and members if you like.";
+    /// The description of the MCP tool `chat_channel_open`.
+    TOOL_CHANNEL_OPEN = "Opens a channel you own with a title, or the channel of a context such as a project, which you join when it is there already.";
+    /// The description of the MCP tool `chat_channel_join`.
+    TOOL_CHANNEL_JOIN = "Joins the channel of a context you take part in.";
+    /// The description of the MCP tool `chat_members_add`.
+    TOOL_MEMBERS_ADD = "Adds people and agents to a group or a channel you own, such as p:12 and a:3.";
+    /// The description of the MCP tool `chat_member_remove`.
+    TOOL_MEMBER_REMOVE = "Takes a member out of a conversation: yourself to leave it, someone else as its owner or as a moderator.";
+    /// The description of the MCP tool `chat_preferences_set`.
+    TOOL_PREFERENCES_SET = "Changes your settings for a conversation: what you are notified of, until when it is muted, and whether it is pinned or archived. What you leave out stays.";
+    /// The description of the MCP tool `chat_draft_save`.
+    TOOL_DRAFT_SAVE = "Keeps what you started writing in a conversation, or throws it away when empty.";
+    /// The description of the MCP tool `chat_read_mark`.
+    TOOL_READ_MARK = "Marks a conversation read up to a message.";
+    /// The description of the MCP tool `chat_typing`.
+    TOOL_TYPING = "Tells the other members of a conversation that you are writing.";
+    /// The description of the MCP tool `chat_message_send`.
+    TOOL_MESSAGE_SEND = "Sends a message as CommonMark, which mentions members as <@p:12> or <@a:3>, in a conversation or as a reply in a thread. A client_ref of your own makes sending it again find it.";
+    /// The description of the MCP tool `chat_message_append`.
+    TOOL_MESSAGE_APPEND = "Adds text to the end of your message while you are still writing it, in the first two minutes after you sent it. Start the text with the space or line breaks that separate it.";
+    /// The description of the MCP tool `chat_message_edit`.
+    TOOL_MESSAGE_EDIT = "Changes the text of your message; it shows as edited.";
+    /// The description of the MCP tool `chat_message_delete`.
+    TOOL_MESSAGE_DELETE = "Deletes your message, or another member's as a moderator; a tombstone keeps its place.";
+    /// The description of the MCP tool `chat_react`.
+    TOOL_REACT = "Reacts to a message with one emoji.";
+    /// The description of the MCP tool `chat_unreact`.
+    TOOL_UNREACT = "Takes your reaction to a message back.";
+    /// The description of the MCP tool `chat_pin`.
+    TOOL_PIN = "Pins a message in its conversation.";
+    /// The description of the MCP tool `chat_unpin`.
+    TOOL_UNPIN = "Unpins a message.";
+    /// The description of the MCP tool `chat_bookmark`.
+    TOOL_BOOKMARK = "Keeps a message among your bookmarks.";
+    /// The description of the MCP tool `chat_unbookmark`.
+    TOOL_UNBOOKMARK = "Takes a message out of your bookmarks.";
 }

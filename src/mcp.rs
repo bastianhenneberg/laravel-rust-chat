@@ -1,0 +1,822 @@
+//! The chat's tools for MCP clients, on laravel-rust-mcp-access: what the routes do, for the same members.
+//!
+//! The tools call the functions the routes call. An AI agent of the application uses them with its own token, as
+//! itself.
+//!
+//! Each tool asks the application whether the token's holder may use the chat and do what the tool does, as every
+//! route does, and answers "you may not do that" to anyone who may not, before it reads its arguments. A tool that
+//! names a conversation then answers "not found" to anyone who isn't a member of it, and only then reads the rest of
+//! its arguments. A message or a file is named with its conversation: `conversation` and `message`.
+//!
+//! A tool that changes something runs in the transaction the MCP server opens around it. It locks the conversation it
+//! names before it reads anything else, the application's answers included, so that two changes of one conversation
+//! wait for each other as they do on the routes.
+
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use laravel::db::{self, col};
+use laravel::prelude::*;
+use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::http::attachments::SIGNED_FOR_MINUTES;
+use crate::http::conversations::{self, ReadInput};
+use crate::http::messages::{self as routes, OlderQuery, Outgoing, PageQuery, reaction_of};
+use crate::http::signed::{address_for, upload_address};
+use crate::http::{member_of, parsed};
+use crate::locking::{lock_ahead, lock_on_sqlite, membership};
+use crate::messages::{
+    TOOL_ATTACHMENT_GET, TOOL_ATTACHMENT_UPLOAD_URL, TOOL_BOOKMARK, TOOL_BOOKMARKS_LIST, TOOL_CHANNEL_JOIN,
+    TOOL_CHANNEL_OPEN, TOOL_CONVERSATION_GET, TOOL_CONVERSATIONS_LIST, TOOL_DIRECT_OPEN, TOOL_DRAFT_SAVE,
+    TOOL_GROUP_CREATE, TOOL_MEMBER_REMOVE, TOOL_MEMBERS_ADD, TOOL_MESSAGE_APPEND, TOOL_MESSAGE_DELETE,
+    TOOL_MESSAGE_EDIT, TOOL_MESSAGE_SEND, TOOL_MESSAGES_LIST, TOOL_PEOPLE, TOOL_PIN, TOOL_PINS_LIST,
+    TOOL_PREFERENCES_SET, TOOL_REACT, TOOL_READ_MARK, TOOL_SEARCH, TOOL_THREAD_GET, TOOL_TYPING, TOOL_UNBOOKMARK,
+    TOOL_UNPIN, TOOL_UNREACT, TOOL_UNREAD,
+};
+use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, MESSAGES, Member, MessageId};
+
+/// A holder of MCP tokens who may be someone the chat asks: the application's account behind a token, a person or an
+/// AI agent.
+///
+/// ```ignore
+/// use laravel_rust_chat::mcp::ChatHolder;
+///
+/// impl ChatHolder for User {
+///     type User = User;
+///
+///     fn chat_user(&self) -> Option<&User> {
+///         Some(self)
+///     }
+/// }
+/// ```
+///
+/// The tools ask [`ChatUser::may`] of this account, not of the token. An application whose tokens let someone do less
+/// than in the browser, such as one where a super admin holds their super powers only through a token that opens an
+/// area for them, answers there as the token of the current request lets them act: with
+/// `laravel_rust_api_tokens::current_token()`, which is the token of the MCP call.
+///
+/// An AI agent is an account of its own, such as a service account, whose [`ChatUser::member`] is
+/// [`Member::Agent`]: it writes as itself, with the rights the application gives it.
+pub trait ChatHolder: McpHolder {
+    /// The application's account, which the chat asks what it may do.
+    type User: ChatUser;
+
+    /// The account behind the token; none for a holder the chat doesn't know, whom the tools answer "you may not do
+    /// that".
+    fn chat_user(&self) -> Option<&Self::User>;
+
+    /// A tool's description in the holder's language: translate it by its `name`, one of [`MESSAGES`], or keep it in
+    /// `english`.
+    fn translate_tool(&self, name: &'static str, english: &'static str) -> String {
+        let _ = name;
+        english.to_owned()
+    }
+}
+
+/// The chat's tools in `area` of the application, one for each route:
+///
+/// | Tool | Ability besides `Use` | Does |
+/// |---|---|---|
+/// | `chat_conversations_list` | | lists the holder's conversations |
+/// | `chat_conversation_get` | | shows a conversation with its members |
+/// | `chat_messages_list` | | lists a page of a conversation's messages |
+/// | `chat_thread_get` | | shows a message with a page of its thread |
+/// | `chat_pins_list` | | lists a conversation's pinned messages |
+/// | `chat_bookmarks_list` | | lists the holder's bookmarks |
+/// | `chat_search` | | finds messages by their words |
+/// | `chat_unread` | | counts what the holder hasn't read |
+/// | `chat_people` | | finds people and agents to mention or add |
+/// | `chat_attachment_get` | | shows a file with a five-minute address |
+/// | `chat_attachment_upload_url` | | gives a five-minute address to send a message with files |
+/// | `chat_direct_open` | | opens a direct conversation |
+/// | `chat_group_create` | `CreateGroups` | creates a group |
+/// | `chat_channel_open` | `CreateChannels` | opens a channel |
+/// | `chat_channel_join` | | joins the channel of a context |
+/// | `chat_members_add` | | adds members, as an owner |
+/// | `chat_member_remove` | | leaves, or takes a member out |
+/// | `chat_preferences_set` | | changes the holder's settings for a conversation |
+/// | `chat_draft_save` | | keeps a draft |
+/// | `chat_read_mark` | | marks a conversation read |
+/// | `chat_typing` | | tells the others the holder is writing |
+/// | `chat_message_send` | | sends a message |
+/// | `chat_message_append` | | continues the holder's message while writing it, such as a streamed answer |
+/// | `chat_message_edit` | | changes the holder's message |
+/// | `chat_message_delete` | | deletes a message |
+/// | `chat_react`, `chat_unreact` | | reacts to a message, or takes it back |
+/// | `chat_pin`, `chat_unpin` | | pins a message, or unpins it |
+/// | `chat_bookmark`, `chat_unbookmark` | | bookmarks a message, or takes it out |
+///
+/// Their descriptions come in the holder's language through [`ChatHolder::translate_tool`].
+///
+/// ```ignore
+/// let tools = laravel_rust_chat::mcp::tools::<User>(Area::Chat);
+/// ```
+#[must_use]
+pub fn tools<H: ChatHolder>(area: H::Area) -> Vec<Arc<dyn Tool<H>>> {
+    Action::ALL
+        .into_iter()
+        .map(|action| {
+            Arc::new(ChatTool::<H> {
+                action,
+                area,
+                holder: PhantomData,
+            }) as Arc<dyn Tool<H>>
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    ConversationsList,
+    ConversationGet,
+    MessagesList,
+    ThreadGet,
+    PinsList,
+    BookmarksList,
+    Search,
+    Unread,
+    People,
+    AttachmentGet,
+    AttachmentUploadUrl,
+    DirectOpen,
+    GroupCreate,
+    ChannelOpen,
+    ChannelJoin,
+    MembersAdd,
+    MemberRemove,
+    PreferencesSet,
+    DraftSave,
+    ReadMark,
+    Typing,
+    MessageSend,
+    MessageAppend,
+    MessageEdit,
+    MessageDelete,
+    React,
+    Unreact,
+    Pin,
+    Unpin,
+    Bookmark,
+    Unbookmark,
+}
+
+/// What a tool names first: the conversation, or a message or a file of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Names {
+    Nothing,
+    Conversation,
+    Message,
+    Attachment,
+}
+
+impl Action {
+    const ALL: [Self; 31] = [
+        Self::ConversationsList,
+        Self::ConversationGet,
+        Self::MessagesList,
+        Self::ThreadGet,
+        Self::PinsList,
+        Self::BookmarksList,
+        Self::Search,
+        Self::Unread,
+        Self::People,
+        Self::AttachmentGet,
+        Self::AttachmentUploadUrl,
+        Self::DirectOpen,
+        Self::GroupCreate,
+        Self::ChannelOpen,
+        Self::ChannelJoin,
+        Self::MembersAdd,
+        Self::MemberRemove,
+        Self::PreferencesSet,
+        Self::DraftSave,
+        Self::ReadMark,
+        Self::Typing,
+        Self::MessageSend,
+        Self::MessageAppend,
+        Self::MessageEdit,
+        Self::MessageDelete,
+        Self::React,
+        Self::Unreact,
+        Self::Pin,
+        Self::Unpin,
+        Self::Bookmark,
+        Self::Unbookmark,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::ConversationsList => "chat_conversations_list",
+            Self::ConversationGet => "chat_conversation_get",
+            Self::MessagesList => "chat_messages_list",
+            Self::ThreadGet => "chat_thread_get",
+            Self::PinsList => "chat_pins_list",
+            Self::BookmarksList => "chat_bookmarks_list",
+            Self::Search => "chat_search",
+            Self::Unread => "chat_unread",
+            Self::People => "chat_people",
+            Self::AttachmentGet => "chat_attachment_get",
+            Self::AttachmentUploadUrl => "chat_attachment_upload_url",
+            Self::DirectOpen => "chat_direct_open",
+            Self::GroupCreate => "chat_group_create",
+            Self::ChannelOpen => "chat_channel_open",
+            Self::ChannelJoin => "chat_channel_join",
+            Self::MembersAdd => "chat_members_add",
+            Self::MemberRemove => "chat_member_remove",
+            Self::PreferencesSet => "chat_preferences_set",
+            Self::DraftSave => "chat_draft_save",
+            Self::ReadMark => "chat_read_mark",
+            Self::Typing => "chat_typing",
+            Self::MessageSend => "chat_message_send",
+            Self::MessageAppend => "chat_message_append",
+            Self::MessageEdit => "chat_message_edit",
+            Self::MessageDelete => "chat_message_delete",
+            Self::React => "chat_react",
+            Self::Unreact => "chat_unreact",
+            Self::Pin => "chat_pin",
+            Self::Unpin => "chat_unpin",
+            Self::Bookmark => "chat_bookmark",
+            Self::Unbookmark => "chat_unbookmark",
+        }
+    }
+
+    const fn description(self) -> &'static str {
+        match self {
+            Self::ConversationsList => TOOL_CONVERSATIONS_LIST,
+            Self::ConversationGet => TOOL_CONVERSATION_GET,
+            Self::MessagesList => TOOL_MESSAGES_LIST,
+            Self::ThreadGet => TOOL_THREAD_GET,
+            Self::PinsList => TOOL_PINS_LIST,
+            Self::BookmarksList => TOOL_BOOKMARKS_LIST,
+            Self::Search => TOOL_SEARCH,
+            Self::Unread => TOOL_UNREAD,
+            Self::People => TOOL_PEOPLE,
+            Self::AttachmentGet => TOOL_ATTACHMENT_GET,
+            Self::AttachmentUploadUrl => TOOL_ATTACHMENT_UPLOAD_URL,
+            Self::DirectOpen => TOOL_DIRECT_OPEN,
+            Self::GroupCreate => TOOL_GROUP_CREATE,
+            Self::ChannelOpen => TOOL_CHANNEL_OPEN,
+            Self::ChannelJoin => TOOL_CHANNEL_JOIN,
+            Self::MembersAdd => TOOL_MEMBERS_ADD,
+            Self::MemberRemove => TOOL_MEMBER_REMOVE,
+            Self::PreferencesSet => TOOL_PREFERENCES_SET,
+            Self::DraftSave => TOOL_DRAFT_SAVE,
+            Self::ReadMark => TOOL_READ_MARK,
+            Self::Typing => TOOL_TYPING,
+            Self::MessageSend => TOOL_MESSAGE_SEND,
+            Self::MessageAppend => TOOL_MESSAGE_APPEND,
+            Self::MessageEdit => TOOL_MESSAGE_EDIT,
+            Self::MessageDelete => TOOL_MESSAGE_DELETE,
+            Self::React => TOOL_REACT,
+            Self::Unreact => TOOL_UNREACT,
+            Self::Pin => TOOL_PIN,
+            Self::Unpin => TOOL_UNPIN,
+            Self::Bookmark => TOOL_BOOKMARK,
+            Self::Unbookmark => TOOL_UNBOOKMARK,
+        }
+    }
+
+    /// What the holder may do besides using the chat, as the matching route asks.
+    const fn ability(self) -> ChatAbility {
+        match self {
+            Self::GroupCreate => ChatAbility::CreateGroups,
+            Self::ChannelOpen => ChatAbility::CreateChannels,
+            _ => ChatAbility::Use,
+        }
+    }
+
+    /// An upload address writes nothing itself, but lets its holder send: a token that only reads doesn't get one.
+    const fn effect(self) -> Effect {
+        match self {
+            Self::ConversationsList
+            | Self::ConversationGet
+            | Self::MessagesList
+            | Self::ThreadGet
+            | Self::PinsList
+            | Self::BookmarksList
+            | Self::Search
+            | Self::Unread
+            | Self::People
+            | Self::AttachmentGet => Effect::Reads,
+            Self::AttachmentUploadUrl
+            | Self::DirectOpen
+            | Self::GroupCreate
+            | Self::ChannelOpen
+            | Self::MessageSend => Effect::Creates,
+            Self::ChannelJoin
+            | Self::MembersAdd
+            | Self::PreferencesSet
+            | Self::DraftSave
+            | Self::ReadMark
+            | Self::Typing
+            | Self::MessageAppend
+            | Self::MessageEdit
+            | Self::React
+            | Self::Pin
+            | Self::Bookmark => Effect::Updates,
+            Self::MemberRemove | Self::MessageDelete | Self::Unreact | Self::Unpin | Self::Unbookmark => {
+                Effect::Deletes
+            }
+        }
+    }
+
+    const fn names(self) -> Names {
+        match self {
+            Self::ConversationsList
+            | Self::BookmarksList
+            | Self::Search
+            | Self::Unread
+            | Self::People
+            | Self::DirectOpen
+            | Self::GroupCreate
+            | Self::ChannelOpen => Names::Nothing,
+            Self::ConversationGet
+            | Self::MessagesList
+            | Self::PinsList
+            | Self::AttachmentUploadUrl
+            | Self::ChannelJoin
+            | Self::MembersAdd
+            | Self::MemberRemove
+            | Self::PreferencesSet
+            | Self::DraftSave
+            | Self::ReadMark
+            | Self::Typing
+            | Self::MessageSend => Names::Conversation,
+            Self::AttachmentGet => Names::Attachment,
+            Self::ThreadGet
+            | Self::MessageAppend
+            | Self::MessageEdit
+            | Self::MessageDelete
+            | Self::React
+            | Self::Unreact
+            | Self::Pin
+            | Self::Unpin
+            | Self::Bookmark
+            | Self::Unbookmark => Names::Message,
+        }
+    }
+
+    /// The arguments it takes, and which of them it needs.
+    const fn fields(self) -> (&'static [&'static str], &'static [&'static str]) {
+        const CONVERSATION: &[&str] = &["conversation"];
+        const MESSAGE: &[&str] = &["conversation", "message"];
+        match self {
+            Self::ConversationsList => (&["archive", "after", "after_activity"], &[]),
+            Self::ConversationGet | Self::PinsList | Self::ChannelJoin | Self::Typing | Self::AttachmentUploadUrl => {
+                (CONVERSATION, CONVERSATION)
+            }
+            Self::MessagesList => (&["conversation", "before", "after"], CONVERSATION),
+            Self::ThreadGet => (&["conversation", "message", "before", "after"], MESSAGE),
+            Self::BookmarksList => (&["before"], &[]),
+            Self::Search => (
+                &["q", "conversation", "author", "from", "until", "attachments", "before"],
+                &["q"],
+            ),
+            Self::Unread => (&[], &[]),
+            Self::People => (&["q"], &["q"]),
+            Self::AttachmentGet => (&["conversation", "attachment"], &["conversation", "attachment"]),
+            Self::DirectOpen => (&["member"], &["member"]),
+            Self::GroupCreate => (&["title", "members"], &[]),
+            Self::ChannelOpen => (&["title", "members", "context_kind", "context_id"], &[]),
+            Self::MembersAdd => (&["conversation", "members"], &["conversation", "members"]),
+            Self::MemberRemove => (&["conversation", "member"], &["conversation", "member"]),
+            Self::PreferencesSet => (
+                &["conversation", "notify", "muted_until", "is_pinned", "is_archived"],
+                CONVERSATION,
+            ),
+            Self::DraftSave => (&["conversation", "draft"], CONVERSATION),
+            Self::ReadMark => (&["conversation", "up_to"], &["conversation", "up_to"]),
+            Self::MessageSend => (
+                &["conversation", "body", "thread_root", "client_ref"],
+                &["conversation", "body"],
+            ),
+            Self::MessageAppend => (
+                &["conversation", "message", "text"],
+                &["conversation", "message", "text"],
+            ),
+            Self::MessageEdit => (
+                &["conversation", "message", "body"],
+                &["conversation", "message", "body"],
+            ),
+            Self::React | Self::Unreact => (
+                &["conversation", "message", "emoji"],
+                &["conversation", "message", "emoji"],
+            ),
+            Self::MessageDelete | Self::Pin | Self::Unpin | Self::Bookmark | Self::Unbookmark => (MESSAGE, MESSAGE),
+        }
+    }
+
+    /// The JSON Schema of its arguments.
+    fn schema(self) -> Map<String, Value> {
+        let (fields, required) = self.fields();
+        let properties: Map<String, Value> = fields
+            .iter()
+            .map(|field| ((*field).to_owned(), self.property(field)))
+            .collect();
+        let mut schema = Map::new();
+        schema.insert("type".to_owned(), json!("object"));
+        schema.insert("properties".to_owned(), Value::Object(properties));
+        schema.insert("required".to_owned(), json!(required));
+        schema
+    }
+
+    /// The JSON Schema of the argument `field`.
+    fn property(self, field: &str) -> Value {
+        let key = |of: &str| json!({ "type": "integer", "minimum": 1, "description": format!("the {of}'s key") });
+        let member = json!({
+            "type": "string",
+            "pattern": "^[pa]:[0-9]+$",
+            "description": "p:12 for a person, a:3 for an agent",
+        });
+        let moment = json!({ "type": "string", "format": "date-time" });
+        let text = |max: usize| json!({ "type": "string", "maxLength": max });
+        match field {
+            "conversation" if self == Self::Search => {
+                json!({ "type": "integer", "description": "only in this conversation" })
+            }
+            "conversation" => key("conversation"),
+            "message" => key("message"),
+            "attachment" => key("file"),
+            "after" if self == Self::ConversationsList => {
+                json!({ "type": "integer", "description": "the last conversation of the page before" })
+            }
+            "before" => json!({ "type": "integer", "description": "the page before this message" }),
+            "after" => json!({ "type": "integer", "description": "the page after this message" }),
+            "archive" => json!({ "type": "boolean", "default": false }),
+            "q" => text(crate::MAX_SEARCH_CHARS),
+            "author" => json!({ "type": "string", "description": "only by this member, such as p:12" }),
+            "after_activity" | "from" | "until" => moment,
+            "attachments" => json!({ "type": "boolean", "description": "only messages with files" }),
+            "member" => member,
+            "members" => json!({ "type": "array", "items": member, "maxItems": crate::MAX_MEMBERS_AT_ONCE }),
+            "title" => text(120),
+            "context_kind" => json!({ "type": "string", "description": "such as project" }),
+            "context_id" => json!({ "type": "integer" }),
+            "notify" => json!({ "type": "string", "enum": ["all", "mentions", "none"] }),
+            "muted_until" => json!({ "type": ["string", "null"], "format": "date-time" }),
+            "is_pinned" | "is_archived" => json!({ "type": "boolean" }),
+            "draft" => json!({ "type": ["string", "null"], "maxLength": crate::MAX_BODY_CHARS }),
+            "up_to" => json!({ "type": "integer", "description": "the last message read" }),
+            "body" => text(crate::MAX_BODY_CHARS),
+            "thread_root" => json!({ "type": "integer", "description": "the message it replies to" }),
+            "client_ref" => json!({ "type": "string", "maxLength": 64, "description": "your own key for it" }),
+            "text" => json!({ "type": "string", "description": "the text to add, starting with what separates it" }),
+            "emoji" => json!({ "type": "string", "description": "one emoji" }),
+            _ => json!({}),
+        }
+    }
+
+    /// Locks what it changes first, then asks for the rights, then for the membership, then reads the arguments, then
+    /// does what the route does.
+    async fn run<H: ChatHolder>(self, holder: &H, input: Value) -> laravel::Result<Value> {
+        if self.effect() != Effect::Reads {
+            match conversation_named(&input) {
+                Some(conversation) => lock_ahead(conversation).await?,
+                None => lock_on_sqlite(ConversationId::new(0)).await?,
+            }
+        }
+        let user = holder.chat_user().or_abort(403)?;
+        let may = user.may(ChatAbility::Use).await?
+            && (self.ability() == ChatAbility::Use || user.may(self.ability()).await?);
+        laravel::abort_unless(may, 403)?;
+        let named = self.found(user.member(), &input).await?;
+        self.done(user, named, input).await
+    }
+
+    /// The conversation the tool names, and the message or file of it, once `member` is found to be a member: `404`
+    /// otherwise.
+    async fn found(self, member: Member, input: &Value) -> laravel::Result<Named> {
+        let mut named = Named {
+            member,
+            conversation: ConversationId::new(0),
+            id: 0,
+        };
+        if self.names() == Names::Nothing {
+            return Ok(named);
+        }
+        let ConversationKey { conversation } = key(input).await?;
+        named.conversation = conversation;
+        // Joining is for who isn't a member yet: the application decides, in the change.
+        if self == Self::ChannelJoin {
+            return Ok(named);
+        }
+        member_of(conversation, member).await?;
+        named.id = match self.names() {
+            Names::Message => {
+                let MessageKey { message } = key(input).await?;
+                message_in(conversation, message).await?;
+                message.get()
+            }
+            Names::Attachment => {
+                let AttachmentKey { attachment } = key(input).await?;
+                attachment_in(conversation, attachment).await?;
+                attachment.get()
+            }
+            Names::Nothing | Names::Conversation => 0,
+        };
+        Ok(named)
+    }
+
+    async fn done(self, user: &impl ChatUser, named: Named, input: Value) -> laravel::Result<Value> {
+        let Named {
+            member,
+            conversation,
+            id,
+        } = named;
+        let message = MessageId::new(id);
+        match self {
+            Self::ConversationsList => answer(&Listing {
+                conversations: conversations::listed(member, arguments(input).await?).await?,
+            }),
+            Self::ConversationGet => answer(&conversations::shown(conversation, member).await?),
+            Self::MessagesList => {
+                let asked: PageQuery = arguments(input).await?;
+                answer(&crate::messages(conversation, member, asked.page()).await?)
+            }
+            Self::ThreadGet => {
+                let asked: PageQuery = arguments(input).await?;
+                answer(&crate::thread(message, member, asked.page()).await?)
+            }
+            Self::PinsList => answer(&Pinned {
+                messages: crate::pins_of(conversation, member).await?,
+            }),
+            Self::BookmarksList => {
+                let OlderQuery { before } = arguments(input).await?;
+                answer(&crate::bookmarks_of(member, before).await?)
+            }
+            Self::Search => answer(&routes::found(member, arguments(input).await?).await?),
+            Self::Unread => answer(&crate::unread_of(member).await?),
+            Self::People => answer(&People {
+                people: routes::people_found(member, &arguments(input).await?).await?,
+            }),
+            Self::AttachmentGet => answer(&Download::of(AttachmentId::new(id), member).await?),
+            Self::AttachmentUploadUrl => answer(&Upload {
+                url: upload_address(conversation, user).await?,
+                expires_in_seconds: SIGNED_FOR_MINUTES * 60,
+            }),
+            Self::DirectOpen => answer(&conversations::opened_direct(member, arguments(input).await?).await?),
+            Self::GroupCreate => answer(&conversations::created_group(member, arguments(input).await?).await?),
+            Self::ChannelOpen => answer(&conversations::opened_channel(member, arguments(input).await?).await?),
+            Self::ChannelJoin => answer(&conversations::joined(conversation, member).await?),
+            Self::MembersAdd => {
+                crate::conversations::may_add_members(conversation, member).await?;
+                conversations::added(conversation, member, arguments(input).await?)
+                    .await
+                    .map(nothing)
+            }
+            Self::MemberRemove => remove(user, conversation, input).await.map(nothing),
+            Self::PreferencesSet => {
+                answer(&conversations::preferred(conversation, member, arguments(input).await?).await?)
+            }
+            Self::DraftSave => conversations::drafted(conversation, member, arguments(input).await?)
+                .await
+                .map(nothing),
+            Self::ReadMark => {
+                let ReadInput { up_to } = arguments(input).await?;
+                answer(&crate::mark_read(conversation, member, up_to).await?)
+            }
+            Self::Typing => conversations::typed(conversation, member).await.map(nothing),
+            Self::MessageSend => {
+                let asked: TextMessage = arguments(input).await?;
+                let sent = routes::sent(conversation, user, asked.into()).await?;
+                answer(&Sending {
+                    message: sent.message,
+                    is_new: sent.is_new,
+                })
+            }
+            Self::MessageAppend => {
+                let Appended { text } = arguments(input).await?;
+                answer(&crate::append(message, member, &text).await?)
+            }
+            Self::MessageEdit => answer(&routes::edited(message, user, arguments(input).await?).await?),
+            Self::MessageDelete => routes::deleted(message, user).await.map(nothing),
+            Self::React => crate::react(message, member, emoji(message, member, input).await?)
+                .await
+                .map(nothing),
+            Self::Unreact => crate::unreact(message, member, emoji(message, member, input).await?)
+                .await
+                .map(nothing),
+            Self::Pin => crate::pin(message, member).await.map(nothing),
+            Self::Unpin => crate::unpin(message, member).await.map(nothing),
+            Self::Bookmark => crate::bookmark(message, member).await.map(nothing),
+            Self::Unbookmark => crate::unbookmark(message, member).await.map(nothing),
+        }
+    }
+}
+
+/// Who calls a tool, and what it names once they are found to be a member: the conversation, and a message or a file
+/// of it.
+#[derive(Clone, Copy)]
+struct Named {
+    member: Member,
+    conversation: ConversationId,
+    id: i64,
+}
+
+/// The answer of a tool that changes something and has nothing more to say.
+fn nothing((): ()) -> Value {
+    json!({})
+}
+
+/// `user` takes the member the arguments name out of the conversation: themselves, as an owner or as a moderator.
+async fn remove(user: &impl ChatUser, conversation: ConversationId, input: Value) -> laravel::Result<()> {
+    let own = membership(conversation, user.member()).await?;
+    let MemberKey { member } = arguments(input).await?;
+    let member = parsed("member", member.parse::<Member>())?;
+    conversations::removed(conversation, user, own.role, member).await
+}
+
+/// The emoji of a reaction the arguments name.
+async fn emoji(message: MessageId, member: Member, input: Value) -> laravel::Result<crate::Emoji> {
+    let EmojiKey { emoji } = arguments(input).await?;
+    reaction_of(message, member, &emoji).await
+}
+
+struct ChatTool<H: McpHolder> {
+    action: Action,
+    area: H::Area,
+    holder: PhantomData<fn() -> H>,
+}
+
+impl<H: ChatHolder> Tool<H> for ChatTool<H> {
+    fn name(&self) -> &'static str {
+        self.action.name()
+    }
+
+    fn area(&self) -> H::Area {
+        self.area
+    }
+
+    fn effect(&self) -> Effect {
+        self.action.effect()
+    }
+
+    fn description(&self, user: &H) -> String {
+        let english = self.action.description();
+        let name = MESSAGES
+            .iter()
+            .find(|(_, text)| *text == english)
+            .map_or("", |(name, _)| name);
+        user.translate_tool(name, english)
+    }
+
+    fn input_schema(&self) -> Map<String, Value> {
+        self.action.schema()
+    }
+
+    fn call<'a>(&'a self, user: &'a H, arguments: Value, _: &'a McpRequest) -> Called<'a> {
+        Box::pin(self.action.run(user, arguments))
+    }
+}
+
+/// The conversation the arguments name, when they name one by a key, for the lock a change takes first.
+fn conversation_named(input: &Value) -> Option<ConversationId> {
+    input
+        .get("conversation")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0)
+        .map(ConversationId::new)
+}
+
+/// The key the arguments hold, read alone: a validation error for one that is missing or no key.
+async fn key<K: for<'de> Deserialize<'de> + laravel::validation::Validate + Sync>(input: &Value) -> laravel::Result<K> {
+    arguments(input.clone()).await
+}
+
+/// `404` unless the message `id` is one of `conversation`'s, as for a message that isn't there.
+async fn message_in(conversation: ConversationId, id: MessageId) -> laravel::Result<()> {
+    let is_there = db::table("chat_messages")
+        .filter(col("id").eq(id))
+        .filter(col("conversation_id").eq(conversation))
+        .exists()
+        .await?;
+    is_there.then_some(()).or_abort(404)
+}
+
+/// `404` unless the file `id` belongs to a message of `conversation`, as for a file that isn't there.
+async fn attachment_in(conversation: ConversationId, id: AttachmentId) -> laravel::Result<()> {
+    let is_there = db::table("chat_attachments")
+        .join(
+            "chat_messages",
+            col("chat_messages.id").eq(col("chat_attachments.message_id")),
+        )
+        .filter(col("chat_attachments.id").eq(id))
+        .filter(col("chat_messages.conversation_id").eq(conversation))
+        .exists()
+        .await?;
+    is_there.then_some(()).or_abort(404)
+}
+
+/// The JSON of `value`, which a client gets as text and as structured content.
+fn answer(value: &impl Serialize) -> laravel::Result<Value> {
+    Ok(serde_json::to_value(value)?)
+}
+
+/// The conversation a tool names.
+#[laravel::input]
+struct ConversationKey {
+    #[validate(required)]
+    conversation: ConversationId,
+}
+
+/// The message a tool names.
+#[laravel::input]
+struct MessageKey {
+    #[validate(required)]
+    message: MessageId,
+}
+
+/// The file a tool names.
+#[laravel::input]
+struct AttachmentKey {
+    #[validate(required)]
+    attachment: AttachmentId,
+}
+
+/// The member to take out of a conversation, such as `p:12`.
+#[laravel::input]
+struct MemberKey {
+    #[validate(required)]
+    member: String,
+}
+
+/// The emoji of a reaction.
+#[laravel::input]
+struct EmojiKey {
+    #[validate(required)]
+    emoji: String,
+}
+
+/// Text to add to a message.
+#[laravel::input]
+struct Appended {
+    #[validate(required)]
+    text: String,
+}
+
+/// A message of text to send; files come through the address of `chat_attachment_upload_url`.
+#[laravel::input]
+struct TextMessage {
+    #[validate(required)]
+    body: String,
+    thread_root: Option<MessageId>,
+    client_ref: Option<String>,
+}
+
+impl From<TextMessage> for Outgoing {
+    fn from(message: TextMessage) -> Self {
+        Self {
+            body: Some(message.body),
+            thread_root: message.thread_root,
+            client_ref: message.client_ref,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Listing {
+    conversations: Vec<crate::Listed>,
+}
+
+#[derive(Serialize)]
+struct Pinned {
+    messages: Vec<crate::Message>,
+}
+
+#[derive(Serialize)]
+struct People {
+    people: Vec<crate::http::Profiled>,
+}
+
+#[derive(Serialize)]
+struct Sending {
+    message: crate::Message,
+    is_new: bool,
+}
+
+#[derive(Serialize)]
+struct Download {
+    attachment: crate::Attachment,
+    url: String,
+    expires_in_seconds: i64,
+}
+
+impl Download {
+    /// The file `id` with the address that hands it out to `member` for the next five minutes.
+    async fn of(id: AttachmentId, member: Member) -> laravel::Result<Self> {
+        Ok(Self {
+            attachment: crate::attachment(id, member).await?,
+            url: address_for(id, member)?,
+            expires_in_seconds: SIGNED_FOR_MINUTES * 60,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct Upload {
+    url: String,
+    expires_in_seconds: i64,
+}

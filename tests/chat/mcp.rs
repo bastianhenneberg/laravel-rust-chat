@@ -1,0 +1,707 @@
+//! The chat's tools for MCP clients: each asks for the holder's rights, then for the membership, then for its
+//! arguments, and does what its route does, for the same member.
+
+use laravel::broadcast;
+use laravel::db::{self, col};
+use laravel::storage;
+use laravel::testing::prelude::*;
+use laravel_rust_chat::{
+    ChatAbility, ChatUser, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED, MESSAGES, MessageAppended,
+    MessageId, NewAttachment, NewMessage, send,
+};
+use serde_json::{Value, json};
+
+use crate::common::{body, count, unread};
+use crate::routes::group_with;
+use crate::web::mcp::{FORBIDDEN, NOT_FOUND, call, create_app, done, invalid, reading_token, refused, rpc, token};
+use crate::web::{ASSISTANT, OPEN_PROJECT, User};
+
+/// What the tools name: a group of Ada and Grace, Ada's first message in it with a file, and the channel of the
+/// project everyone takes part in.
+struct Chat {
+    conversation: ConversationId,
+    message: MessageId,
+    attachment: i64,
+    channel: ConversationId,
+}
+
+impl Chat {
+    async fn of(ada: &User, grace: &User) -> laravel::Result<Self> {
+        let (conversation, _) = group_with(ada, &[grace]).await?;
+        let file = NewAttachment::stored(
+            "local",
+            "chat/plan.pdf",
+            FileName::parse("plan.pdf")?,
+            "application/pdf",
+            4,
+        );
+        let sent = send(
+            conversation,
+            ada.member(),
+            NewMessage::text(body("The plan")).with_attachments(vec![file]),
+        )
+        .await?;
+        let attachment: i64 = db::table("chat_attachments").value("id").await?.unwrap();
+        let channel = laravel_rust_chat::open_channel(
+            ada.member(),
+            laravel_rust_chat::NewChannel::of(laravel_rust_chat::Context::new("project", OPEN_PROJECT)?),
+        )
+        .await?;
+        Ok(Self {
+            conversation,
+            message: sent.message.id,
+            attachment,
+            channel: channel.id,
+        })
+    }
+
+    /// Each tool with arguments that do what it does, as Ada.
+    fn calls(&self, alan: &User) -> Vec<(&'static str, Value)> {
+        let c = self.conversation.get();
+        let m = self.message.get();
+        vec![
+            ("chat_conversations_list", json!({})),
+            ("chat_conversation_get", json!({ "conversation": c })),
+            ("chat_messages_list", json!({ "conversation": c })),
+            ("chat_thread_get", json!({ "conversation": c, "message": m })),
+            ("chat_pins_list", json!({ "conversation": c })),
+            ("chat_bookmarks_list", json!({})),
+            ("chat_search", json!({ "q": "plan" })),
+            ("chat_unread", json!({})),
+            ("chat_people", json!({ "q": "Person" })),
+            (
+                "chat_attachment_get",
+                json!({ "conversation": c, "attachment": self.attachment }),
+            ),
+            ("chat_attachment_upload_url", json!({ "conversation": c })),
+            ("chat_direct_open", json!({ "member": alan.member().to_string() })),
+            ("chat_group_create", json!({ "title": "Launch" })),
+            ("chat_channel_open", json!({ "title": "Team" })),
+            ("chat_channel_join", json!({ "conversation": self.channel.get() })),
+            (
+                "chat_members_add",
+                json!({ "conversation": c, "members": [alan.member().to_string()] }),
+            ),
+            (
+                "chat_member_remove",
+                json!({ "conversation": c, "member": alan.member().to_string() }),
+            ),
+            (
+                "chat_preferences_set",
+                json!({ "conversation": c, "notify": "mentions" }),
+            ),
+            ("chat_draft_save", json!({ "conversation": c, "draft": "Later" })),
+            ("chat_read_mark", json!({ "conversation": c, "up_to": m })),
+            ("chat_typing", json!({ "conversation": c })),
+            ("chat_message_send", json!({ "conversation": c, "body": "Hello" })),
+            (
+                "chat_message_append",
+                json!({ "conversation": c, "message": m, "text": " v2" }),
+            ),
+            (
+                "chat_message_edit",
+                json!({ "conversation": c, "message": m, "body": "The new plan" }),
+            ),
+            ("chat_react", json!({ "conversation": c, "message": m, "emoji": "👍" })),
+            (
+                "chat_unreact",
+                json!({ "conversation": c, "message": m, "emoji": "👍" }),
+            ),
+            ("chat_pin", json!({ "conversation": c, "message": m })),
+            ("chat_unpin", json!({ "conversation": c, "message": m })),
+            ("chat_bookmark", json!({ "conversation": c, "message": m })),
+            ("chat_unbookmark", json!({ "conversation": c, "message": m })),
+            ("chat_message_delete", json!({ "conversation": c, "message": m })),
+        ]
+    }
+
+    /// Each tool that reads arguments beyond its keys, with arguments it refuses, and the field it names.
+    fn invalid_calls(&self) -> Vec<(&'static str, Value, &'static str)> {
+        let c = self.conversation.get();
+        let m = self.message.get();
+        vec![
+            ("chat_conversations_list", json!({ "after": "x" }), "after"),
+            (
+                "chat_messages_list",
+                json!({ "conversation": c, "before": "x" }),
+                "before",
+            ),
+            ("chat_bookmarks_list", json!({ "before": "x" }), "before"),
+            ("chat_search", json!({ "q": "" }), "q"),
+            ("chat_people", json!({}), "q"),
+            ("chat_direct_open", json!({ "member": "nobody" }), "member"),
+            ("chat_group_create", json!({ "title": "x".repeat(121) }), "title"),
+            ("chat_channel_open", json!({ "title": "x".repeat(121) }), "title"),
+            (
+                "chat_members_add",
+                json!({ "conversation": c, "members": ["nobody"] }),
+                "members",
+            ),
+            (
+                "chat_member_remove",
+                json!({ "conversation": c, "member": "nobody" }),
+                "member",
+            ),
+            (
+                "chat_preferences_set",
+                json!({ "conversation": c, "notify": "loud" }),
+                "notify",
+            ),
+            ("chat_draft_save", json!({ "conversation": c, "draft": 3 }), "draft"),
+            ("chat_read_mark", json!({ "conversation": c }), "up_to"),
+            ("chat_message_send", json!({ "conversation": c }), "body"),
+            (
+                "chat_message_append",
+                json!({ "conversation": c, "message": m }),
+                "text",
+            ),
+            (
+                "chat_message_edit",
+                json!({ "conversation": c, "message": m, "body": "" }),
+                "body",
+            ),
+            (
+                "chat_react",
+                json!({ "conversation": c, "message": m, "emoji": "not one" }),
+                "emoji",
+            ),
+        ]
+    }
+}
+
+/// How many rows the chat's tables hold, to see that a refused call changed nothing.
+async fn rows() -> laravel::Result<Vec<u64>> {
+    let mut rows = Vec::new();
+    for table in [
+        "chat_conversations",
+        "chat_members",
+        "chat_messages",
+        "chat_reactions",
+        "chat_pins",
+        "chat_bookmarks",
+        "chat_attachments",
+    ] {
+        rows.push(count(table).await?);
+    }
+    Ok(rows)
+}
+
+/// Waits out the limit of fifty calls a minute that MCP sets each holder, after every twentieth.
+fn pace(app: &Application, calls: &mut u32) {
+    *calls += 1;
+    if calls.is_multiple_of(20) {
+        app.travel(61.seconds());
+    }
+}
+
+/// `url` with the member it was signed for changed from `from` to `to`.
+fn forged(url: &str, from: &User, to: &User) -> String {
+    let (from, to) = (from.member().to_string(), to.member().to_string());
+    let encoded = |member: &str| member.replace(':', "%3A");
+    let changed = url
+        .replace(&format!("/{from}?"), &format!("/{to}?"))
+        .replace(&format!("/{}?", encoded(&from)), &format!("/{}?", encoded(&to)));
+    assert_ne!(changed, url, "{url}");
+    changed
+}
+
+/// The arguments of a call with every value that isn't a key of the conversation, message or file made unreadable.
+fn unreadable(arguments: &Value) -> Value {
+    let mut arguments = arguments.clone();
+    if let Some(fields) = arguments.as_object_mut() {
+        for (name, value) in fields.iter_mut() {
+            if !["conversation", "message", "attachment"].contains(&name.as_str()) {
+                *value = json!({ "not": "readable" });
+            }
+        }
+        fields.insert("unknown".to_owned(), json!(true));
+    }
+    arguments
+}
+
+#[laravel::test(app = create_app)]
+async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app: Application) -> laravel::Result<()> {
+    let ada = User::admin("Ada").await?;
+    let writing = token(&ada).await?;
+    let reading = reading_token(&ada).await?;
+
+    let all = rpc(&app, &writing, "tools/list", json!({})).await.json();
+    let read = rpc(&app, &reading, "tools/list", json!({})).await.json();
+
+    let names = |listed: &Value| -> Vec<String> {
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&all).len(), 31);
+    assert_eq!(
+        names(&read),
+        [
+            "chat_conversations_list",
+            "chat_conversation_get",
+            "chat_messages_list",
+            "chat_thread_get",
+            "chat_pins_list",
+            "chat_bookmarks_list",
+            "chat_search",
+            "chat_unread",
+            "chat_people",
+            "chat_attachment_get",
+        ]
+    );
+    for tool in all["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
+        let name = tool["name"].as_str().unwrap();
+        let text = format!("chat_tool_{}", name.trim_start_matches("chat_"));
+        assert!(
+            MESSAGES.contains(&(text.as_str(), tool["description"].as_str().unwrap())),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn without_a_token_nothing_is_called(app: Application) -> laravel::Result<()> {
+    let response = rpc(
+        &app,
+        "cht_not-a-token",
+        "tools/call",
+        json!({ "name": "chat_unread", "arguments": {} }),
+    )
+    .await;
+
+    response.assert_unauthorized();
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_may_not_use_the_chat_is_refused_by_every_tool_before_its_arguments(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let alan = User::admin("Alan").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let nobody = User::may_do("Nobody", &[]).await?;
+    let robot = User::admin("Robot").await?;
+    let before = rows().await?;
+    let mut calls = 0;
+
+    for user in [&nobody, &robot] {
+        let token = token(user).await?;
+        for (tool, arguments) in chat.calls(&alan) {
+            assert_eq!(
+                refused(&app, &token, tool, arguments.clone()).await,
+                FORBIDDEN,
+                "{tool}"
+            );
+            assert_eq!(
+                refused(&app, &token, tool, unreadable(&arguments)).await,
+                FORBIDDEN,
+                "{tool}"
+            );
+            pace(&app, &mut calls);
+        }
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn groups_and_channels_need_their_own_right(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let grace = User::using("Grace").await?;
+    let token = token(&grace).await?;
+
+    let group = refused(&app, &token, "chat_group_create", json!({ "title": 7 })).await;
+    let channel = refused(&app, &token, "chat_channel_open", json!({ "title": 7 })).await;
+
+    assert_eq!((group.as_str(), channel.as_str()), (FORBIDDEN, FORBIDDEN));
+    assert_eq!(count("chat_conversations").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_isnt_a_member_finds_nothing_before_their_arguments_are_read(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let alan = User::admin("Alan").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&alan).await?;
+    let before = rows().await?;
+    let mut calls = 0;
+
+    for (tool, arguments) in chat.calls(&alan) {
+        if arguments.get("conversation").is_none() || tool == "chat_channel_join" {
+            continue;
+        }
+        assert_eq!(
+            refused(&app, &token, tool, arguments.clone()).await,
+            NOT_FOUND,
+            "{tool}"
+        );
+        assert_eq!(
+            refused(&app, &token, tool, unreadable(&arguments)).await,
+            NOT_FOUND,
+            "{tool}"
+        );
+        pace(&app, &mut calls);
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn a_message_or_file_is_named_with_its_own_conversation(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let alan = User::admin("Alan").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let (elsewhere, _) = group_with(&ada, &[]).await?;
+    let token = token(&ada).await?;
+    let before = rows().await?;
+
+    for (tool, mut arguments) in chat.calls(&alan) {
+        if arguments.get("message").is_none() && arguments.get("attachment").is_none() {
+            continue;
+        }
+        arguments["conversation"] = json!(elsewhere.get());
+        assert_eq!(refused(&app, &token, tool, arguments).await, NOT_FOUND, "{tool}");
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&ada).await?;
+    let before = rows().await?;
+
+    for (tool, arguments, field) in chat.invalid_calls() {
+        let errors = invalid(&app, &token, tool, arguments).await;
+        assert!(errors[field][0].is_string(), "{tool}: {errors}");
+    }
+    for tool in ["chat_conversation_get", "chat_message_send", "chat_pin"] {
+        let errors = invalid(&app, &token, tool, json!({ "conversation": "first" })).await;
+        assert!(errors["conversation"][0].is_string(), "{tool}: {errors}");
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _disk = storage::fake("local")?;
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let alan = User::admin("Alan").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&ada).await?;
+
+    for (tool, arguments) in chat.calls(&alan) {
+        let result = call(&app, &token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(false), "{tool}: {result}");
+        assert!(result["structuredContent"].is_object(), "{tool}: {result}");
+    }
+
+    let c = chat.conversation;
+    let conversations: i64 = db::table("chat_conversations").count().await?.try_into().unwrap();
+    assert_eq!(
+        conversations, 5,
+        "the group, the channel, a direct, a group and a channel"
+    );
+    let message: (Option<String>, Option<laravel::time::Timestamp>) = db::table("chat_messages")
+        .filter(col("id").eq(chat.message))
+        .select(["body", "deleted_at"])
+        .first()
+        .await?
+        .unwrap();
+    assert!(message.0.is_none() && message.1.is_some(), "deleted last: {message:?}");
+    let hello: u64 = db::table("chat_messages")
+        .filter(col("conversation_id").eq(c))
+        .filter(col("body").eq("Hello"))
+        .count()
+        .await?;
+    assert_eq!(hello, 2, "the first message of the group, and the one sent");
+    let alan_left: bool = db::table("chat_members")
+        .filter(col("conversation_id").eq(c))
+        .filter(col("member_id").eq(alan.id))
+        .filter(col("left_at").is_not_null())
+        .exists()
+        .await?;
+    assert!(alan_left, "added, then taken out");
+    let (notify, draft): (String, Option<String>) = db::table("chat_members")
+        .filter(col("conversation_id").eq(c))
+        .filter(col("member_id").eq(ada.id))
+        .filter(col("member_kind").eq("person"))
+        .select(["notify", "draft"])
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!((notify.as_str(), draft.as_deref()), ("mentions", Some("Later")));
+    assert_eq!(
+        (
+            count("chat_reactions").await?,
+            count("chat_pins").await?,
+            count("chat_bookmarks").await?
+        ),
+        (0, 0, 0)
+    );
+    let grace_joined: bool = db::table("chat_members")
+        .filter(col("conversation_id").eq(chat.channel))
+        .filter(col("member_id").eq(ada.id))
+        .exists()
+        .await?;
+    assert!(grace_joined);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn an_agent_answers_as_itself_and_streams_its_answer(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let assistant = User::using("Assistant").await?;
+    let direct = laravel_rust_chat::open_direct(ada.member(), ASSISTANT).await?;
+    let token = token(&assistant).await?;
+    let c = direct.id.get();
+
+    let sent = done(
+        &app,
+        &token,
+        "chat_message_send",
+        json!({ "conversation": c, "body": "Let me", "client_ref": "answer-1" }),
+    )
+    .await;
+    let m = sent["message"]["id"].as_i64().unwrap();
+    for part in [" look", " that up."] {
+        done(
+            &app,
+            &token,
+            "chat_message_append",
+            json!({ "conversation": c, "message": m, "text": part }),
+        )
+        .await;
+    }
+    let again = done(
+        &app,
+        &token,
+        "chat_message_send",
+        json!({ "conversation": c, "body": "Let me", "client_ref": "answer-1" }),
+    )
+    .await;
+
+    assert_eq!(sent["message"]["author"], json!({ "kind": "agent", "id": 1 }));
+    assert_eq!(
+        (sent["is_new"].clone(), again["is_new"].clone()),
+        (json!(true), json!(false))
+    );
+    assert_eq!(again["message"]["body"], json!("Let me look that up."));
+    assert_eq!(count("chat_messages").await?, 1);
+    assert_eq!(unread(direct.id, ada.member()).await?, (1, 0));
+    let appended: Vec<String> = broadcasts
+        .broadcasted::<MessageAppended>()
+        .iter()
+        .map(|event| event.payload["body"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(appended, ["Let me look", "Let me look that up."]);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn only_the_author_continues_or_edits_a_message(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&grace).await?;
+    let (c, m) = (chat.conversation.get(), chat.message.get());
+
+    let appended = refused(
+        &app,
+        &token,
+        "chat_message_append",
+        json!({ "conversation": c, "message": m, "text": "!" }),
+    );
+    let edited = refused(
+        &app,
+        &token,
+        "chat_message_edit",
+        json!({ "conversation": c, "message": m, "body": "!" }),
+    );
+
+    assert_eq!(appended.await, FORBIDDEN);
+    assert_eq!(edited.await, FORBIDDEN);
+    let said: String = db::table("chat_messages")
+        .filter(col("id").eq(m))
+        .value("body")
+        .await?
+        .unwrap();
+    assert_eq!(said, "The plan");
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn a_file_is_handed_out_through_its_address_to_a_member_only(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let disk = storage::fake("local")?;
+    disk.put("chat/plan.pdf", b"%PDF".to_vec()).await?;
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&grace).await?;
+    let arguments = json!({ "conversation": chat.conversation.get(), "attachment": chat.attachment });
+
+    let shown = done(&app, &token, "chat_attachment_get", arguments.clone()).await;
+    let url = shown["url"].as_str().unwrap().to_owned();
+    let downloaded = app.get(&url).await;
+    let forged = app.get(forged(&url, &grace, &ada)).await;
+
+    assert_eq!(shown["attachment"]["name"], json!("plan.pdf"));
+    assert_eq!(shown["expires_in_seconds"], json!(300));
+    downloaded.assert_ok();
+    assert_eq!(downloaded.text(), "%PDF");
+    forged.assert_forbidden();
+    laravel_rust_chat::remove_member(chat.conversation, ada.member(), grace.member()).await?;
+    app.get(&url).await.assert_not_found();
+    app.travel(301.seconds());
+    app.get(&url).await.assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn files_are_sent_through_an_upload_address_as_its_member(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _disk = storage::fake("local")?;
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&grace).await?;
+
+    let given = done(
+        &app,
+        &token,
+        "chat_attachment_upload_url",
+        json!({ "conversation": chat.conversation.get() }),
+    )
+    .await;
+    let url = given["url"].as_str().unwrap().to_owned();
+    let file = || laravel::http::client::Attachment::fake_image("photo.png", 4, 4);
+    let sent = app
+        .post(&url)
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "A photo")])
+        .await;
+    let everyone = app
+        .post(&url)
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "<@all>")])
+        .await;
+    let raised = app
+        .post(url.replace("everyone=0", "everyone=1"))
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "<@all>")])
+        .await;
+
+    sent.assert_created()
+        .assert_json_path("author", json!({ "kind": "person", "id": grace.id }));
+    everyone
+        .assert_forbidden()
+        .assert_json_path("message", json!(MENTION_EVERYONE_NOT_ALLOWED));
+    raised
+        .assert_forbidden()
+        .assert_json_path("message", json!("Invalid signature."));
+    assert_eq!(count("chat_attachments").await?, 2);
+    app.travel(301.seconds());
+    app.post(&url)
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "Late")])
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_may_not_use_voice_gets_no_address_that_sends_one(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::may_do("Grace", &[ChatAbility::Use]).await?;
+    let chat = Chat::of(&ada, &grace).await?;
+
+    let grace_url = done(
+        &app,
+        &token(&grace).await?,
+        "chat_attachment_upload_url",
+        json!({ "conversation": chat.conversation.get() }),
+    )
+    .await;
+    let ada_url = done(
+        &app,
+        &token(&ada).await?,
+        "chat_attachment_upload_url",
+        json!({ "conversation": chat.conversation.get() }),
+    )
+    .await;
+
+    assert!(grace_url["url"].as_str().unwrap().contains("voice=0"));
+    assert!(ada_url["url"].as_str().unwrap().contains("voice=1"));
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn a_streamed_part_takes_a_fixed_number_of_statements(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let assistant = User::using("Assistant").await?;
+    let direct = laravel_rust_chat::open_direct(ada.member(), ASSISTANT).await?;
+    let token = token(&assistant).await?;
+    let c = direct.id.get();
+    let sent = done(
+        &app,
+        &token,
+        "chat_message_send",
+        json!({ "conversation": c, "body": "Let me" }),
+    )
+    .await;
+    let m = sent["message"]["id"].as_i64().unwrap();
+    let statements = crate::common::recording();
+
+    done(
+        &app,
+        &token,
+        "chat_message_append",
+        json!({ "conversation": c, "message": m, "text": " see" }),
+    )
+    .await;
+
+    let queries = crate::common::queries(&statements);
+    // The token and its holder; the lock, the membership and the message of the conversation, before the arguments
+    // are read; what continuing a message takes on its own (`appending.rs`); the record of the call. SQLite takes each
+    // lock with a write first.
+    let on_sqlite = statements.lock().unwrap()[0].0 == laravel::db::Driver::Sqlite;
+    assert_eq!(
+        queries.len(),
+        2 + 3 + 8 + 1 + 2 * usize::from(on_sqlite),
+        "{queries:#?}"
+    );
+    Ok(())
+}

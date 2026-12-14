@@ -614,6 +614,8 @@ async fn members_changed(
         .into_iter()
         .chain(removed.iter().copied())
         .collect();
+    #[cfg(feature = "webhooks")]
+    crate::webhooks::members_changed(conversation, &added, &removed).await?;
     MembersChanged {
         conversation_id: conversation,
         kind,

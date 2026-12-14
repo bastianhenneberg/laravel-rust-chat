@@ -7,7 +7,8 @@ Dies ist ein Community-Paket. Es wird nicht von Laravel erstellt, gepflegt oder 
 English: [README.md](README.md)
 
 **In Entwicklung.** Noch ist nichts veröffentlicht. Das Crate enthält die Unterhaltungen und ihre Nachrichten als
-Rust-API und als JSON-Routen mit ihren Kanälen, Dateien, Sprachnachrichten und Suche; Seiten und MCP-Werkzeuge folgen.
+Rust-API und als JSON-Routen mit ihren Kanälen, Dateien, Sprachnachrichten und Suche, als MCP-Werkzeuge und als
+signierte Webhooks; Seiten folgen.
 Sicherheitslücken bitte wie in
 [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md) beschrieben melden.
 
@@ -131,6 +132,74 @@ darf. Eine Eingabe, die nicht passt, antwortet mit `422` unter ihrem Feld.
 | `GET /people?q` | Personen zum Erwähnen oder Hinzufügen, aus `ChatDirectory` |
 | `GET /attachments/{a}` | Führt zur signierten Adresse einer Datei; siehe [Dateien](#dateien-und-sprachnachrichten) |
 
+## MCP-Werkzeuge
+
+Mit dem Feature `mcp` gibt `mcp::tools::<User>(area)` die Werkzeuge des Chats an
+[laravel-rust-mcp-access](https://crates.io/crates/laravel-rust-mcp-access), eines je Route: Ein KI-Agent der Anwendung
+liest und schreibt im Chat mit seinem eigenen Token, als er selbst, mit den Rechten, die die Anwendung seinem Konto
+gibt. Wer Tokens hält, implementiert `mcp::ChatHolder`, das das Konto nennt, das der Chat fragt:
+
+```rust
+impl ChatHolder for User {
+    type User = User;
+
+    fn chat_user(&self) -> Option<&User> {
+        Some(self)
+    }
+}
+
+McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(Area::Chat))
+```
+
+Jedes Werkzeug fragt in dieser Reihenfolge, bevor es den Rest seiner Argumente liest: ob der Inhaber den Chat nutzen
+(`Use`) und tun darf, was das Werkzeug tut (`CreateGroups`, `CreateChannels`), und ob er Mitglied der Unterhaltung ist,
+die es nennt; eine Nachricht oder eine Datei wird mit ihrer Unterhaltung genannt. Wer nicht darf, hört „das darfst du
+nicht“, wer kein Mitglied ist, „nicht gefunden“. Ein Werkzeug, das etwas ändert, sperrt seine Unterhaltung als Erstes
+in seiner Transaktion, damit es wie die Routen auf eine andere Änderung an ihr wartet.
+
+| Werkzeuge | Was sie tun |
+|---|---|
+| `chat_conversations_list`, `chat_conversation_get`, `chat_messages_list`, `chat_thread_get`, `chat_pins_list`, `chat_bookmarks_list`, `chat_search`, `chat_unread`, `chat_people` | Lesen wie die Routen |
+| `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Unterhaltungen und der eigene Platz darin |
+| `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Nachrichten; ein `client_ref` lässt erneutes Senden die Nachricht finden |
+| `chat_message_append` | Hängt Text an die eigene Nachricht in den ersten zwei Minuten nach dem Senden, für eine Antwort, die gestreamt wird: Jeder Teil erreicht die Mitglieder sofort als `MessageAppended` und zählt als eine ungelesene Nachricht |
+| `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt |
+| `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert und erlaubt `<@all>` und Sprache nur, wenn er darf |
+
+Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert und brauchen keine Sitzung, und wer
+inzwischen gegangen ist, wird abgewiesen. Die Beschreibung eines Werkzeugs ist eine der `MESSAGES` (`chat_tool_…`), die
+`ChatHolder::translate_tool` übersetzt.
+
+## Webhooks
+
+Mit dem Feature `webhooks` sendet `ChatServiceProvider::webhooks(SignedWebhooks::new(subscribers))` die Ereignisse des
+Chats an Endpunkte, die die Anwendung nennt, signiert, wie [Standard Webhooks](https://www.standardwebhooks.com) es
+verlangt: Der Dienst eines KI-Agenten hört von einer Nachricht für ihn, antwortet über die MCP-Werkzeuge und braucht
+sonst nichts von der Anwendung.
+
+| Typ | Für wen |
+|---|---|
+| `chat.message.created`, `chat.mention` | Jedes Mitglied, das seine Einstellungen von einer neuen Nachricht hören lassen; `chat.mention`, wenn sie es erwähnt |
+| `chat.member.added`, `chat.member.removed` | Das Mitglied, das einer Unterhaltung hinzugefügt wurde, oder das sie verließ oder entfernt wurde |
+
+Der Body ist `{"type", "timestamp", "data"}`, mit den Headern `webhook-id` (bei jedem Versuch derselbe),
+`webhook-timestamp` und `webhook-signature` (`v1,` und der HMAC-SHA256 in Base64). `data` enthält die Unterhaltung,
+das Mitglied und bei einer Nachricht die Nachricht, wie das Mitglied sie beim Senden liest: Eine inzwischen gelöschte
+Nachricht oder ein inzwischen gegangenes Mitglied wird nicht gemeldet.
+
+Die Anwendung implementiert `WebhookSubscribers`: die Endpunkte von Mitgliedern in einem Aufruf, und jeden Endpunkt mit
+URL und `WebhookSecret` erst beim Senden, damit der Chat kein Geheimnis aufbewahrt, auch nicht in seiner Queue; und
+was geschieht, wenn ein Endpunkt `410 Gone` antwortet. Jedes Ereignis geht in einem eigenen Job, `chat.webhook`, an
+jeden Endpunkt: `2xx` nimmt es an; `429`, `5xx`, eine Zeitüberschreitung nach 15 Sekunden oder keine Antwort wird nach
+10 Sekunden, einer Minute, 5 und 30 Minuten, 2 und 6 Stunden erneut versucht, oder nach einem `Retry-After` bis zu 6
+Stunden, insgesamt achtmal; jede andere Antwort wird aufgegeben.
+
+Der Chat sendet nur über HTTPS an einen Host im öffentlichen Internet: Eine Adresse aus den eigenen Netzen des Servers
+(Loopback, privat, link-lokal wie `169.254.169.254`, geteilt, deren IPv6-Formen) wird abgewiesen, ein Hostname wird
+beim Auflösen geprüft, und die Verbindung nutzt die geprüften Adressen, sodass ein Name, der einen Moment später
+woandershin zeigt, nichts Neues erreicht. Keine Weiterleitung wird verfolgt, kein Proxy gefragt.
+`SignedWebhooks::allow_private_networks` hebt das für einen Test oder einen Entwicklungsrechner auf.
+
 ## Echtzeit
 
 | Kanal | Wer zuhören darf | Was er trägt |
@@ -201,7 +270,7 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
   eine Nachricht. Eingaben, die nicht passen, ergeben einen Validierungsfehler (`422`) unter ihrem Feld, dessen
   Meldung in `MESSAGES` steht, unter dem Namen, unter dem eine Anwendung sie übersetzt.
 - Jede Änderung meldet sich mit einem Ereignis, sobald die Transaktion bestätigt ist: `MessageSent`, `MessageEdited`,
-  `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden auf dem eigenen
+  `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden auf dem eigenen
   Kanal `chat.members.person.{id}` jedes Mitglieds gesendet, das die Änderung nach ihrer Sperre liest; `ReadUpTo` nur
   auf dem des Lesenden, und `MembersChanged` zusätzlich auf den Kanälen derer, die gingen. Eine Unterhaltung hat
   keinen eigenen Kanal.
@@ -212,8 +281,7 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
 - Wer den Chat nicht mehr nutzen darf oder gesperrt wird, behält auf einer noch offenen Seite seinen eigenen Kanal
   und `chat.presence`, bis sie sich neu verbindet: Reverb kann ein Abonnement noch nicht vom Server aus beenden. Er
   hört nur, was in Unterhaltungen geschieht, deren Mitglied er noch ist; auch aus denen gehört er entfernt.
-- Lesebestätigungen je Person, Seiten, MCP-Werkzeuge, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen
-  später.
+- Lesebestätigungen je Person, Seiten, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen später.
 
 ## Entwickeln
 

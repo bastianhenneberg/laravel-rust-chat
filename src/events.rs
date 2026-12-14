@@ -15,7 +15,7 @@ use laravel::event::Event;
 use serde::Serialize;
 
 use crate::body::Redacted;
-use crate::{AttachmentId, ConversationId, ConversationKind, Emoji, Member, Message, MessageId};
+use crate::{AttachmentId, Body, ConversationId, ConversationKind, Emoji, Member, Message, MessageId};
 
 /// A message was sent: the message as stored.
 #[derive(Clone, Debug, Event)]
@@ -40,6 +40,23 @@ pub struct MessageEdited {
     pub conversation_id: ConversationId,
     /// The message after the change.
     pub message: Message,
+    /// Who hears of it, each on their own channel: the conversation's members when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// Text was added to the end of a message its author is still writing, such as an agent's answer as it comes: the
+/// message's whole text as it is now.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct MessageAppended {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// The message.
+    pub message_id: MessageId,
+    /// Its whole text after the addition.
+    pub body: Body,
     /// Who hears of it, each on their own channel: the conversation's members when it happened.
     #[event(skip)]
     pub recipients: Vec<Member>,
@@ -222,6 +239,7 @@ macro_rules! heard_by_their_recipients {
 heard_by_their_recipients!(
     MessageSent,
     MessageEdited,
+    MessageAppended,
     MessageDeleted,
     MessageTranscribed,
     Typing,
