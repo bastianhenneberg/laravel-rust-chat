@@ -157,7 +157,7 @@ it waits for another change of it as the routes do.
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Messages; a `client_ref` makes sending again find the message |
 | `chat_message_append` | Adds text to the end of the holder's own message in the first two minutes after it was sent, for an answer that is streamed: each part reaches the members at once as `MessageAppended`, and counts as one unread message |
 | `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes |
-| `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation, and allows `<@all>` and voice only when the holder may |
+| `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation, and allows `<@all>` and voice only when the holder may when it is given; posting to it again answers with the message it sent |
 
 A file never passes through MCP itself: its addresses are signed for one member and need no session, and a member who
 left since is refused. A tool's description is one of `MESSAGES` (`chat_tool_…`), which `ChatHolder::translate_tool`

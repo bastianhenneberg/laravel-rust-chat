@@ -378,25 +378,76 @@ async fn what_the_member_may_no_longer_read_isnt_sent(app: Application) -> larav
         delete(sent.message.id, ada.member()).await
     })
     .await?;
+    // Sent while the assistant is still a member: only the deletion keeps it back.
+    assert_eq!(deleted.len(), 1);
+    app.job(deleted[0].clone()).await.assert_succeeded();
+    http.assert_not_sent(is_about_a_message);
+
     let after_leaving = queued(|| async {
         send(group.id, ada.member(), NewMessage::text(body("Secret plans"))).await?;
         remove_member(group.id, ada.member(), ASSISTANT).await
     })
     .await?;
 
-    assert_eq!(
-        (deleted.len(), after_leaving.len()),
-        (1, 2),
-        "the message, then the message and the removal"
-    );
-    for delivery in deleted.into_iter().chain(after_leaving) {
+    assert_eq!(after_leaving.len(), 2, "the message and the removal");
+    for delivery in after_leaving {
         if delivery.id().starts_with("msg_chat_removed") {
             continue;
         }
         app.job(delivery).await.assert_succeeded();
     }
-
     http.assert_not_sent(is_about_a_message);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn an_addition_isnt_told_to_who_left_before_it_was_sent(app: Application) -> laravel::Result<()> {
+    let http = client::fake();
+    let _broadcasts = laravel::broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    subscribe(ASSISTANT, HOOK).await?;
+    let group = laravel_rust_chat::create_group(ada.member(), laravel_rust_chat::NewGroup::new()).await?;
+
+    let added = queued(|| async {
+        add_members(group.id, ada.member(), [ASSISTANT]).await?;
+        remove_member(group.id, ada.member(), ASSISTANT).await
+    })
+    .await?;
+
+    assert_eq!(added.len(), 2, "the addition and the removal");
+    for delivery in added {
+        app.job(delivery).await.assert_succeeded();
+    }
+    let kinds: Vec<Value> = http
+        .sent()
+        .iter()
+        .map(|request| payload(request)["type"].clone())
+        .collect();
+    assert_eq!(kinds, [json!("chat.member.removed")]);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn being_added_again_is_told_again_under_a_new_webhook_id(app: Application) -> laravel::Result<()> {
+    let http = client::fake();
+    let _broadcasts = laravel::broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    subscribe(ASSISTANT, HOOK).await?;
+    let group = laravel_rust_chat::create_group(ada.member(), laravel_rust_chat::NewGroup::new()).await?;
+
+    add_members(group.id, ada.member(), [ASSISTANT]).await?;
+    remove_member(group.id, ada.member(), ASSISTANT).await?;
+    app.travel(1.seconds());
+    add_members(group.id, ada.member(), [ASSISTANT]).await?;
+
+    let added: Vec<String> = http
+        .sent()
+        .iter()
+        .filter(|request| payload(request)["type"] == json!("chat.member.added"))
+        .filter_map(|request| request.header("webhook-id").map(str::to_owned))
+        .collect();
+    assert_eq!(added.len(), 2);
+    assert_ne!(added[0], added[1]);
     Ok(())
 }
 

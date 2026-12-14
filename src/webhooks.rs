@@ -553,7 +553,7 @@ impl reqwest::dns::Resolve for PublicOnly {
         let host = name.as_str().to_owned();
         Box::pin(async move {
             let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            if addresses.is_empty() || !addresses.iter().all(|address| is_public(address.ip())) {
+            if !are_all_public(&addresses) {
                 let refused: Box<dyn StdError + Send + Sync> =
                     format!("{host} resolves to an address that isn't public").into();
                 return Err(refused);
@@ -562,6 +562,12 @@ impl reqwest::dns::Resolve for PublicOnly {
             Ok(addresses)
         })
     }
+}
+
+/// Whether a name resolved to `addresses` may be connected to: there is one, and every one is public, so that a name
+/// with one public and one inner address can't lead into the server's own network.
+fn are_all_public(addresses: &[SocketAddr]) -> bool {
+    !addresses.is_empty() && addresses.iter().all(|address| is_public(address.ip()))
 }
 
 /// Whether `address` is reachable on the public internet: none of the loopback, private, link-local, shared,
@@ -594,7 +600,11 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
         return is_public_v4(mapped);
     }
     let segments = address.segments();
-    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address that decides.
+    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address that decides. The local-use NAT64 prefix
+    // (64:ff9b:1::/48) and Teredo (2001::/32) may carry any of the network's own, so they are never public.
+    if segments[..3] == [0x64, 0xff9b, 1] || segments[..2] == [0x2001, 0] {
+        return false;
+    }
     if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         let [_, _, _, _, _, _, high, low] = segments;
         return is_public_v4(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)));
@@ -636,12 +646,25 @@ mod tests {
             "64:ff9b::a00:1",
             "2002:a00:1::",
             "2001:db8::1",
+            "64:ff9b:1::a9fe:a9fe",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
         ] {
             assert!(!is_public(address.parse().unwrap()), "{address}");
         }
         for address in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
             assert!(is_public(address.parse().unwrap()), "{address}");
         }
+    }
+
+    #[test]
+    fn a_name_is_connected_to_only_when_every_address_it_resolves_to_is_public() {
+        let public: SocketAddr = "1.1.1.1:443".parse().unwrap();
+        let inner: SocketAddr = "127.0.0.1:443".parse().unwrap();
+
+        assert!(are_all_public(&[public]));
+        assert!(!are_all_public(&[public, inner]));
+        assert!(!are_all_public(&[inner, public]));
+        assert!(!are_all_public(&[]));
     }
 
     #[test]

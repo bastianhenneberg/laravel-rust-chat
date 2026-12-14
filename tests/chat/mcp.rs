@@ -641,6 +641,68 @@ async fn files_are_sent_through_an_upload_address_as_its_member(app: Application
 }
 
 #[laravel::test(app = create_app)]
+async fn an_upload_address_sends_one_message_and_none_after_its_member_left(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _disk = storage::fake("local")?;
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&grace).await?;
+    let address = || {
+        done(
+            &app,
+            &token,
+            "chat_attachment_upload_url",
+            json!({ "conversation": chat.conversation.get() }),
+        )
+    };
+    let post = |url: String, text: &'static str| {
+        app.post(url)
+            .header("accept", "application/json")
+            .attach(
+                "files[]",
+                laravel::http::client::Attachment::fake_image("photo.png", 4, 4),
+            )
+            .form(vec![("body", text)])
+    };
+    let url = address().await["url"].as_str().unwrap().to_owned();
+    let left = address().await["url"].as_str().unwrap().to_owned();
+    let messages = count("chat_messages").await?;
+
+    let first = post(url.clone(), "Once").await;
+    let again = post(url, "Twice").await;
+
+    first.assert_created();
+    again.assert_ok().assert_json_path("body", json!("Once"));
+    assert_eq!(first.json()["id"], again.json()["id"]);
+    assert_eq!(count("chat_messages").await?, messages + 1);
+    laravel_rust_chat::remove_member(chat.conversation, ada.member(), grace.member()).await?;
+    post(left, "Gone").await.assert_not_found();
+    assert_eq!(count("chat_messages").await?, messages + 1);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_doesnt_own_a_conversation_adds_nobody_before_their_list_is_read(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&grace).await?;
+
+    let refused = refused(
+        &app,
+        &token,
+        "chat_members_add",
+        json!({ "conversation": chat.conversation.get(), "members": "nobody" }),
+    )
+    .await;
+
+    assert_eq!(refused, FORBIDDEN);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
 async fn who_may_not_use_voice_gets_no_address_that_sends_one(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::admin("Ada").await?;

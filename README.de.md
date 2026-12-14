@@ -164,7 +164,7 @@ in seiner Transaktion, damit es wie die Routen auf eine andere Änderung an ihr 
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Nachrichten; ein `client_ref` lässt erneutes Senden die Nachricht finden |
 | `chat_message_append` | Hängt Text an die eigene Nachricht in den ersten zwei Minuten nach dem Senden, für eine Antwort, die gestreamt wird: Jeder Teil erreicht die Mitglieder sofort als `MessageAppended` und zählt als eine ungelesene Nachricht |
 | `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt |
-| `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert und erlaubt `<@all>` und Sprache nur, wenn er darf |
+| `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert und erlaubt `<@all>` und Sprache nur, wenn er es beim Ausstellen darf; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
 
 Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert und brauchen keine Sitzung, und wer
 inzwischen gegangen ist, wird abgewiesen. Die Beschreibung eines Werkzeugs ist eine der `MESSAGES` (`chat_tool_…`), die

@@ -104,7 +104,7 @@ laravel_rust_support::messages! {
     /// The description of the MCP tool `chat_attachment_get`.
     TOOL_ATTACHMENT_GET = "Shows a file of a message and an address that downloads it in the next five minutes.";
     /// The description of the MCP tool `chat_attachment_upload_url`.
-    TOOL_ATTACHMENT_UPLOAD_URL = "Gives an address that sends one message with files to a conversation in the next five minutes: post a form with files[] and, if you like, body, voice, thread_root and client_ref to it.";
+    TOOL_ATTACHMENT_UPLOAD_URL = "Gives an address that sends one message with files to a conversation in the next five minutes: post a form with files[] and, if you like, body, voice and thread_root to it. Posting again answers with the message it sent.";
     /// The description of the MCP tool `chat_direct_open`.
     TOOL_DIRECT_OPEN = "Opens your direct conversation with a person or an agent, such as p:12, or finds the one you have.";
     /// The description of the MCP tool `chat_group_create`.
