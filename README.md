@@ -354,6 +354,9 @@ name of its message in `MESSAGES`. Without the feature the crate brings no Inert
   transaction that locks the conversation's row first, then reads, checks and writes; two changes of one conversation
   wait for each other, and a refusal comes before anything is written. On SQLite, which has no row locks, a write that
   changes nothing takes the database's lock first.
+- A route reads the membership twice, and on purpose: once before the lock, so that rights are checked before the
+  input is read, and once under it, because the member may have left in between. A query log shows the second read
+  as a repeated query.
 - Opening a direct conversation or the channel of a context, which may not be there yet, first locks the one row of
   `chat_locks`, then the conversation if it is there: openings take turns, and one finds what the one before it
   opened. A lock of a key that isn't there would lock a gap of the index on MySQL and MariaDB, where two openings of

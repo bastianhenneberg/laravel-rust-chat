@@ -371,6 +371,9 @@ gibt den Typen `ts_rs::TS`.
   schreibt; zwei Änderungen einer Unterhaltung warten aufeinander, und eine Ablehnung kommt, bevor etwas geschrieben
   ist. Auf SQLite, das keine Zeilensperren kennt, nimmt ein Schreiben, das nichts ändert, zuerst die Sperre der
   Datenbank.
+- Eine Route liest die Mitgliedschaft zweimal, und zwar mit Absicht: einmal vor der Sperre, damit die Rechte geprüft
+  sind, bevor die Eingabe gelesen wird, und einmal unter ihr, weil das Mitglied dazwischen gegangen sein kann. Ein
+  Abfrageprotokoll zeigt das zweite Lesen als wiederholte Abfrage.
 - Wer eine direkte Unterhaltung oder den Kanal eines Kontexts öffnet, die es vielleicht noch nicht gibt, sperrt zuerst
   die eine Zeile von `chat_locks`, dann die Unterhaltung, wenn es sie gibt: Öffnungen kommen nacheinander an die
   Reihe, und eine findet, was die vorige geöffnet hat. Eine Sperre auf einen Schlüssel, den es nicht gibt, sperrte
