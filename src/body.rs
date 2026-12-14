@@ -94,10 +94,7 @@ impl Body {
 
 impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0.chars().next() {
-            Some(first) => write!(f, "Body(\"{first}…\")"),
-            None => f.write_str("Body(\"\")"),
-        }
+        f.debug_tuple("Body").field(&Redacted(&self.0)).finish()
     }
 }
 
@@ -162,8 +159,8 @@ impl Document {
     }
 }
 
-/// A block of a message's text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// A block of a message's text. Its debug output shows only the first character of a text, as [`Body`]'s does.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Block {
@@ -195,8 +192,8 @@ pub enum Block {
     Rule,
 }
 
-/// A part of a paragraph.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// A part of a paragraph. Its debug output shows only the first character of a text or a link, as [`Body`]'s does.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Inline {
@@ -240,6 +237,57 @@ pub enum Inline {
     },
     /// A line break within a paragraph.
     LineBreak,
+}
+
+impl fmt::Debug for Block {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Paragraph { content } => f.debug_struct("Paragraph").field("content", content).finish(),
+            Self::Quote { blocks } => f.debug_struct("Quote").field("blocks", blocks).finish(),
+            Self::Code { language, text } => f
+                .debug_struct("Code")
+                .field("language", language)
+                .field("text", &Redacted(text))
+                .finish(),
+            Self::List { start, items } => f
+                .debug_struct("List")
+                .field("start", start)
+                .field("items", items)
+                .finish(),
+            Self::Rule => f.write_str("Rule"),
+        }
+    }
+}
+
+impl fmt::Debug for Inline {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text { text } => f.debug_struct("Text").field("text", &Redacted(text)).finish(),
+            Self::Code { text } => f.debug_struct("Code").field("text", &Redacted(text)).finish(),
+            Self::Emphasis { content } => f.debug_struct("Emphasis").field("content", content).finish(),
+            Self::Strong { content } => f.debug_struct("Strong").field("content", content).finish(),
+            Self::Strikethrough { content } => f.debug_struct("Strikethrough").field("content", content).finish(),
+            Self::Link { href, content } => f
+                .debug_struct("Link")
+                .field("href", &Redacted(href))
+                .field("content", content)
+                .finish(),
+            Self::Mention { member } => f.debug_struct("Mention").field("member", member).finish(),
+            Self::LineBreak => f.write_str("LineBreak"),
+        }
+    }
+}
+
+/// A text in debug output: only its first character.
+struct Redacted<'a>(&'a str);
+
+impl fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.chars().next() {
+            Some(first) => write!(f, "\"{first}…\""),
+            None => f.write_str("\"\""),
+        }
+    }
 }
 
 /// What a start tag opened, until its end.

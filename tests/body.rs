@@ -147,9 +147,13 @@ fn deep_nesting_is_refused_without_overflowing_the_stack() {
 
 #[test]
 fn the_text_of_a_body_is_kept_out_of_logs() {
-    let body = Body::parse("My password is hunter2").unwrap();
+    let body = Body::parse("My password is `hunter2`, see [here](mailto:ada@example.com)").unwrap();
 
     assert_eq!(format!("{body:?}"), "Body(\"M…\")");
+    let document = format!("{:?}", body.document());
+    for secret in ["password", "hunter2", "ada@example.com", "here"] {
+        assert!(!document.contains(secret), "{document}");
+    }
 }
 
 #[test]
