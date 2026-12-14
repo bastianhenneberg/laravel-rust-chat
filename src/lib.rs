@@ -83,8 +83,8 @@ pub use draft::Draft;
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
-    Change, ConversationActive, MembersChanged, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed,
-    PinChanged, ReactionChanged, ReadUpTo, Typing,
+    Change, MembersChanged, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed, PinChanged,
+    ReactionChanged, ReadUpTo, Typing,
 };
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
@@ -190,15 +190,15 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
 /// }
 /// ```
 ///
-/// - `chat.conversations.{conversation}` (private): what happens in a conversation, for its members.
-/// - `chat.members.person.{id}` (private): what concerns one person, such as a new message in one of their
-///   conversations, for them alone.
+/// - `chat.members.person.{id}` (private): everything that happens in the person's conversations, and what concerns
+///   them alone, such as how far they read.
 /// - `chat.presence` (presence): who is online, as `{ "kind": "person", "id": 12 }` and nothing more.
 ///
-/// Each is for accounts that [may use](ChatAbility::Use) the chat. A conversation's channel is private, not presence:
-/// who has a conversation open would tell who read what, which the chat doesn't show.
+/// Each is for accounts that [may use](ChatAbility::Use) the chat. A conversation has no channel of its own: Reverb
+/// checks who may listen only when a page subscribes, so a member who left would go on hearing it. Each change goes
+/// to the members it reads after its lock instead, and who left isn't among them. Who has a conversation open isn't
+/// shown either, which would tell who read what.
 pub fn channels<U: ChatUser>(channel: &mut Channels) {
-    channel.private("chat.conversations.{conversation}", http::channels::conversation::<U>);
     channel.private("chat.members.person.{person}", http::channels::person::<U>);
     channel.presence("chat.presence", http::channels::presence::<U>);
 }

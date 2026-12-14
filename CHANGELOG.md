@@ -12,9 +12,12 @@ All notable changes to this crate are documented here. The format follows
   `ChatDirectory` (profiles, finding people), `ChatContext` (showing a context, its people, who may open or join its
   channel) and `ChatEvents` (announcing a new message elsewhere, in a queued job). A guest hears `401`, an account
   without the ability `403`, one that isn't a member `404`, all before the input is read.
-- `channels::<User>`: who may listen to a conversation's channel, to a person's own channel and to who is online.
-  `ConversationActive` tells each other member's channel of a new message, without its text; `Typing` goes through a
-  throttled route with the member the session names, and nothing is kept.
+- `channels::<User>`: a person's own channel and who is online. Every event of a conversation goes to the own channel
+  of each member it reads after its lock, so who left or was removed hears nothing more on a page still open; a
+  conversation has no channel of its own. `Typing` goes through a throttled route with the member the session names,
+  and nothing is kept.
+- `ChatDirectory::reachable`: before anyone is brought into a conversation, the routes ask the application once who
+  the person may reach, and refuse everyone else.
 - Files with a message, up to `Uploads` (10 files of 25 MB unless the application says): checked once the form is
   read and before any is kept, typed by their content, kept under random names on a disk that isn't public, handed out
   through an address signed for one member for five minutes, inline only for pictures and sounds, and deleted with

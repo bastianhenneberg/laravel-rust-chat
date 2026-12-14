@@ -5,6 +5,9 @@ laravel_rust_support::messages! {
 
     /// The error for text that isn't a member, `p:12` or `a:3`.
     MEMBER_INVALID = "Choose a person or an agent.";
+    /// The error under `member` or `members` for someone the person may not bring into a conversation, as the
+    /// application's [`ChatDirectory::reachable`](crate::ChatDirectory::reachable) answers.
+    MEMBER_UNREACHABLE = "Choose people and agents you may write to.";
     /// The error under `body` for a message that shows nothing: only whitespace or invisible characters.
     BODY_EMPTY = "Write a message.";
     /// The error under `body` for a message longer than [`MAX_BODY_CHARS`](crate::MAX_BODY_CHARS).

@@ -78,7 +78,8 @@ pub struct Message {
     pub edited_at: Option<Timestamp>,
     /// When it was deleted: it stays as a tombstone, without its text, so its thread keeps its place.
     pub deleted_at: Option<Timestamp>,
-    /// The key its author gave it, under which sending it again finds it.
+    /// The key its author gave it, under which sending it again finds it. It goes out with the message, so that the
+    /// author's page can replace what it showed while sending; it finds only the author's own messages.
     pub client_ref: Option<ClientRef>,
     /// When it was sent.
     pub created_at: Timestamp,

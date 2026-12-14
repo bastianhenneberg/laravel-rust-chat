@@ -108,7 +108,7 @@ pub(crate) struct MessageRow {
     pub(crate) conversation_id: ConversationId,
     author_kind: Option<MemberKind>,
     author_id: Option<i64>,
-    kind: MessageKind,
+    pub(crate) kind: MessageKind,
     pub(crate) body: Option<Body>,
     pub(crate) thread_root_id: Option<MessageId>,
     thread_reply_count: u32,

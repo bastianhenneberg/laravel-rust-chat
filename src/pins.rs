@@ -3,7 +3,7 @@
 use laravel::db::{self, col, values};
 
 use crate::events::{Change, PinChanged};
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now, recipients};
 use crate::messages::{TOO_MANY_BOOKMARKS, TOO_MANY_PINS};
 use crate::refused::invalid;
 use crate::{Member, MessageId};
@@ -48,6 +48,7 @@ pub async fn pin(id: MessageId, by: Member) -> laravel::Result<()> {
             message_id: id,
             by,
             change: Change::Added,
+            recipients: recipients(conversation.id).await?,
         }
         .dispatch()
         .await
@@ -75,6 +76,7 @@ pub async fn unpin(id: MessageId, by: Member) -> laravel::Result<()> {
             message_id: id,
             by,
             change: Change::Removed,
+            recipients: recipients(conversation.id).await?,
         }
         .dispatch()
         .await

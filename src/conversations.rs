@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::events::MembersChanged;
-use crate::locking::{ATTEMPTS, lock_on_sqlite, locked, membership, now};
+use crate::locking::{ATTEMPTS, lock_on_sqlite, locked, membership, now, recipients};
 use crate::member::any_of;
 use crate::messages::{DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, ONLY_OWNERS, TOO_MANY_MEMBERS};
 use crate::refused::{invalid, refused};
@@ -146,14 +146,13 @@ pub async fn open_direct(one: Member, other: Member) -> laravel::Result<Conversa
                 now,
             )
             .await?;
-            MembersChanged {
-                conversation_id: conversation.id,
-                kind: ConversationKind::Direct,
-                added: vec![lower, higher],
-                removed: Vec::new(),
-                by: None,
-            }
-            .dispatch()
+            members_changed(
+                conversation.id,
+                ConversationKind::Direct,
+                vec![lower, higher],
+                Vec::new(),
+                None,
+            )
             .await?;
         }
         conversation.into_conversation()
@@ -284,14 +283,13 @@ async fn admit(conversation: &ConversationRow, member: Member, now: Timestamp) -
         }
     }
     touch(conversation.id).await?;
-    MembersChanged {
-        conversation_id: conversation.id,
-        kind: conversation.kind,
-        added: vec![member],
-        removed: Vec::new(),
-        by: Some(member),
-    }
-    .dispatch()
+    members_changed(
+        conversation.id,
+        conversation.kind,
+        vec![member],
+        Vec::new(),
+        Some(member),
+    )
     .await
 }
 
@@ -366,15 +364,7 @@ pub async fn add_members(
             return Ok(());
         }
         touch(conversation.id).await?;
-        MembersChanged {
-            conversation_id: conversation.id,
-            kind: conversation.kind,
-            added,
-            removed: Vec::new(),
-            by: Some(by),
-        }
-        .dispatch()
-        .await
+        members_changed(conversation.id, conversation.kind, added, Vec::new(), Some(by)).await
     })
     .await
 }
@@ -453,15 +443,7 @@ async fn take_out(conversation: ConversationId, by: Member, member: Member, remo
             hand_over(conversation.id).await?;
         }
         touch(conversation.id).await?;
-        MembersChanged {
-            conversation_id: conversation.id,
-            kind: conversation.kind,
-            added: Vec::new(),
-            removed: vec![member],
-            by: Some(by),
-        }
-        .dispatch()
-        .await
+        members_changed(conversation.id, conversation.kind, Vec::new(), vec![member], Some(by)).await
     })
     .await
 }
@@ -519,14 +501,13 @@ async fn opened(
         .collect();
     join(id, &joining, None, now).await?;
     let conversation: ConversationRow = db::table("chat_conversations").filter(col("id").eq(id)).sole().await?;
-    MembersChanged {
-        conversation_id: id,
-        kind: conversation.kind,
-        added: joining.iter().map(|(member, _)| *member).collect(),
-        removed: Vec::new(),
-        by: Some(owner),
-    }
-    .dispatch()
+    members_changed(
+        id,
+        conversation.kind,
+        joining.iter().map(|(member, _)| *member).collect(),
+        Vec::new(),
+        Some(owner),
+    )
     .await?;
     conversation.into_conversation()
 }
@@ -594,6 +575,7 @@ pub async fn conversation(id: ConversationId, viewer: Member) -> laravel::Result
     let rows: Vec<MemberRow> = db::table("chat_members")
         .filter(col("conversation_id").eq(id))
         .filter(col("left_at").is_null())
+        .order_by(col("joined_at").asc())
         .order_by(col("id").asc())
         .get()
         .await?;
@@ -623,4 +605,29 @@ pub async fn context_of(id: ConversationId) -> laravel::Result<Option<Context>> 
         .await?
         .or_abort(404)?;
     Ok(conversation.into_conversation()?.context)
+}
+
+/// Tells of members who joined or left: the members after the change hear of it, and so do who left.
+async fn members_changed(
+    conversation: ConversationId,
+    kind: ConversationKind,
+    added: Vec<Member>,
+    removed: Vec<Member>,
+    by: Option<Member>,
+) -> laravel::Result<()> {
+    let recipients = recipients(conversation)
+        .await?
+        .into_iter()
+        .chain(removed.iter().copied())
+        .collect();
+    MembersChanged {
+        conversation_id: conversation,
+        kind,
+        added,
+        removed,
+        by,
+        recipients,
+    }
+    .dispatch()
+    .await
 }

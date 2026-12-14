@@ -8,6 +8,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::body::Redacted;
 use crate::locking::{conversation_of, membership};
 use crate::rows::AttachmentRow;
 use crate::{Member, MessageId, ParseError};
@@ -39,7 +40,7 @@ impl fmt::Display for AttachmentId {
 
 /// A file sent with a message, as a member sees it. Where the file lies stays inside the package: a member gets it only
 /// through a short-lived signed address.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Attachment {
     /// The attachment.
@@ -60,6 +61,21 @@ pub struct Attachment {
     pub(crate) disk: String,
     #[serde(skip)]
     pub(crate) path: String,
+}
+
+/// Shows only the first character of the transcript, as [`Body`](crate::Body) does of a message's text.
+impl fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Attachment")
+            .field("id", &self.id)
+            .field("message_id", &self.message_id)
+            .field("name", &self.name)
+            .field("media_type", &self.media_type)
+            .field("size", &self.size)
+            .field("transcript", &self.transcript.as_deref().map(Redacted))
+            .field("created_at", &self.created_at)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Attachment {
@@ -100,6 +116,9 @@ const RECORDING_MEDIA_TYPES: [&str; 8] = [
 
 /// How large and how many the files sent with one message may be: give them to
 /// [`ChatServiceProvider::uploads`](crate::ChatServiceProvider::uploads).
+///
+/// The route reads a form of at most 256 MiB and answers a larger one with `413`: `max_files` times `max_file_bytes`
+/// beyond that lets a message hold more files only when they are smaller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Uploads {
     /// The largest file, in bytes: 25 MB unless the application says.
@@ -253,5 +272,25 @@ mod tests {
             FileName::parse(&"ä".repeat(255)).map(|name| name.0.chars().count()),
             Ok(255)
         );
+    }
+
+    #[test]
+    fn a_transcript_shows_only_its_first_character_in_debug_output() -> laravel::Result<()> {
+        let attachment = Attachment {
+            id: AttachmentId::new(1),
+            message_id: MessageId::new(2),
+            name: FileName::parse("voice.webm")?,
+            media_type: "video/webm".to_owned(),
+            size: 3,
+            transcript: Some("Die Rechnungen sind bezahlt".to_owned()),
+            created_at: Timestamp::UNIX_EPOCH,
+            disk: "local".to_owned(),
+            path: "chat/x.webm".to_owned(),
+        };
+
+        let shown = format!("{attachment:?}");
+
+        assert!(shown.contains("\"D…\"") && !shown.contains("bezahlt"), "{shown}");
+        Ok(())
     }
 }

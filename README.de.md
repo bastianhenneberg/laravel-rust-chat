@@ -87,12 +87,15 @@ Die Routen fragen die Anwendung vier Dinge, je ein Trait, das sie umsetzt:
 | Trait | Übergeben mit | Was es beantwortet |
 |---|---|---|
 | `ChatUser` | dem Kontotyp von `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
-| `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, und die Personen, die eine Erwähnung findet |
+| `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, die Personen, die eine Erwähnung findet, und wen eine Person in eine Unterhaltung holen darf |
 | `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand seinen Kanal öffnen oder ihm beitreten darf |
 | `ChatEvents` | `ChatServiceProvider::events` | eine neue Nachricht, die anderswo angekündigt wird, etwa als Push, an alle, die sie laut Einstellungen hören, in einem Queue-Job |
 
-Ohne Verzeichnis werden Mitglieder mit ihren Schlüsseln gezeigt; ohne Bezüge öffnet oder betritt niemand den Kanal
-eines Bezugs über die Routen; ohne Ereignisse bleibt es bei den eigenen Kanälen des Chats.
+Bevor jemand in eine Unterhaltung kommt, fragen die Routen `ChatDirectory::reachable` einmal für alle: Wer nicht da
+ist, gesperrt ist oder ein Agent, den die Person nicht nutzen darf, wird mit `422` unter `member` oder `members`
+abgelehnt. Ohne Verzeichnis werden Mitglieder mit ihren Schlüsseln gezeigt, und niemand sonst kommt hinzu; ohne
+Bezüge öffnet oder betritt niemand den Kanal eines Bezugs über die Routen; ohne Ereignisse bleibt es bei den eigenen
+Kanälen des Chats.
 
 ## Routen
 
@@ -132,15 +135,26 @@ darf. Eine Eingabe, die nicht passt, antwortet mit `422` unter ihrem Feld.
 
 | Kanal | Wer zuhören darf | Was er trägt |
 |---|---|---|
-| `private-chat.conversations.{id}` | Ihre aktiven Mitglieder, die den Chat nutzen dürfen | Nachrichten, Änderungen, Löschungen, Transkripte, Reaktionen, Pins, Mitglieder, Tippen |
-| `private-chat.members.person.{id}` | Nur diese Person | `ReadUpTo`, `MembersChanged` und `ConversationActive` für jede neue Nachricht in einer ihrer Unterhaltungen, ohne Text und ohne Zähler |
+| `private-chat.members.person.{id}` | Nur diese Person, solange sie den Chat nutzen darf | Alles aus ihren Unterhaltungen: Nachrichten, Änderungen, Löschungen, Transkripte, Reaktionen, Pins, Mitglieder, Tippen; dazu `ReadUpTo`, wie weit sie gelesen hat |
 | `presence-chat.presence` | Alle, die den Chat nutzen dürfen | Wer online ist, als `{"kind": "person", "id": 12}` und sonst nichts |
 
-Der Kanal einer Unterhaltung ist privat, nicht presence: Wer eine Unterhaltung offen hat, verriete, wer was gelesen
-hat, eine Lesebestätigung, die der Chat nicht gibt. Tippen läuft über den Server, `POST /conversations/{c}/typing`, der
-`Typing` mit dem Mitglied aus der Sitzung an alle anderen im Kanal sendet und nichts speichert; ein Browser kann nicht
-im Namen eines anderen tippen, wie er es mit einem Client-Ereignis könnte. Die Glocke einer Anwendung ist eine Live
-Prop auf dem eigenen Kanal der Person, die `unread_of` neu lädt, wenn `ConversationActive` ankommt.
+Eine Unterhaltung hat keinen eigenen Kanal. Reverb prüft nur beim Abonnieren, wer zuhören darf: Ein Mitglied, das
+ausgetreten ist oder entfernt wurde, hörte den Kanal einer Unterhaltung auf einer noch offenen Seite weiter. Deshalb
+liest jede Änderung die Mitglieder der Unterhaltung nach ihrer Sperre und geht an deren eigene Kanäle; wer vorher
+gegangen ist, ist nicht darunter und hört nichts mehr, wie lange seine Seite auch offen bleibt. Das kostet einen Aufruf
+an Reverb je 100 Mitglieder; eine Gruppe von 100 maß im 95. Perzentil 2 ms mehr als ein Kanal. Wer eine Unterhaltung
+offen hat, sieht so auch niemand, was verriete, wer was gelesen hat.
+
+Tippen läuft über den Server, `POST /conversations/{c}/typing`, der `Typing` mit dem Mitglied aus der Sitzung an die
+anderen Mitglieder sendet und nichts speichert; ein Browser kann nicht im Namen eines anderen tippen. Die Glocke einer
+Anwendung ist eine Live Prop auf dem eigenen Kanal der Person, die `unread_of` neu lädt, wenn ein `MessageSent`
+ankommt. Eine Nachricht im Broadcast trägt ihren `client_ref`, den Schlüssel, unter dem die Seite ihres Autors sie
+gesendet hat, damit diese Seite ersetzen kann, was sie beim Senden zeigte; allen anderen nützt der Schlüssel nichts,
+er findet nur die eigenen Nachrichten des Autors.
+
+Der Chat schickt nichts von Browser zu Browser: Reverb läuft mit `REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM=none`. Von sich
+aus lässt Reverb Abonnenten flüstern, und auf einem privaten oder Presence-Kanal kann es den Absender nicht nennen; wer
+in `chat.presence` ist, könnte allen, die online sind, dann alles schicken, ohne Namen und an der Drossel vorbei.
 
 Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
 oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf.
@@ -195,9 +209,9 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
 ## Grenzen
 
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
-- Wer eine Unterhaltung verlässt oder aus ihr entfernt wird, kann ihren Kanal nicht neu abonnieren, aber eine noch
-  verbundene Seite hört mit, bis sie sich neu verbindet: Reverb kann ein einzelnes Abonnement noch nicht vom Server aus
-  beenden.
+- Wer den Chat nicht mehr nutzen darf oder gesperrt wird, behält auf einer noch offenen Seite seinen eigenen Kanal
+  und `chat.presence`, bis sie sich neu verbindet: Reverb kann ein Abonnement noch nicht vom Server aus beenden. Er
+  hört nur, was in Unterhaltungen geschieht, deren Mitglied er noch ist; auch aus denen gehört er entfernt.
 - Lesebestätigungen je Person, Seiten, MCP-Werkzeuge, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen
   später.
 

@@ -12,6 +12,8 @@ use laravel::queue::{Queueable, job};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::messages::MEMBER_UNREACHABLE;
+use crate::refused::invalid;
 use crate::rows::MemberRow;
 use crate::{Context, ConversationId, Member, Message, MessageId, Notify};
 
@@ -95,6 +97,10 @@ pub trait ChatDirectory: Send + Sync + 'static {
         text: &str,
         limit: usize,
     ) -> impl Future<Output = laravel::Result<Vec<(Member, Profile)>>> + Send;
+
+    /// Which of `members` `by` may bring into a conversation, all in one go: people who are there and not barred, and
+    /// agents `by` may use. Whoever it leaves out the route refuses, before anything is written.
+    fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
 }
 
 /// How the application shows a context: its title and where it is.
@@ -173,6 +179,7 @@ type Answer<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a
 trait AnyDirectory: Send + Sync {
     fn profiles<'a>(&'a self, members: &'a [Member]) -> Answer<'a, HashMap<Member, Profile>>;
     fn search<'a>(&'a self, viewer: Member, text: &'a str, limit: usize) -> Answer<'a, Vec<(Member, Profile)>>;
+    fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
 }
 
 impl<T: ChatDirectory> AnyDirectory for T {
@@ -182,6 +189,10 @@ impl<T: ChatDirectory> AnyDirectory for T {
 
     fn search<'a>(&'a self, viewer: Member, text: &'a str, limit: usize) -> Answer<'a, Vec<(Member, Profile)>> {
         Box::pin(ChatDirectory::search(self, viewer, text, limit))
+    }
+
+    fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
+        Box::pin(ChatDirectory::reachable(self, by, members))
     }
 }
 
@@ -264,6 +275,24 @@ impl Application {
         match &self.directory {
             Some(directory) => directory.search(viewer, text, limit).await,
             None => Ok(Vec::new()),
+        }
+    }
+
+    /// Refuses with a validation error under `field` when `by` may not bring one of `members` into a conversation, as
+    /// the directory answers in one call; without a directory, nobody else is brought in.
+    pub(crate) async fn check_reachable(&self, field: &str, by: Member, members: &[Member]) -> laravel::Result<()> {
+        let others: Vec<Member> = members.iter().copied().filter(|member| *member != by).collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let reachable = match &self.directory {
+            Some(directory) => directory.reachable(by, &others).await?,
+            None => Vec::new(),
+        };
+        if others.iter().all(|member| reachable.contains(member)) {
+            Ok(())
+        } else {
+            Err(invalid(field, MEMBER_UNREACHABLE))
         }
     }
 
@@ -357,5 +386,27 @@ struct AnnounceMessage {
 impl AnnounceMessage {
     async fn handle(self, application: Inject<Application>) -> laravel::Result<()> {
         application.deliver(self.delivery).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::prelude::*;
+
+    use super::Application;
+    use crate::Member;
+
+    #[tokio::test]
+    async fn without_a_directory_nobody_else_is_brought_in() {
+        let application = Application::default();
+        let ada = Member::Person(1);
+
+        application.check_reachable("members", ada, &[ada]).await.unwrap();
+        let refused = application
+            .check_reachable("members", ada, &[Member::Person(2)])
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

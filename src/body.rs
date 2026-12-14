@@ -336,7 +336,7 @@ impl fmt::Debug for Inline {
 }
 
 /// A text in debug output: only its first character.
-struct Redacted<'a>(&'a str);
+pub(crate) struct Redacted<'a>(pub(crate) &'a str);
 
 impl fmt::Debug for Redacted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

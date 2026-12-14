@@ -7,11 +7,12 @@ use laravel::time::Timestamp;
 
 use crate::attachment::is_recording;
 use crate::conversations::touch;
-use crate::events::{ConversationActive, MessageDeleted, MessageEdited, MessageSent};
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now};
+use crate::events::{MessageDeleted, MessageEdited, MessageSent};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now, recipients};
 use crate::member::any_of;
 use crate::messages::{
-    MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID, VOICE_NEEDS_ONE_RECORDING,
+    MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID, VOICE_HAS_NO_TEXT,
+    VOICE_NEEDS_ONE_RECORDING,
 };
 use crate::refused::{invalid, refused};
 use crate::rows::{MemberRow, MessageRow, attachments_of, loaded};
@@ -123,13 +124,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
         MessageSent {
             conversation_id: conversation.id,
             message: sent.clone(),
-        }
-        .dispatch()
-        .await?;
-        ConversationActive {
-            conversation_id: conversation.id,
-            message_id: id,
-            members: others.iter().map(MemberRow::member).collect(),
+            recipients: std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect(),
         }
         .dispatch()
         .await?;
@@ -149,8 +144,8 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
 ///
 /// - `404` when the message isn't there or was deleted, or `editor` isn't a member of its conversation.
 /// - [`Refused`](crate::Refused) (`403`) when `editor` didn't write it.
-/// - A validation error (`422`) under `body` for a new mention of someone who isn't a member; a mention the message
-///   had stays, even of a member who has left since.
+/// - A validation error (`422`) under `body` for a new mention of someone who isn't a member, or for a voice message,
+///   which has no text; a mention the message had stays, even of a member who has left since.
 /// - The database's error.
 pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<Message> {
     let conversation = conversation_of(id).await?;
@@ -158,6 +153,9 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         let conversation = locked(conversation).await?;
         membership(conversation.id, editor).await?;
         let before = own_message(id, editor).await?;
+        if before.kind == MessageKind::Voice {
+            return Err(invalid("body", VOICE_HAS_NO_TEXT));
+        }
         if before.body.as_ref() == Some(&body) {
             return Ok(loaded(vec![before]).await?.remove(0));
         }
@@ -206,6 +204,7 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         MessageEdited {
             conversation_id: conversation.id,
             message: message.clone(),
+            recipients: recipients(conversation.id).await?,
         }
         .dispatch()
         .await?;
@@ -308,6 +307,7 @@ async fn tombstone(id: MessageId, by: Member, deleter: Deleter) -> laravel::Resu
             message_id: id,
             deleted_by: by,
             by_moderator: deleter == Deleter::Moderator,
+            recipients: recipients(conversation.id).await?,
         }
         .dispatch()
         .await

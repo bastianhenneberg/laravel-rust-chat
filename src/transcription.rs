@@ -11,7 +11,7 @@ use laravel::queue::{Queueable, job};
 use laravel::storage;
 
 use crate::events::MessageTranscribed;
-use crate::locking::{ATTEMPTS, locked};
+use crate::locking::{ATTEMPTS, locked, recipients};
 use crate::rows::{AttachmentRow, MessageRow, attachments_of};
 use crate::sending::search_text;
 use crate::{AttachmentId, ConversationId, Message, MessageId, Uploads};
@@ -193,6 +193,7 @@ async fn keep_transcript(message: MessageId, attachment: AttachmentId, transcrip
             message_id: message,
             attachment_id: attachment,
             transcript: transcript.to_owned(),
+            recipients: recipients(conversation.id).await?,
         }
         .dispatch()
         .await
@@ -213,7 +214,135 @@ fn readable(words: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::readable;
+    use laravel::db::{self, col};
+    use laravel::foundation::ApplicationBuilder;
+    use laravel::testing::prelude::*;
+    use laravel::{broadcast, queue, storage};
+
+    use super::{Recording, TranscribeRecording, Transcriber, readable};
+    use crate::{
+        Attachment, ChatServiceProvider, FileName, Member, Message, NewAttachment, NewMessage, delete, open_direct,
+        send,
+    };
+
+    const ADA: Member = Member::Person(1);
+
+    /// A speech-to-text service that is down.
+    struct Down;
+
+    impl Transcriber for Down {
+        fn transcribe(&self, _recording: Recording) -> impl Future<Output = laravel::Result<String>> + Send {
+            std::future::ready(Err(laravel::abort(503)))
+        }
+    }
+
+    /// A speech-to-text service that hears the same words in every recording.
+    struct Hearing;
+
+    impl Transcriber for Hearing {
+        fn transcribe(&self, _recording: Recording) -> impl Future<Output = laravel::Result<String>> + Send {
+            std::future::ready(Ok("Gehört".to_owned()))
+        }
+    }
+
+    fn with(provider: ChatServiceProvider) -> ApplicationBuilder {
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_providers(|providers| {
+                providers.add(provider);
+            })
+            .refresh_database()
+    }
+
+    fn without_a_service() -> Application {
+        with(ChatServiceProvider::new()).create()
+    }
+
+    fn with_a_service_that_is_down() -> Application {
+        with(ChatServiceProvider::new().transcribe_with(Down)).create()
+    }
+
+    fn with_a_service() -> Application {
+        with(ChatServiceProvider::new().transcribe_with(Hearing)).create()
+    }
+
+    /// A voice message of Ada's to Grace, its recording on the faked disk; its transcription held back in a fake
+    /// queue.
+    async fn a_voice_message() -> laravel::Result<Message> {
+        storage::disk("local")?
+            .put("chat/voice.webm", b"\x1a\x45\xdf\xa3".to_vec())
+            .await?;
+        let direct = open_direct(ADA, Member::Person(2)).await?;
+        let recording = NewAttachment::stored(
+            "local",
+            "chat/voice.webm",
+            FileName::parse("voice.webm")?,
+            "video/webm",
+            4,
+        );
+        Ok(send(direct.id, ADA, NewMessage::voice(recording)).await?.message)
+    }
+
+    async fn transcript(recording: &Attachment) -> laravel::Result<Option<String>> {
+        db::table("chat_attachments")
+            .filter(col("id").eq(recording.id))
+            .value("transcript")
+            .await
+    }
+
+    #[laravel::test(app = without_a_service)]
+    async fn without_a_service_no_recording_waits_for_one(_app: Application) -> laravel::Result<()> {
+        let _broadcasts = broadcast::fake();
+        let _disk = storage::fake("local")?;
+        let queue = queue::fake();
+
+        a_voice_message().await?;
+
+        queue.assert_not_pushed::<TranscribeRecording>();
+        Ok(())
+    }
+
+    #[laravel::test(app = with_a_service_that_is_down)]
+    async fn a_service_that_is_down_fails_the_job_so_that_the_queue_tries_again(
+        _app: Application,
+    ) -> laravel::Result<()> {
+        let _broadcasts = broadcast::fake();
+        let _disk = storage::fake("local")?;
+        let queue = queue::fake();
+        let message = a_voice_message().await?;
+        queue.assert_pushed_times::<TranscribeRecording>(1);
+        drop(queue);
+
+        let tried = TranscribeRecording {
+            attachment_id: message.attachments[0].id,
+        }
+        .dispatch()
+        .await;
+
+        assert_eq!(tried.unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(transcript(&message.attachments[0]).await?, None);
+        Ok(())
+    }
+
+    #[laravel::test(app = with_a_service)]
+    async fn a_message_deleted_before_its_transcript_gets_none(_app: Application) -> laravel::Result<()> {
+        let broadcasts = broadcast::fake();
+        let _disk = storage::fake("local")?;
+        let queue = queue::fake();
+        let message = a_voice_message().await?;
+        delete(message.id, ADA).await?;
+        drop(queue);
+
+        TranscribeRecording {
+            attachment_id: message.attachments[0].id,
+        }
+        .dispatch()
+        .await?;
+
+        assert_eq!(db::table("chat_attachments").count().await?, 0);
+        broadcasts.assert_not_broadcasted::<crate::MessageTranscribed>();
+        Ok(())
+    }
 
     #[test]
     fn a_transcript_keeps_only_what_reads_safely() {

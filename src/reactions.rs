@@ -3,7 +3,7 @@
 use laravel::db::{self, col, values};
 
 use crate::events::{Change, ReactionChanged};
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now, recipients};
 use crate::messages::TOO_MANY_REACTIONS;
 use crate::refused::invalid;
 use crate::{ConversationId, Emoji, Member, MessageId};
@@ -86,6 +86,7 @@ async fn changed(
         member,
         emoji,
         change,
+        recipients: recipients(conversation_id).await?,
     }
     .dispatch()
     .await

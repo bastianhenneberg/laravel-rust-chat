@@ -2,7 +2,7 @@
 //! the package's prefix.
 
 use laravel_rust_chat::{
-    CHANNEL_NEEDS_TITLE, DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, Draft, FILE_TOO_LARGE,
+    CHANNEL_NEEDS_TITLE, DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, Draft, FILE_TOO_LARGE, MEMBER_UNREACHABLE,
     MENTION_EVERYONE_NOT_ALLOWED, MENTIONED_NOT_A_MEMBER, MESSAGES, NOTHING_TO_SEND, ONLY_OWNERS, ONLY_THE_AUTHOR,
     ParseError, SEARCH_INVALID, THREAD_ROOT_INVALID, TOO_MANY_BOOKMARKS, TOO_MANY_FILES, TOO_MANY_MEMBERS,
     TOO_MANY_PINS, TOO_MANY_REACTIONS, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
@@ -29,7 +29,7 @@ fn every_error_of_a_value_has_its_message_in_the_list() {
         assert!(MESSAGES.contains(&(name, error.message())), "{error:?}");
         assert_eq!(error.to_string(), error.message());
     }
-    assert_eq!(MESSAGES.len(), 33);
+    assert_eq!(MESSAGES.len(), 34);
 }
 
 #[test]
@@ -54,6 +54,7 @@ fn the_checks_of_a_change_have_their_messages_in_the_list() {
         (MENTION_EVERYONE_NOT_ALLOWED, "chat_mention_everyone_not_allowed"),
         (VOICE_NOT_ALLOWED, "chat_voice_not_allowed"),
         (VOICE_HAS_NO_TEXT, "chat_voice_has_no_text"),
+        (MEMBER_UNREACHABLE, "chat_member_unreachable"),
     ] {
         assert!(MESSAGES.contains(&(name, message)), "{name}");
     }

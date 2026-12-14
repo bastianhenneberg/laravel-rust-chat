@@ -4,27 +4,15 @@ use laravel::broadcast;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::locking::membership;
-use crate::{ChatAbility, ChatUser, ConversationId};
+use crate::{ChatAbility, ChatUser};
 
-/// A conversation's channel: for its active members who may use the chat.
-pub(crate) async fn conversation<U: ChatUser>(
-    Params(id): Params<ConversationId>,
+/// A person's own channel, named by their key as the chat writes it (`12`, not `012`): for them alone, while they may
+/// use the chat.
+pub(crate) async fn person<U: ChatUser>(
+    Params(person): Params<String>,
     user: Authenticated<U>,
 ) -> laravel::Result<bool> {
-    if !user.may(ChatAbility::Use).await? {
-        return Ok(false);
-    }
-    match membership(id, user.member()).await {
-        Ok(_) => Ok(true),
-        Err(error) if error.status() == StatusCode::NOT_FOUND => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-/// A person's own channel: for them alone, while they may use the chat.
-pub(crate) async fn person<U: ChatUser>(Params(person): Params<i64>, user: Authenticated<U>) -> laravel::Result<bool> {
-    Ok(person == user.auth_id() && user.may(ChatAbility::Use).await?)
+    Ok(person == user.auth_id().to_string() && user.may(ChatAbility::Use).await?)
 }
 
 /// Who is online: everyone who may use the chat, shown as their kind and key.

@@ -82,12 +82,14 @@ The routes ask the application four things, each a trait it implements:
 | Trait | Given with | What it answers |
 |---|---|---|
 | `ChatUser` | the account type of `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
-| `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, and the people found for a mention |
+| `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, the people found for a mention, and who a person may bring into a conversation |
 | `ChatContext` | `ChatServiceProvider::contexts` | how a context is shown, who takes part in it, and whether someone may open or join its channel |
 | `ChatEvents` | `ChatServiceProvider::events` | a new message to announce elsewhere, such as a push, to who the settings let hear it, in a queued job |
 
-Without a directory, members are shown by their keys; without contexts, nobody opens or joins the channel of one
-through the routes; without events, the chat's own channels are all.
+Before anyone is brought into a conversation, the routes ask `ChatDirectory::reachable` once for all of them: who
+isn't there, is barred, or is an agent the person may not use is refused with `422` under `member` or `members`.
+Without a directory, members are shown by their keys and nobody else is brought in; without contexts, nobody opens or
+joins the channel of one through the routes; without events, the chat's own channels are all.
 
 ## Routes
 
@@ -127,15 +129,25 @@ field.
 
 | Channel | Who may listen | What it carries |
 |---|---|---|
-| `private-chat.conversations.{id}` | Its active members who may `Use` the chat | Messages, edits, deletions, transcripts, reactions, pins, members, typing |
-| `private-chat.members.person.{id}` | That person alone | `ReadUpTo`, `MembersChanged`, and `ConversationActive` for each new message in one of their conversations, with no text and no counts |
+| `private-chat.members.person.{id}` | That person alone, while they may `Use` the chat | Everything in their conversations: messages, edits, deletions, transcripts, reactions, pins, members, typing; and `ReadUpTo`, how far they read |
 | `presence-chat.presence` | Everyone who may `Use` the chat | Who is online, as `{"kind": "person", "id": 12}` and nothing more |
 
-A conversation's channel is private, not presence: who has a conversation open would tell who read what, a read
-receipt the chat doesn't give. Typing goes through the server, `POST /conversations/{c}/typing`, which broadcasts
-`Typing` with the member the session names to everyone else on the channel and keeps nothing; a browser can't type in
-someone else's name, as it could with a client event. An application's bell is a live prop on the person's own channel
-that reloads `unread_of` when `ConversationActive` arrives.
+A conversation has no channel of its own. Reverb checks who may listen only when a page subscribes: a member who left
+or was removed would go on hearing a conversation's channel on a page still open. So each change reads the
+conversation's members after its lock and goes to each of their own channels; who left before it isn't among them and
+hears nothing more, however long their page stays open. That costs one call to Reverb for every 100 members; a group of
+100 measured 2 ms more at the 95th percentile than one channel. Nor does anyone see who has a conversation open, which
+would tell who read what.
+
+Typing goes through the server, `POST /conversations/{c}/typing`, which broadcasts `Typing` with the member the session
+names to the other members and keeps nothing; a browser can't type in someone else's name. An application's bell is a
+live prop on the person's own channel that reloads `unread_of` when a `MessageSent` arrives. A message in a broadcast
+carries its `client_ref`, the key its author's page sent it under, so that page can replace what it showed while
+sending; for anyone else the key is of no use, as it finds only the author's own messages.
+
+The chat sends nothing from browser to browser: run Reverb with `REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM=none`. Reverb
+lets subscribers whisper by default, and on a private or presence channel it can't name the sender, so whoever is on
+`chat.presence` could send everyone online anything, in nobody's name and past the throttle.
 
 A channel keeps nothing for who isn't listening: a page that reconnects, after a restart of Reverb or a network that
 dropped, catches up with `GET /conversations/{c}/messages?after={last}`.
@@ -187,8 +199,9 @@ full-text index; SQLite finds each word as part of a word.
 ## Limitations
 
 - One application database: the tables have no column for a tenant.
-- Who leaves a conversation or is removed from it can't subscribe to its channel again, but a page still connected
-  hears it until it reconnects: Reverb has no way yet to end one subscription from the server.
+- Someone who may no longer `Use` the chat, or whose account is barred, keeps their own channel and `chat.presence` on
+  a page still open until it reconnects: Reverb has no way yet to end a subscription from the server. They hear only
+  what happens in conversations they are still a member of; remove them from those, too.
 - Read receipts per person, pages, MCP tools, thumbnails, deleting old messages and calls come later.
 
 ## Developing

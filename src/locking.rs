@@ -27,6 +27,18 @@ pub(crate) async fn locked(id: ConversationId) -> laravel::Result<ConversationRo
         .or_abort(404)
 }
 
+/// The conversation's members now, who hear of a change of it: read after its lock, so that who left before the change
+/// doesn't hear of it.
+pub(crate) async fn recipients(conversation: ConversationId) -> laravel::Result<Vec<Member>> {
+    let members: Vec<MemberRow> = db::table("chat_members")
+        .filter(col("conversation_id").eq(conversation))
+        .filter(col("left_at").is_null())
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    Ok(members.iter().map(MemberRow::member).collect())
+}
+
 /// The conversation of the message `id`; `404` when it isn't there.
 ///
 /// A change of a message calls it before its transaction, which then locks the conversation first. Read in the

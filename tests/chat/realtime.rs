@@ -1,11 +1,15 @@
 //! What reaches the browsers and the application while a conversation goes on: the broadcasts once a change is
-//! committed, who may listen to which channel, and the announcement of a new message.
+//! committed, each on the own channel of a member it is for, who may listen to which channel, and the announcement of
+//! a new message.
 
 use laravel::broadcast;
 use laravel::db;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel_rust_chat::{ChatUser, ConversationActive, MessageSent, Notify, Preferences, set_preferences};
+use laravel_rust_chat::{
+    ChatUser, MembersChanged, MessageDeleted, MessageEdited, MessageSent, Notify, PinChanged, Preferences,
+    ReactionChanged, Typing, set_preferences,
+};
 use serde_json::json;
 
 use crate::common::said;
@@ -24,10 +28,25 @@ async fn listen(app: &Application, user: Option<&User>, channel: &str) -> TestRe
     }
 }
 
+/// The own channels of `users`, sorted, as a broadcast names them.
+fn channels_of(users: &[&User]) -> Vec<String> {
+    let mut channels: Vec<String> = users
+        .iter()
+        .map(|user| format!("private-chat.members.person.{}", user.id))
+        .collect();
+    channels.sort();
+    channels
+}
+
+/// The channels a broadcast went to, sorted.
+fn sorted(channels: &[String]) -> Vec<String> {
+    let mut channels = channels.to_vec();
+    channels.sort();
+    channels
+}
+
 #[laravel::test(app = web::create_app)]
-async fn a_message_is_broadcast_to_its_conversation_and_announced_to_each_others_channel(
-    app: Application,
-) -> laravel::Result<()> {
+async fn a_message_goes_to_each_members_own_channel(app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let ada = User::admin("Ada").await?;
     let grace = User::using("Grace").await?;
@@ -44,14 +63,84 @@ async fn a_message_is_broadcast_to_its_conversation_and_announced_to_each_others
     .await;
 
     sent.assert_created();
-    let conversation = format!("private-chat.conversations.{c}");
+    let members = channels_of(&[&ada, &grace, &alan]);
     broadcasts.assert_broadcasted_where::<MessageSent>(|event| {
-        event.channels == [conversation.as_str()] && event.payload["message"]["body"] == "Ship it"
+        sorted(&event.channels) == members
+            && event.payload["message"]["body"] == "Ship it"
+            && event.payload.get("recipients").is_none()
     });
-    let others = [grace.id, alan.id].map(|id| format!("private-chat.members.person.{id}"));
-    broadcasts.assert_broadcasted_where::<ConversationActive>(|event| {
-        event.channels == others && event.payload == json!({ "conversation_id": c, "message_id": sent.json()["id"] })
-    });
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn who_left_hears_nothing_of_what_happens_after(app: Application) -> laravel::Result<()> {
+    let setting_up = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let (c, first) = group_with(&ada, &[&grace, &alan]).await?;
+    drop(setting_up);
+    let broadcasts = broadcast::fake();
+
+    send(
+        &app,
+        "DELETE",
+        &format!("/chat/conversations/{c}/members/{}", grace.member()),
+        Some(&ada),
+        None,
+    )
+    .await
+    .assert_no_content();
+    let removal = channels_of(&[&ada, &alan, &grace]);
+    broadcasts.assert_broadcasted_where::<MembersChanged>(|event| sorted(&event.channels) == removal);
+
+    let messages = format!("/chat/conversations/{c}/messages");
+    let later = send(
+        &app,
+        "POST",
+        &messages,
+        Some(&ada),
+        Some(json!({ "body": "Without her" })),
+    )
+    .await;
+    let later = format!("/chat/messages/{}", later.json()["id"]);
+    send(
+        &app,
+        "PUT",
+        &later,
+        Some(&ada),
+        Some(json!({ "body": "Still without her" })),
+    )
+    .await;
+    send(&app, "PUT", &format!("{later}/reactions/👍"), Some(&alan), None).await;
+    send(&app, "PUT", &format!("{later}/pin"), Some(&alan), None).await;
+    send(
+        &app,
+        "POST",
+        &format!("/chat/conversations/{c}/typing"),
+        Some(&alan),
+        None,
+    )
+    .await;
+    send(&app, "DELETE", &format!("/chat/messages/{first}"), Some(&ada), None).await;
+
+    let hers = format!("private-chat.members.person.{}", grace.id);
+    let sent_and_heard_by_her = |events: Vec<broadcast::Broadcasted>| {
+        let heard = events.iter().filter(|event| event.channels.contains(&hers)).count();
+        (events.len(), heard)
+    };
+    for (name, events) in [
+        ("MembersChanged", broadcasts.broadcasted::<MembersChanged>()),
+        ("MessageSent", broadcasts.broadcasted::<MessageSent>()),
+        ("MessageEdited", broadcasts.broadcasted::<MessageEdited>()),
+        ("ReactionChanged", broadcasts.broadcasted::<ReactionChanged>()),
+        ("PinChanged", broadcasts.broadcasted::<PinChanged>()),
+        ("Typing", broadcasts.broadcasted::<Typing>()),
+        ("MessageDeleted", broadcasts.broadcasted::<MessageDeleted>()),
+    ] {
+        let expected = if name == "MembersChanged" { (1, 1) } else { (1, 0) };
+        assert_eq!(sent_and_heard_by_her(events), expected, "{name}");
+    }
     Ok(())
 }
 
@@ -105,31 +194,18 @@ async fn a_new_message_is_announced_to_who_the_settings_let_hear_it(_app: Applic
 }
 
 #[laravel::test(app = web::create_app)]
-async fn only_a_member_who_may_use_the_chat_listens_to_a_conversation(app: Application) -> laravel::Result<()> {
+async fn a_conversation_has_no_channel_to_listen_to(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::admin("Ada").await?;
     let grace = User::using("Grace").await?;
-    let outsider = User::admin("Outsider").await?;
-    let barred = User::may_do("Barred", &[]).await?;
-    let (c, _) = group_with(&ada, &[&grace, &barred]).await?;
-    let conversation = format!("private-chat.conversations.{c}");
+    let (c, _) = group_with(&ada, &[&grace]).await?;
 
-    let allowed = listen(&app, Some(&grace), &conversation).await;
-    allowed.assert_ok();
-    assert!(allowed.json()["auth"].is_string());
-    for refused in [Some(&outsider), Some(&barred), None] {
-        listen(&app, refused, &conversation).await.assert_forbidden();
+    for channel in [
+        format!("private-chat.conversations.{c}"),
+        format!("presence-chat.conversations.{c}"),
+    ] {
+        listen(&app, Some(&grace), &channel).await.assert_forbidden();
     }
-    send(
-        &app,
-        "DELETE",
-        &format!("/chat/conversations/{c}/members/{}", grace.member()),
-        Some(&grace),
-        None,
-    )
-    .await
-    .assert_no_content();
-    listen(&app, Some(&grace), &conversation).await.assert_forbidden();
     Ok(())
 }
 
@@ -137,11 +213,25 @@ async fn only_a_member_who_may_use_the_chat_listens_to_a_conversation(app: Appli
 async fn a_persons_channel_is_theirs_alone_and_presence_shows_only_who(app: Application) -> laravel::Result<()> {
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
+    let barred = User::may_do("Barred", &[]).await?;
 
+    listen(&app, Some(&barred), "presence-chat.presence")
+        .await
+        .assert_forbidden();
+    listen(
+        &app,
+        Some(&barred),
+        &format!("private-chat.members.person.{}", barred.id),
+    )
+    .await
+    .assert_forbidden();
     listen(&app, Some(&ada), &format!("private-chat.members.person.{}", ada.id))
         .await
         .assert_ok();
     listen(&app, Some(&grace), &format!("private-chat.members.person.{}", ada.id))
+        .await
+        .assert_forbidden();
+    listen(&app, Some(&ada), &format!("private-chat.members.person.0{}", ada.id))
         .await
         .assert_forbidden();
     let present = listen(&app, Some(&ada), "presence-chat.presence").await;

@@ -115,14 +115,23 @@ impl ChatUser for User {
     }
 }
 
-/// Everyone is `Person <id>`, and is found by a part of that.
+/// `Person <id>`, with a picture at `/avatars/<id>.png`.
+fn profile_of(member: Member) -> Profile {
+    Profile::named(format!("Person {}", member.id())).with_avatar(format!("/avatars/{}.png", member.id()))
+}
+
+/// The one agent everyone may bring into a conversation.
+pub const ASSISTANT: Member = Member::Agent(1);
+
+/// Everyone is `Person <id>`, and is found by a part of that. People who may use the chat, and the [`ASSISTANT`], may
+/// be brought into a conversation; nobody else.
 pub struct Directory;
 
 impl ChatDirectory for Directory {
     fn profiles(&self, members: &[Member]) -> impl Future<Output = laravel::Result<HashMap<Member, Profile>>> + Send {
         std::future::ready(Ok(members
             .iter()
-            .map(|member| (*member, Profile::named(format!("Person {}", member.id()))))
+            .map(|member| (*member, profile_of(*member)))
             .collect()))
     }
 
@@ -138,6 +147,26 @@ impl ChatDirectory for Directory {
             .filter(|(_, profile)| profile.name.to_lowercase().contains(&text.to_lowercase()))
             .take(limit)
             .collect()))
+    }
+
+    fn reachable(&self, _by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+        let people: Vec<i64> = members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Person(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let assistant = members.contains(&ASSISTANT);
+        async move {
+            let users: Vec<User> = User::query().filter(col("id").is_in(&people)).get().await?;
+            Ok(users
+                .iter()
+                .filter(|user| user.abilities.split(',').any(|granted| granted == "Use"))
+                .map(|user| Member::Person(user.id))
+                .chain(assistant.then_some(ASSISTANT))
+                .collect())
+        }
     }
 }
 

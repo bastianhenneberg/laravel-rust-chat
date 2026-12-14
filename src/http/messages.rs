@@ -1,6 +1,7 @@
 //! The messages: reading pages and threads, sending with files, changing and deleting, reactions, pins and bookmarks,
 //! the search, the unread count for the bell, and finding people to mention.
 
+use laravel::db::{self, col};
 use laravel::http::{Created, NoContent, UploadedFile};
 use laravel::prelude::*;
 use laravel::storage;
@@ -13,6 +14,7 @@ use crate::messages::{
     VOICE_NOT_ALLOWED,
 };
 use crate::refused::{invalid, refused};
+use crate::rows::MessageRow;
 use crate::{
     Body, ChatAbility, ChatUser, ClientRef, ConversationId, Emoji, FileName, Member, MessageId, NewAttachment,
     NewMessage, Page, Search, Uploads,
@@ -214,11 +216,16 @@ pub(crate) async fn destroy<U: ChatUser>(
     Params(id): Params<MessageId>,
 ) -> laravel::Result<NoContent> {
     conversation_seen_by(id, user.member()).await?;
-    match crate::delete(id, user.member()).await {
-        Err(error) if error.status() == StatusCode::FORBIDDEN && user.may(ChatAbility::Moderate).await? => {
-            crate::delete_as_moderator(id, user.member()).await?;
-        }
-        deleted => deleted?,
+    let author = db::table("chat_messages")
+        .filter(col("id").eq(id))
+        .first::<MessageRow>()
+        .await?
+        .and_then(|message| message.author());
+    let moderates = author != Some(user.member()) && user.may(ChatAbility::Moderate).await?;
+    if moderates {
+        crate::delete_as_moderator(id, user.member()).await?;
+    } else {
+        crate::delete(id, user.member()).await?;
     }
     Ok(NoContent)
 }

@@ -8,8 +8,8 @@ use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, ConversationId, FILE_TOO_LARGE, TEXT_TURNED_AROUND, TOO_MANY_FILES, VOICE_HAS_NO_TEXT,
-    VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
+    ChatUser, ConversationId, FILE_TOO_LARGE, MessageTranscribed, TEXT_TURNED_AROUND, TOO_MANY_FILES,
+    VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
 };
 use serde_json::json;
 
@@ -210,7 +210,7 @@ async fn deleting_a_message_deletes_its_files(app: Application) -> laravel::Resu
 
 #[laravel::test(app = web::create_app)]
 async fn a_voice_message_is_one_recording_written_down_after_it_is_sent(app: Application) -> laravel::Result<()> {
-    let _broadcasts = broadcast::fake();
+    let broadcasts = broadcast::fake();
     let _disk = storage::fake("local")?;
     let ada = User::admin("Ada").await?;
     let grace = User::using("Grace").await?;
@@ -262,6 +262,21 @@ async fn a_voice_message_is_one_recording_written_down_after_it_is_sent(app: App
         .count()
         .await?;
     assert_eq!(transcripts, 2);
+    let members = [ada.id, grace.id].map(|id| format!("private-chat.members.person.{id}"));
+    broadcasts.assert_broadcasted_where::<MessageTranscribed>(|event| {
+        event.channels == members
+            && event.payload["message_id"] == from_chrome.json()["id"]
+            && event.payload["transcript"] == HEARD
+    });
+    send(
+        &app,
+        "PUT",
+        &format!("/chat/messages/{}", from_chrome.json()["id"]),
+        Some(&ada),
+        Some(json!({ "body": "Now with text" })),
+    )
+    .await
+    .assert_invalid_messages(&[("body", VOICE_HAS_NO_TEXT)]);
     let recording = from_chrome.json()["attachments"][0]["id"].clone();
     let played = send(
         &app,

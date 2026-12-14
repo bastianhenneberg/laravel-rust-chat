@@ -10,11 +10,12 @@ use serde::Serialize;
 
 use super::{Profiled, application, member_of, parsed};
 use crate::events::Typing;
+use crate::locking::{membership, recipients};
 use crate::messages::{CHANNEL_NEEDS_TITLE, CONTEXT_KIND_INVALID};
 use crate::refused::invalid;
 use crate::{
     ChatAbility, ChatUser, Context, ContextLink, ConversationId, Draft, Listed, Member, MessageId, NewChannel,
-    NewGroup, Notify, Preferences, Present, Shelf, Title,
+    NewGroup, Notify, Preferences, Present, Role, Shelf, Title,
 };
 
 /// Which page of the list: the archive or not, and after which conversation.
@@ -57,6 +58,10 @@ pub(crate) struct DirectInput {
 pub(crate) async fn store_direct<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
     let DirectInput { member } = request.parse()?;
     let other = parsed("member", member.parse::<Member>())?;
+    application()
+        .await?
+        .check_reachable("member", user.member(), &[other])
+        .await?;
     let conversation = crate::open_direct(user.member(), other).await?;
     Ok(Json(conversation).into_response())
 }
@@ -92,7 +97,12 @@ impl NewConversationInput {
 /// `POST /groups`: a new group the user owns.
 pub(crate) async fn store_group<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
     let input: NewConversationInput = request.parse()?;
-    let mut group = NewGroup::new().with_members(input.members()?);
+    let members = input.members()?;
+    application()
+        .await?
+        .check_reachable("members", user.member(), &members)
+        .await?;
+    let mut group = NewGroup::new().with_members(members);
     if let Some(title) = title_of(input.title.as_deref())? {
         group = group.titled(title);
     }
@@ -104,6 +114,10 @@ pub(crate) async fn store_group<U: ChatUser>(user: Authenticated<U>, request: Re
 pub(crate) async fn store_channel<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
     let input: NewConversationInput = request.parse()?;
     let mut members = input.members()?;
+    application()
+        .await?
+        .check_reachable("members", user.member(), &members)
+        .await?;
     let title = title_of(input.title.as_deref())?;
     let mut channel = match input.context()? {
         Some(context) => {
@@ -252,7 +266,12 @@ pub(crate) async fn store_members<U: ChatUser>(
 ) -> laravel::Result<NoContent> {
     member_of(id, user.member()).await?;
     let MembersInput { members } = request.parse()?;
-    crate::add_members(id, user.member(), members_of(&members)?).await?;
+    let members = members_of(&members)?;
+    application()
+        .await?
+        .check_reachable("members", user.member(), &members)
+        .await?;
+    crate::add_members(id, user.member(), members).await?;
     Ok(NoContent)
 }
 
@@ -262,13 +281,13 @@ pub(crate) async fn destroy_member<U: ChatUser>(
     user: Authenticated<U>,
     Params((id, member)): Params<(ConversationId, String)>,
 ) -> laravel::Result<NoContent> {
-    member_of(id, user.member()).await?;
+    let own = membership(id, user.member()).await?;
     let member = member.parse::<Member>().ok().or_abort(404)?;
-    match crate::remove_member(id, user.member(), member).await {
-        Err(error) if error.status() == StatusCode::FORBIDDEN && user.may(ChatAbility::Moderate).await? => {
-            crate::remove_member_as_moderator(id, user.member(), member).await?;
-        }
-        removed => removed?,
+    let moderates = member != user.member() && own.role != Role::Owner && user.may(ChatAbility::Moderate).await?;
+    if moderates {
+        crate::remove_member_as_moderator(id, user.member(), member).await?;
+    } else {
+        crate::remove_member(id, user.member(), member).await?;
     }
     Ok(NoContent)
 }
@@ -291,18 +310,24 @@ pub(crate) async fn update_read<U: ChatUser>(
     Ok(Json(crate::mark_read(id, user.member(), up_to).await?).into_response())
 }
 
-/// `POST /conversations/{conversation}/typing`: tells the other members' open conversations that the user is typing,
-/// with the user as the session names them, so nobody types in someone else's name; nothing is kept.
+/// `POST /conversations/{conversation}/typing`: tells the other members that the user is typing, with the user as the
+/// session names them, so nobody types in someone else's name; nothing is kept.
 pub(crate) async fn store_typing<U: ChatUser>(
     user: Authenticated<U>,
     Params(id): Params<ConversationId>,
 ) -> laravel::Result<NoContent> {
-    member_of(id, user.member()).await?;
+    let typing = user.member();
+    member_of(id, typing).await?;
+    let others = recipients(id)
+        .await?
+        .into_iter()
+        .filter(|member| *member != typing)
+        .collect();
     broadcast::event(Typing {
         conversation_id: id,
-        member: user.member(),
+        member: typing,
+        recipients: others,
     })
-    .to_others()
     .await?;
     Ok(NoContent)
 }
