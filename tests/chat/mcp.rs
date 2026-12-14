@@ -694,14 +694,12 @@ async fn a_streamed_part_takes_a_fixed_number_of_statements(app: Application) ->
     .await;
 
     let queries = crate::common::queries(&statements);
+    // The record of the call takes one statement, and one more to read it back where the database can't return it.
+    let (record, chat): (Vec<String>, Vec<String>) = queries.into_iter().partition(|sql| sql.contains("mcp_actions"));
+    assert!(record[0].starts_with("insert") && record.len() <= 2, "{record:#?}");
     // The token and its holder; the lock, the membership and the message of the conversation, before the arguments
-    // are read; what continuing a message takes on its own (`appending.rs`); the record of the call. SQLite takes each
-    // lock with a write first.
+    // are read; what continuing a message takes on its own (`appending.rs`). SQLite takes each lock with a write first.
     let on_sqlite = statements.lock().unwrap()[0].0 == laravel::db::Driver::Sqlite;
-    assert_eq!(
-        queries.len(),
-        2 + 3 + 8 + 1 + 2 * usize::from(on_sqlite),
-        "{queries:#?}"
-    );
+    assert_eq!(chat.len(), 2 + 3 + 8 + 2 * usize::from(on_sqlite), "{chat:#?}");
     Ok(())
 }
