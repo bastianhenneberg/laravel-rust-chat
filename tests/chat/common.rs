@@ -1,0 +1,114 @@
+//! An application with the chat, and the members and conversations the tests write.
+
+use std::sync::{Arc, Mutex};
+
+use laravel::db::{self, Driver, col};
+use laravel::foundation::ApplicationBuilder;
+use laravel::testing::prelude::*;
+use laravel::validation::InvalidInput;
+use laravel_rust_chat::{
+    Body, ChatServiceProvider, Conversation, ConversationId, Member, Membership, Message, NewGroup, NewMessage,
+    membership_of, send,
+};
+
+pub const ADA: Member = Member::Person(1);
+pub const GRACE: Member = Member::Person(2);
+pub const ALAN: Member = Member::Person(3);
+pub const ROBOT: Member = Member::Agent(1);
+
+pub fn configure() -> ApplicationBuilder {
+    on_the_database().refresh_database()
+}
+
+/// The application of [`configure`] on the database as it is, without a transaction around each test: for two
+/// changes at the same time, which only meet on a database of their own.
+pub fn on_the_database() -> ApplicationBuilder {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(ChatServiceProvider::new());
+        })
+}
+
+pub fn create_app() -> Application {
+    configure().create()
+}
+
+pub fn body(text: &str) -> Body {
+    Body::parse(text).unwrap()
+}
+
+/// A group of Ada, its owner, with `members`.
+pub async fn group_of(members: &[Member]) -> laravel::Result<Conversation> {
+    laravel_rust_chat::create_group(ADA, NewGroup::new().with_members(members.iter().copied())).await
+}
+
+/// Sends `text` as `author`.
+pub async fn said(conversation: ConversationId, author: Member, text: &str) -> laravel::Result<Message> {
+    Ok(send(conversation, author, NewMessage::text(body(text))).await?.message)
+}
+
+/// `member`'s unread messages and mentions in the conversation.
+pub async fn unread(conversation: ConversationId, member: Member) -> laravel::Result<(u32, u32)> {
+    let membership: Membership = membership_of(conversation, member).await?;
+    Ok((membership.unread_count, membership.unread_mentions))
+}
+
+/// How many rows the table has.
+pub async fn count(table: &str) -> laravel::Result<u64> {
+    db::table(table).count().await
+}
+
+/// How many rows of the table point at the message.
+pub async fn rows_of(table: &str, message: &Message) -> laravel::Result<u64> {
+    db::table(table).filter(col("message_id").eq(message.id)).count().await
+}
+
+/// The statements run from now on, with the driver they ran on, in lowercase.
+pub fn recording() -> Arc<Mutex<Vec<(Driver, String)>>> {
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&statements);
+    db::listen(move |query| {
+        if let Ok(mut seen) = seen.lock() {
+            seen.push((query.driver, query.sql.to_lowercase()));
+        }
+    });
+    statements
+}
+
+/// The statements that read or write, without those of the transaction itself.
+pub fn queries(statements: &Arc<Mutex<Vec<(Driver, String)>>>) -> Vec<String> {
+    statements
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, sql)| sql.clone())
+        .filter(|sql| {
+            ["select", "insert", "update", "delete"]
+                .iter()
+                .any(|verb| sql.starts_with(verb))
+        })
+        .collect()
+}
+
+/// The validation errors of a refused change, by field.
+pub fn field_errors(error: &laravel::Error) -> Vec<(String, Vec<String>)> {
+    let Some(invalid) = error.downcast_ref::<InvalidInput>() else {
+        panic!("not a validation error: {error:?}");
+    };
+    assert_eq!(error.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    invalid
+        .errors()
+        .iter()
+        .map(|(field, messages)| (field.clone(), messages.clone()))
+        .collect()
+}
+
+/// The validation error under `field` with `message`, alone.
+pub fn assert_invalid(error: &laravel::Error, field: &str, message: &str) {
+    assert_eq!(field_errors(error), [(field.to_owned(), vec![message.to_owned()])]);
+}
+
+pub fn create_app_on_the_database() -> Application {
+    on_the_database().create()
+}

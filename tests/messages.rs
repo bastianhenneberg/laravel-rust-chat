@@ -1,0 +1,54 @@
+//! An application translates the package's errors by the names in `MESSAGES`: each error's message is there, under
+//! the package's prefix.
+
+use laravel_rust_chat::{
+    DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, Draft, MENTIONED_NOT_A_MEMBER, MESSAGES, ONLY_OWNERS, ONLY_THE_AUTHOR,
+    ParseError, THREAD_ROOT_INVALID, TOO_MANY_BOOKMARKS, TOO_MANY_MEMBERS, TOO_MANY_PINS, TOO_MANY_REACTIONS,
+};
+
+#[test]
+fn every_error_of_a_value_has_its_message_in_the_list() {
+    for (error, name) in [
+        (ParseError::Member, "chat_member_invalid"),
+        (ParseError::BodyEmpty, "chat_body_empty"),
+        (ParseError::BodyTooLong, "chat_body_too_long"),
+        (ParseError::BodyControlCharacter, "chat_body_control_character"),
+        (ParseError::LinkScheme, "chat_link_scheme"),
+        (ParseError::TooManyMentions, "chat_too_many_mentions"),
+        (ParseError::NestedTooDeeply, "chat_nested_too_deeply"),
+        (ParseError::Emoji, "chat_emoji_invalid"),
+        (ParseError::Title, "chat_title_invalid"),
+        (ParseError::Draft, "chat_draft_too_long"),
+        (ParseError::ContextKind, "chat_context_kind_invalid"),
+        (ParseError::ClientRef, "chat_client_ref_invalid"),
+    ] {
+        assert!(MESSAGES.contains(&(name, error.message())), "{error:?}");
+        assert_eq!(error.to_string(), error.message());
+    }
+    assert_eq!(MESSAGES.len(), 22);
+}
+
+#[test]
+fn the_checks_of_a_change_have_their_messages_in_the_list() {
+    for (message, name) in [
+        (MENTIONED_NOT_A_MEMBER, "chat_mentioned_not_a_member"),
+        (TOO_MANY_REACTIONS, "chat_too_many_reactions"),
+        (DIRECT_WITH_ONESELF, "chat_direct_with_oneself"),
+        (DIRECT_MEMBERS_FIXED, "chat_direct_members_fixed"),
+        (TOO_MANY_MEMBERS, "chat_too_many_members"),
+        (THREAD_ROOT_INVALID, "chat_thread_root_invalid"),
+        (TOO_MANY_PINS, "chat_too_many_pins"),
+        (TOO_MANY_BOOKMARKS, "chat_too_many_bookmarks"),
+        (ONLY_OWNERS, "chat_only_owners"),
+        (ONLY_THE_AUTHOR, "chat_only_the_author"),
+    ] {
+        assert!(MESSAGES.contains(&(name, message)), "{name}");
+    }
+}
+
+#[test]
+fn a_draft_is_kept_out_of_logs() {
+    let draft = Draft::parse("My password is hunter2").unwrap();
+
+    assert_eq!(format!("{draft:?}"), "Draft(\"M…\")");
+}

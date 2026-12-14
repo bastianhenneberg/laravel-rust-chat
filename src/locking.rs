@@ -1,0 +1,85 @@
+//! The one order every change keeps: transaction, lock the conversation's row, read, check, write.
+//!
+//! Every change of a conversation, of its members, messages, reactions, pins or a member's own settings, locks the
+//! conversation's row first. Two changes of one conversation then take turns, and none waits for a row the other
+//! holds while holding one it needs: a message raises the unread counts of every other member, which a lock of the
+//! author's own row would leave open to a deadlock between two authors.
+
+use laravel::db::{self, Driver, col, values};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+
+use crate::rows::{ConversationRow, MemberRow};
+use crate::{ConversationId, Member, MessageId};
+
+/// How often a change runs again when the database cancels its transaction for another one, such as MySQL for a
+/// deadlock, or SQLite when its busy timeout runs out.
+pub(crate) const ATTEMPTS: u32 = 5;
+
+/// The conversation `id`, locked against other changes until the transaction ends; `404` when it isn't there.
+pub(crate) async fn locked(id: ConversationId) -> laravel::Result<ConversationRow> {
+    lock_on_sqlite(id).await?;
+    db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .lock_for_update()
+        .first()
+        .await?
+        .or_abort(404)
+}
+
+/// The conversation of the message `id`, locked, and the message's conversation key; `404` when it isn't there.
+///
+/// A message never moves to another conversation, so reading its conversation before the lock is safe.
+pub(crate) async fn locked_for_message(id: MessageId) -> laravel::Result<ConversationRow> {
+    let conversation: ConversationId = db::table("chat_messages")
+        .filter(col("id").eq(id))
+        .value("conversation_id")
+        .await?
+        .or_abort(404)?;
+    locked(conversation).await
+}
+
+/// `member`'s place in the conversation, when they are a member; `404` otherwise, so that who isn't a member learns
+/// nothing of the conversation, not even that it exists.
+pub(crate) async fn membership(conversation: ConversationId, member: Member) -> laravel::Result<MemberRow> {
+    db::table("chat_members")
+        .filter(col("conversation_id").eq(conversation))
+        .filter(member.is_in_columns("member"))
+        .filter(col("left_at").is_null())
+        .first()
+        .await?
+        .or_abort(404)
+}
+
+/// Takes SQLite's lock for a change of the conversation `id` before anything else in the transaction reads. SQLite has
+/// no row locks and ignores `for update`, and a transaction that reads first and writes later is canceled when another
+/// wrote in between. A write that changes nothing takes the database's lock first, waiting for it as long as the busy
+/// timeout allows; for a conversation not yet there, `0` matches no row and still takes it.
+pub(crate) async fn lock_on_sqlite(id: ConversationId) -> laravel::Result<()> {
+    if db::default_connection()?.driver() == Driver::Sqlite {
+        db::table("chat_conversations")
+            .filter(col("id").eq(id))
+            .update(values! { version: col("version") })
+            .await?;
+    }
+    Ok(())
+}
+
+/// `404` unless the message `id` is there and wasn't deleted.
+pub(crate) async fn message_not_deleted(id: MessageId) -> laravel::Result<()> {
+    let is_there = db::table("chat_messages")
+        .filter(col("id").eq(id))
+        .filter(col("deleted_at").is_null())
+        .exists()
+        .await?;
+    is_there.then_some(()).or_abort(404)
+}
+
+/// Now, as the database stores it: cut to the connection's precision, so that what a change returns equals what a
+/// read gives back later.
+pub(crate) fn now() -> laravel::Result<Timestamp> {
+    let precision = db::default_connection()?.configuration().time_precision.min(9);
+    let step = 10_i128.pow(9 - u32::from(precision));
+    let nanos = laravel::now().timestamp().as_nanosecond();
+    Ok(Timestamp::from_nanosecond(nanos - nanos.rem_euclid(step))?)
+}

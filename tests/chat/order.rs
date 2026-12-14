@@ -1,0 +1,101 @@
+//! Every change locks its conversation first: before it reads anything else or writes, so that two changes of one
+//! conversation wait for each other instead of deadlocking.
+
+use laravel::db::Driver;
+use laravel::testing::prelude::*;
+use laravel_rust_chat::{
+    Emoji, NewMessage, Preferences, add_members, bookmark, delete, edit, mark_read, pin, react, remove_member,
+    save_draft, send, set_preferences, unbookmark, unpin, unreact,
+};
+
+use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
+
+/// The statements of one change, checked for the order the package keeps: in its transaction, the conversation's row
+/// is locked before anything else is read or written. SQLite, which has no row locks and ignores `for update`, takes
+/// the database's lock with a write that changes nothing first. A change of a message may first read which
+/// conversation the message is in.
+fn assert_conversation_locked_first(statements: &[(Driver, String)]) {
+    let begin = statements
+        .iter()
+        .position(|(_, sql)| {
+            sql.starts_with("begin") || sql.starts_with("start transaction") || sql.starts_with("savepoint")
+        })
+        .unwrap_or_else(|| panic!("no transaction: {statements:#?}"));
+    let is_conversations = |sql: &str| sql.contains("\"chat_conversations\"") || sql.contains("`chat_conversations`");
+    let mut next = begin + 1;
+    if statements[next].1.starts_with("select") && !is_conversations(&statements[next].1) {
+        assert!(statements[next].1.contains("chat_messages"), "{statements:#?}");
+        next += 1;
+    }
+    let (driver, sql) = &statements[next];
+    if *driver == Driver::Sqlite {
+        assert!(sql.starts_with("update") && is_conversations(sql), "{statements:#?}");
+        next += 1;
+        assert!(statements[next].1.starts_with("select") && is_conversations(&statements[next].1));
+    } else {
+        assert!(sql.starts_with("select") && is_conversations(sql), "{statements:#?}");
+        assert!(sql.contains("for update"), "{sql}");
+    }
+    let commit = statements
+        .iter()
+        .rposition(|(_, sql)| sql.starts_with("commit") || sql.starts_with("release savepoint"))
+        .unwrap_or_else(|| panic!("no commit: {statements:#?}"));
+    let writes = statements[next + 1..commit]
+        .iter()
+        .filter(|(_, sql)| sql.starts_with("update") || sql.starts_with("delete") || sql.starts_with("insert"));
+    assert!(writes.count() > 0, "{statements:#?}");
+}
+
+macro_rules! locks_first {
+    ($statements:ident, $change:expr) => {{
+        let $statements = recording();
+        $change.await?;
+        assert_conversation_locked_first(&$statements.lock().unwrap());
+    }};
+}
+
+#[laravel::test(app = common::create_app)]
+async fn every_change_locks_the_conversation_before_it_reads_or_writes(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let sent = said(group.id, ADA, "Hello").await?;
+    let thumbs = Emoji::parse("👍")?;
+
+    locks_first!(
+        s,
+        send(
+            group.id,
+            GRACE,
+            NewMessage::text(body("Hi <@p:1>")).in_thread_of(sent.id)
+        )
+    );
+    locks_first!(s, edit(sent.id, ADA, body("Hello <@p:2>")));
+    locks_first!(s, react(sent.id, GRACE, thumbs.clone()));
+    locks_first!(s, unreact(sent.id, GRACE, thumbs));
+    locks_first!(s, pin(sent.id, GRACE));
+    locks_first!(s, unpin(sent.id, GRACE));
+    locks_first!(s, bookmark(sent.id, GRACE));
+    locks_first!(s, unbookmark(sent.id, GRACE));
+    locks_first!(s, mark_read(group.id, GRACE, sent.id));
+    locks_first!(s, set_preferences(group.id, GRACE, Preferences::new().pinned()));
+    locks_first!(s, save_draft(group.id, GRACE, None));
+    locks_first!(s, add_members(group.id, ADA, [ALAN]));
+    locks_first!(s, remove_member(group.id, ADA, ALAN));
+    locks_first!(s, delete(sent.id, ADA));
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn sending_takes_a_fixed_number_of_statements(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE, ALAN]).await?;
+    said(group.id, ADA, "Warm up").await?;
+    let statements = recording();
+
+    said(group.id, ADA, "Hello <@p:2>").await?;
+
+    let queries = crate::common::queries(&statements);
+    // Lock, the author's membership, the mentioned members, the message, its mention, the unread messages, the unread
+    // mention, the conversation; SQLite takes its lock with a write first.
+    let lock_on_sqlite = usize::from(statements.lock().unwrap()[0].0 == Driver::Sqlite);
+    assert_eq!(queries.len(), 8 + lock_on_sqlite, "{queries:#?}");
+    Ok(())
+}

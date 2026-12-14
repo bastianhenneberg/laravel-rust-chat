@@ -1,0 +1,109 @@
+//! What each change tells the members' browsers, and on which channel.
+
+use laravel::broadcast;
+use laravel::testing::prelude::*;
+use laravel_rust_chat::{
+    Emoji, MembersChanged, MessageDeleted, MessageEdited, MessageSent, PinChanged, ReactionChanged, ReadUpTo,
+    add_members, delete, edit, mark_read, open_direct, pin, react, remove_member,
+};
+
+use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
+
+#[laravel::test(app = common::create_app)]
+async fn a_message_goes_to_the_conversations_channel(_app: Application) -> laravel::Result<()> {
+    let direct = open_direct(ADA, GRACE).await?;
+    let broadcasts = broadcast::fake();
+
+    let sent = said(direct.id, ADA, "Hello <@p:2>").await?;
+    edit(sent.id, ADA, body("Hello again")).await?;
+    delete(sent.id, ADA).await?;
+
+    let channel = format!("private-chat.conversations.{}", direct.id);
+    broadcasts.assert_broadcasted_where::<MessageSent>(|event| {
+        event.channels == [channel.as_str()]
+            && event.payload["message"]["body"] == "Hello <@p:2>"
+            && event.payload["message"]["author"] == serde_json::json!({ "kind": "person", "id": 1 })
+    });
+    broadcasts.assert_broadcasted_where::<MessageEdited>(|event| {
+        event.channels == [channel.as_str()] && event.payload["message"]["body"] == "Hello again"
+    });
+    broadcasts.assert_broadcasted_where::<MessageDeleted>(|event| {
+        event.channels == [channel.as_str()]
+            && event.payload["message_id"] == sent.id.get()
+            && event.payload.get("body").is_none()
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn reading_is_told_to_the_reader_alone(_app: Application) -> laravel::Result<()> {
+    let direct = open_direct(ADA, GRACE).await?;
+    let sent = said(direct.id, ADA, "Hello").await?;
+    let broadcasts = broadcast::fake();
+
+    mark_read(direct.id, GRACE, sent.id).await?;
+
+    broadcasts.assert_broadcasted_where::<ReadUpTo>(|event| {
+        event.channels == ["private-chat.members.person.2"]
+            && event.payload["up_to"] == sent.id.get()
+            && event.payload["unread_count"] == 0
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn reactions_and_pins_go_to_the_conversation(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let sent = said(group.id, ADA, "Shipped").await?;
+    let broadcasts = broadcast::fake();
+
+    react(sent.id, GRACE, Emoji::parse("🎉")?).await?;
+    react(sent.id, GRACE, Emoji::parse("🎉")?).await?;
+    pin(sent.id, GRACE).await?;
+
+    broadcasts.assert_broadcasted_times::<ReactionChanged>(1);
+    broadcasts.assert_broadcasted_where::<ReactionChanged>(|event| {
+        event.payload["emoji"] == "🎉" && event.payload["change"] == "added"
+    });
+    broadcasts.assert_broadcasted_where::<PinChanged>(|event| {
+        event.payload["by"] == serde_json::json!({ "kind": "person", "id": 2 })
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn who_joins_or_leaves_hears_of_it_on_their_own_channel(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let broadcasts = broadcast::fake();
+
+    add_members(group.id, ADA, [ALAN, ROBOT]).await?;
+    remove_member(group.id, ADA, GRACE).await?;
+
+    let conversation = format!("private-chat.conversations.{}", group.id);
+    broadcasts.assert_broadcasted_where::<MembersChanged>(|event| {
+        event.channels
+            == [
+                conversation.as_str(),
+                "private-chat.members.person.3",
+                "private-chat.members.agent.1",
+            ]
+    });
+    broadcasts.assert_broadcasted_where::<MembersChanged>(|event| {
+        event.channels == [conversation.as_str(), "private-chat.members.person.2"]
+            && event.payload["removed"] == serde_json::json!([{ "kind": "person", "id": 2 }])
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_refused_change_tells_nobody(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let sent = said(group.id, ADA, "Mine").await?;
+    let broadcasts = broadcast::fake();
+
+    let _refused = delete(sent.id, GRACE).await.unwrap_err();
+    let _refused = edit(sent.id, GRACE, body("Hijacked")).await.unwrap_err();
+
+    broadcasts.assert_nothing_broadcasted();
+    Ok(())
+}
