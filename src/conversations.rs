@@ -116,6 +116,9 @@ impl NewChannel {
 ///
 /// There is one per pair, whoever opens it and however many open it at the same time: the database keeps it unique.
 ///
+/// It locks the one row all openings share first, then the conversation: call it first in a transaction of your own,
+/// before anything there locks a conversation, or two transactions may wait for each other.
+///
 /// # Errors
 ///
 /// - A validation error (`422`) under `member` when both are the same member.
@@ -188,6 +191,9 @@ pub async fn create_group(owner: Member, group: NewGroup) -> laravel::Result<Con
 /// A context has one channel, however many open it at the same time. When it is there already, it stays as it is,
 /// and only a member of it is given it, or one who [joins](NewChannel::or_join): add members to it with
 /// [`add_members`].
+///
+/// The channel of a context locks the one row all openings share first, then the conversation: call it first in a
+/// transaction of your own, before anything there locks a conversation, or two transactions may wait for each other.
 ///
 /// # Errors
 ///

@@ -27,11 +27,15 @@ pub(crate) fn address_for<U: ChatUser>(id: AttachmentId, user: &U) -> laravel::R
             ("account", user.auth_id().to_string()),
         ],
     )
-    .map_err(|error| not_routed::<U>(&error))
+    .map_err(not_routed::<U>)
 }
 
-/// The error of an address the routes of `U` don't have: `routes::<U>` registers them for another account type.
-fn not_routed<U>(error: &laravel::Error) -> laravel::Error {
+/// `error`, and when it is that the routes of `U` don't have the address, what to do about it: `routes::<U>` then
+/// registers them for another account type. Any other error, such as a missing `APP_KEY`, stays as it is.
+fn not_routed<U>(error: laravel::Error) -> laravel::Error {
+    if !error.to_string().contains("no route's handler is") {
+        return error;
+    }
     let account = std::any::type_name::<U>();
     laravel::Error::msg(format!(
         "the chat's signed routes aren't those of `{account}`: register `laravel_rust_chat::routes::<{account}>`, the \
@@ -100,7 +104,7 @@ pub(crate) async fn upload_address<U: ChatUser>(id: ConversationId, user: &U) ->
             ("everyone", could(user.may(ChatAbility::MentionEveryone).await?)),
         ],
     )
-    .map_err(|error| not_routed::<U>(&error))
+    .map_err(not_routed::<U>)
 }
 
 /// `POST /uploads/{conversation}/{account}`, signed: sends a message with files as the account the address names, as

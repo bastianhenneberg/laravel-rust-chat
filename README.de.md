@@ -310,6 +310,13 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
   hört nur, was in Unterhaltungen geschieht, deren Mitglied er noch ist; auch aus denen gehört er entfernt.
 - Ein Webhook fragt, ob sein Mitglied noch Mitglied ist und ob es die Nachricht noch gibt, kurz vor dem Senden, nicht
   unter einer Sperre: Wer genau in diesem Moment geht, kann noch einmal davon hören.
+- Die MCP-Werkzeuge `chat_direct_open` und `chat_channel_open` fragen die Anwendung (`ChatUser::may`,
+  `ChatDirectory::reachable`, `ChatContext::may_open` und `ChatContext::members`) unter der Sperre, die alle Öffnungen
+  teilen, damit MySQL und MariaDB sehen, was die Öffnung davor hinterließ: Öffnungen kommen nacheinander an die Reihe,
+  und langsame Antworten verlangsamen jede Öffnung. Gemessen mit 50 gleichzeitigen Öffnungen verschiedener Kanäle
+  wartete jede höchstens 0,9 bis 1,5 s (PostgreSQL, MySQL, MariaDB); mit 50 ms mehr in `may` 3,3 bis 4,1 s; mit 1,1 s
+  mehr endet ein Aufruf nach 30 s mit `503`. Über die Routen fragt der Chat die Anwendung vor der Sperre, und eine
+  Öffnung wartete höchstens 0,3 bis 0,6 s. Halte diese Antworten schnell.
 - Lesebestätigungen je Person, Seiten, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen später.
 
 ## Entwickeln

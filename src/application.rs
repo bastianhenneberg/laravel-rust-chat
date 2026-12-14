@@ -51,6 +51,9 @@ pub enum ChatAbility {
 /// ```
 pub trait ChatUser: Authenticatable<Id = i64> {
     /// Whether the account may do `ability`.
+    ///
+    /// It runs under the lock all openings share when the MCP tools `chat_direct_open` and `chat_channel_open` call it:
+    /// keep it fast.
     fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
 
     /// The account whose [`auth_id`](Authenticatable::auth_id) is `id`, when it is there. The chat asks for it where no
@@ -109,6 +112,9 @@ pub trait ChatDirectory: Send + Sync + 'static {
 
     /// Which of `members` `by` may bring into a conversation, all in one go: people who are there and not barred, and
     /// agents `by` may use. Whoever it leaves out the route refuses, before anything is written.
+    ///
+    /// It runs under the lock all openings share when the MCP tools `chat_direct_open` and `chat_channel_open` call it:
+    /// keep it fast.
     fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
 }
 
@@ -143,10 +149,14 @@ pub trait ChatContext: Send + Sync + 'static {
     ) -> impl Future<Output = laravel::Result<HashMap<Context, ContextLink>>> + Send;
 
     /// Who takes part in `context`: they become members of its channel when it is opened.
+    ///
+    /// It runs under the lock all openings share when the MCP tool `chat_channel_open` calls it: keep it fast.
     fn members(&self, context: &Context) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
 
     /// Whether `member` may open or join the channel of `context`. Someone an owner or a moderator removed from the
     /// channel joins it again while this says yes: who takes part in the context decides.
+    ///
+    /// It runs under the lock all openings share when the MCP tool `chat_channel_open` calls it: keep it fast.
     fn may_open(&self, member: Member, context: &Context) -> impl Future<Output = laravel::Result<bool>> + Send;
 }
 

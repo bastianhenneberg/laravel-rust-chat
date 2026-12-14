@@ -298,6 +298,13 @@ full-text index; SQLite finds each word as part of a word.
   what happens in conversations they are still a member of; remove them from those, too.
 - A webhook asks whether its member is still a member, and whether the message is still there, just before it is
   sent, not under a lock: a member who leaves in that moment can still hear of it once.
+- The MCP tools `chat_direct_open` and `chat_channel_open` ask the application (`ChatUser::may`,
+  `ChatDirectory::reachable`, `ChatContext::may_open` and `ChatContext::members`) under the lock all openings share,
+  so that MySQL and MariaDB see what the opening before left: openings take turns, and slow answers slow down every
+  opening. Measured with 50 openings of different channels at the same time, each waited at most 0.9 to 1.5 s
+  (PostgreSQL, MySQL, MariaDB); with 50 ms more in `may`, 3.3 to 4.1 s; with 1.1 s more, a call ends after 30 s with
+  `503`. Over the routes the application is asked before the lock, and an opening waited at most 0.3 to 0.6 s. Keep
+  these answers fast.
 - Read receipts per person, pages, thumbnails, deleting old messages and calls come later.
 
 ## Developing
