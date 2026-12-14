@@ -192,9 +192,9 @@ full-text index; SQLite finds each word as part of a word.
   doesn't pass answers with a validation error (`422`) under its field, its message one of `MESSAGES`, under the name
   an application translates it by.
 - Each change tells the application by an event once the transaction commits: `MessageSent`, `MessageEdited`,
-  `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are broadcast on the
-  private channel `chat.conversations.{id}`; `ReadUpTo` only on the reader's own `chat.members.person.{id}`, and
-  `MembersChanged` also on the channels of who joined or left. Who may listen on a channel, the application decides.
+  `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are broadcast on the own
+  channel `chat.members.person.{id}` of each member the change reads after its lock; `ReadUpTo` only on the reader's,
+  and `MembersChanged` also on the channels of who left. A conversation has no channel of its own.
 
 ## Limitations
 

@@ -2,8 +2,8 @@
 
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    DIRECT_MEMBERS_FIXED, ONLY_OWNERS, Page, Refused, Role, add_members, membership_of, messages, open_direct,
-    remove_member,
+    DIRECT_MEMBERS_FIXED, ONLY_OWNERS, Page, Refused, Role, add_members, conversation, membership_of, messages,
+    open_direct, remove_member,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, assert_invalid, count, group_of, said, unread};
@@ -123,5 +123,16 @@ async fn a_member_who_left_joins_again_with_nothing_unread(_app: Application) ->
     );
     assert_eq!((grace.unread_count, grace.unread_mentions), (0, 0));
     assert_eq!(count("chat_members").await?, 2);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn who_joins_again_is_listed_after_who_stayed(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE, ALAN]).await?;
+    remove_member(group.id, GRACE, GRACE).await?;
+
+    add_members(group.id, ADA, [GRACE]).await?;
+
+    assert_eq!(conversation(group.id, ADA).await?.members, [ADA, ALAN, GRACE]);
     Ok(())
 }

@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use laravel::db::{self, col, values};
+use laravel::db::{self, Driver, col, values};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
@@ -277,12 +277,15 @@ async fn joins_and_a_removal_waiting_in_turn_keep_one_membership(app: Applicatio
         .count()
         .await?;
     assert_eq!(graces, 1);
-    // SQLite hands its lock to whichever waiter tries first, so the removal may come before the joins.
+    // SQLite hands its lock to whichever waiter tries first: the removal may come before both joins, or between them,
+    // and then the second join brings Grace back. The other databases queue the waiters in turn.
+    let in_turn = db::default_connection()?.driver() != Driver::Sqlite;
     match removed {
-        Ok(()) => assert_eq!(
+        Ok(()) if in_turn => assert_eq!(
             membership_of(channel.id, GRACE).await.unwrap_err().status(),
             StatusCode::NOT_FOUND
         ),
+        Ok(()) => {}
         Err(refused) => assert_eq!(refused.status(), StatusCode::NOT_FOUND),
     }
     Ok(())

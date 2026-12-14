@@ -4,7 +4,7 @@ use laravel::broadcast;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     Emoji, MembersChanged, MessageDeleted, MessageEdited, MessageSent, PinChanged, ReactionChanged, ReadUpTo,
-    add_members, delete, edit, mark_read, open_direct, pin, react, remove_member,
+    add_members, delete, edit, mark_read, open_direct, pin, react, remove_member, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
@@ -58,6 +58,7 @@ async fn reactions_and_pins_go_to_the_members(_app: Application) -> laravel::Res
     react(sent.id, GRACE, Emoji::parse("🎉")?).await?;
     react(sent.id, GRACE, Emoji::parse("🎉")?).await?;
     pin(sent.id, GRACE).await?;
+    unpin(sent.id, ADA).await?;
 
     broadcasts.assert_broadcasted_times::<ReactionChanged>(1);
     let both = ["private-chat.members.person.1", "private-chat.members.person.2"];
@@ -67,6 +68,8 @@ async fn reactions_and_pins_go_to_the_members(_app: Application) -> laravel::Res
     broadcasts.assert_broadcasted_where::<PinChanged>(|event| {
         event.channels == both && event.payload["by"] == serde_json::json!({ "kind": "person", "id": 2 })
     });
+    broadcasts
+        .assert_broadcasted_where::<PinChanged>(|event| event.channels == both && event.payload["change"] == "removed");
     Ok(())
 }
 

@@ -4,8 +4,8 @@ use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, Context, ConversationId, MEMBER_UNREACHABLE, MENTION_EVERYONE_NOT_ALLOWED, MembersChanged, NewChannel,
-    ONLY_THE_AUTHOR, Role, Typing, membership_of, open_channel,
+    ChatUser, Context, ConversationId, MEMBER_UNREACHABLE, MENTION_EVERYONE_NOT_ALLOWED, MembersChanged,
+    MessageDeleted, NewChannel, ONLY_THE_AUTHOR, Role, Typing, membership_of, open_channel,
 };
 use serde_json::json;
 
@@ -642,15 +642,19 @@ async fn only_who_the_directory_lets_the_person_reach_is_brought_in(app: Applica
     for member in &unreachable {
         let attempts = [
             ("/chat/directs".to_owned(), json!({ "member": member }), "member"),
-            ("/chat/groups".to_owned(), json!({ "members": [member] }), "members"),
+            (
+                "/chat/groups".to_owned(),
+                json!({ "members": [grace.member().to_string(), member] }),
+                "members",
+            ),
             (
                 "/chat/channels".to_owned(),
-                json!({ "title": "Ops", "members": [member] }),
+                json!({ "title": "Ops", "members": [grace.member().to_string(), member] }),
                 "members",
             ),
             (
                 format!("/chat/conversations/{c}/members"),
-                json!({ "members": [member] }),
+                json!({ "members": [grace.member().to_string(), member] }),
                 "members",
             ),
         ];
@@ -679,5 +683,71 @@ async fn only_who_the_directory_lets_the_person_reach_is_brought_in(app: Applica
         .count();
     assert_eq!(asked, 1, "one question to the directory for any number of members");
     assert_eq!(members_of(c.get()).await?, 3);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_moderator_deletes_as_moderator_only_what_someone_else_wrote(app: Application) -> laravel::Result<()> {
+    let setting_up = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let moderator = User::admin("Mod").await?;
+    let (c, first) = group_with(&ada, &[&moderator]).await?;
+    let own = send(
+        &app,
+        "POST",
+        &format!("/chat/conversations/{c}/messages"),
+        Some(&moderator),
+        Some(json!({ "body": "Mine" })),
+    )
+    .await;
+    let own = own.json()["id"].as_i64().unwrap();
+    drop(setting_up);
+    let broadcasts = broadcast::fake();
+
+    for id in [first.get(), own] {
+        send(&app, "DELETE", &format!("/chat/messages/{id}"), Some(&moderator), None)
+            .await
+            .assert_no_content();
+    }
+
+    broadcasts.assert_broadcasted_where::<MessageDeleted>(|event| {
+        event.payload["message_id"] == json!(first) && event.payload["by_moderator"] == json!(true)
+    });
+    broadcasts.assert_broadcasted_where::<MessageDeleted>(|event| {
+        event.payload["message_id"] == json!(own) && event.payload["by_moderator"] == json!(false)
+    });
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn who_may_not_add_members_hears_so_before_their_list_is_read(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let (c, _) = group_with(&ada, &[&grace]).await?;
+    let lists = [json!(["a:7"]), json!(["no member"])];
+
+    for members in &lists {
+        send(
+            &app,
+            "POST",
+            &format!("/chat/conversations/{c}/members"),
+            Some(&grace),
+            Some(json!({ "members": members })),
+        )
+        .await
+        .assert_forbidden();
+        send(
+            &app,
+            "POST",
+            "/chat/channels",
+            Some(&ada),
+            Some(json!({ "context_kind": "project", "context_id": OPEN_PROJECT + 1, "members": members, "title": "" })),
+        )
+        .await
+        .assert_forbidden();
+    }
+    assert_eq!(members_of(c.get()).await?, 2);
+    assert_eq!(count("chat_conversations").await?, 1);
     Ok(())
 }

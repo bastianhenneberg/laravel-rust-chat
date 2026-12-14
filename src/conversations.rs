@@ -311,13 +311,7 @@ pub async fn add_members(
     let members = others(by, &members.into_iter().collect::<Vec<_>>())?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
-        let by_row = membership(conversation.id, by).await?;
-        if conversation.kind == ConversationKind::Direct {
-            return Err(invalid("members", DIRECT_MEMBERS_FIXED));
-        }
-        if by_row.role != Role::Owner {
-            return Err(refused(ONLY_OWNERS));
-        }
+        may_add_to(conversation.kind, &membership(conversation.id, by).await?)?;
         if members.is_empty() {
             return Ok(());
         }
@@ -630,4 +624,26 @@ async fn members_changed(
     }
     .dispatch()
     .await
+}
+
+/// Whether `by` may add members to the conversation `id`, asked before anything else about the change: `404` when they
+/// aren't a member, `422` for a direct conversation, `403` when they aren't an owner.
+pub(crate) async fn may_add_members(id: ConversationId, by: Member) -> laravel::Result<()> {
+    let by_row = membership(id, by).await?;
+    let kind: ConversationKind = db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .value("kind")
+        .await?
+        .or_abort(404)?;
+    may_add_to(kind, &by_row)
+}
+
+fn may_add_to(kind: ConversationKind, by: &MemberRow) -> laravel::Result<()> {
+    if kind == ConversationKind::Direct {
+        return Err(invalid("members", DIRECT_MEMBERS_FIXED));
+    }
+    if by.role != Role::Owner {
+        return Err(refused(ONLY_OWNERS));
+    }
+    Ok(())
 }

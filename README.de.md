@@ -201,10 +201,10 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
   eine Nachricht. Eingaben, die nicht passen, ergeben einen Validierungsfehler (`422`) unter ihrem Feld, dessen
   Meldung in `MESSAGES` steht, unter dem Namen, unter dem eine Anwendung sie übersetzt.
 - Jede Änderung meldet sich mit einem Ereignis, sobald die Transaktion bestätigt ist: `MessageSent`, `MessageEdited`,
-  `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden auf dem privaten
-  Kanal `chat.conversations.{id}` gesendet; `ReadUpTo` nur auf dem eigenen Kanal des Lesenden,
-  `chat.members.person.{id}`, und `MembersChanged` zusätzlich auf den Kanälen derer, die dazukamen oder gingen. Wer
-  auf einem Kanal zuhören darf, entscheidet die Anwendung.
+  `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden auf dem eigenen
+  Kanal `chat.members.person.{id}` jedes Mitglieds gesendet, das die Änderung nach ihrer Sperre liest; `ReadUpTo` nur
+  auf dem des Lesenden, und `MembersChanged` zusätzlich auf den Kanälen derer, die gingen. Eine Unterhaltung hat
+  keinen eigenen Kanal.
 
 ## Grenzen
 

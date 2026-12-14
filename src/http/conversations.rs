@@ -113,16 +113,16 @@ pub(crate) async fn store_group<U: ChatUser>(user: Authenticated<U>, request: Re
 /// already. The application says whether they may, and who besides them takes part in the context.
 pub(crate) async fn store_channel<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
     let input: NewConversationInput = request.parse()?;
+    let context = input.context()?;
+    let application = application().await?;
+    if let Some(context) = &context {
+        laravel::abort_unless(application.may_open(user.member(), context).await?, 403)?;
+    }
     let mut members = input.members()?;
-    application()
-        .await?
-        .check_reachable("members", user.member(), &members)
-        .await?;
     let title = title_of(input.title.as_deref())?;
-    let mut channel = match input.context()? {
+    application.check_reachable("members", user.member(), &members).await?;
+    let mut channel = match context {
         Some(context) => {
-            let application = application().await?;
-            laravel::abort_unless(application.may_open(user.member(), &context).await?, 403)?;
             members.extend(application.members_of(&context).await?);
             members.retain(|member| *member != user.member());
             NewChannel::of(context).or_join()
@@ -264,7 +264,7 @@ pub(crate) async fn store_members<U: ChatUser>(
     Params(id): Params<ConversationId>,
     request: Request,
 ) -> laravel::Result<NoContent> {
-    member_of(id, user.member()).await?;
+    crate::conversations::may_add_members(id, user.member()).await?;
     let MembersInput { members } = request.parse()?;
     let members = members_of(&members)?;
     application()

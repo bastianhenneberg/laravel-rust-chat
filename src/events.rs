@@ -238,3 +238,24 @@ pub(crate) fn member_channel(member: Member) -> laravel::Result<Channel> {
     };
     Channel::private(format!("chat.members.{kind}.{}", member.id()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::MessageTranscribed;
+    use crate::{AttachmentId, ConversationId, Member, MessageId};
+
+    #[test]
+    fn a_transcript_shows_only_its_first_character_in_debug_output() {
+        let transcribed = MessageTranscribed {
+            conversation_id: ConversationId::new(1),
+            message_id: MessageId::new(2),
+            attachment_id: AttachmentId::new(3),
+            transcript: "Die Rechnungen sind bezahlt".to_owned(),
+            recipients: vec![Member::Person(1)],
+        };
+
+        let shown = format!("{transcribed:?}");
+
+        assert!(shown.contains("\"D…\"") && !shown.contains("bezahlt"), "{shown}");
+    }
+}
