@@ -28,9 +28,9 @@ providers.add(ChatServiceProvider::new());
 |---|---|
 | `open_direct(one, other)` | Die Direktunterhaltung zweier Mitglieder, beim ersten Mal eröffnet; je Paar gibt es eine, wer auch immer sie öffnet |
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | Eine Gruppe, die ihrem Ersteller gehört |
-| `open_channel(owner, NewChannel::of(context))` | Der Kanal eines Datensatzes der Anwendung, etwa `Context::new("project", 12)`: einer je Datensatz. `NewChannel::titled(title)` eröffnet einen eigenen Kanal |
+| `open_channel(owner, NewChannel::of(context))` | Der Kanal eines Datensatzes der Anwendung, etwa `Context::new("project", 12)`: einer je Datensatz, nur für seine Mitglieder. `NewChannel::titled(title)` eröffnet einen eigenen Kanal |
 | `add_members(conversation, by, members)` | Ein Besitzer fügt Mitglieder hinzu; wer dazukommt, hat das Bisherige gelesen |
-| `remove_member(conversation, by, member)` | Ein Mitglied geht, oder ein Besitzer entfernt es; geht der letzte Besitzer, übernimmt das Mitglied, das zuerst dazukam |
+| `remove_member(conversation, by, member)` | Ein Mitglied geht, oder ein Besitzer entfernt es; seine Lesezeichen darin gehen mit; geht der letzte Besitzer, übernimmt das Mitglied, das zuerst dazukam |
 | `set_preferences(conversation, member, Preferences::new()…)` | Die eigenen Einstellungen eines Mitglieds: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` und ihr Gegenteil |
 | `save_draft(conversation, member, draft)` | Bewahrt, was ein Mitglied zu schreiben begann, nur für es selbst |
 | `conversations_of(member, Shelf::inbox())` | Eine Seite der Unterhaltungen eines Mitglieds, die zuletzt aktive zuerst, mit Ungelesen-Zählern und letzter Nachricht; `Shelf::archive()` listet die archivierten, `.after(&last)` die nächste Seite |
@@ -48,8 +48,9 @@ könnte, kommt dort nie an:
   Code.
 - Ein Link führt zu `http://`, `https://` oder `mailto:`; jeder andere, darunter `javascript:` und `data:`, lehnt den
   ganzen Text ab. Ein Bild wird zu einem Link darauf, so lädt eine Nachricht nichts von anderswo.
-- Steuerzeichen außer Zeilenumbruch und Tabulator werden abgelehnt, ebenso mehr als 32 ineinander
-  verschachtelte Elemente, etwa Zitate in Zitaten.
+- Steuerzeichen außer Zeilenumbruch und Tabulator werden abgelehnt, ebenso Bidi-Einbettungen, -Überschreibungen
+  und -Isolierungen, die den Text dahinter umdrehen, Text, der nichts zeigt, und mehr als 32 ineinander
+  verschachtelte Elemente, etwa Zitate in Zitaten. Für einen Titel gelten dieselben Regeln.
 
 ```rust
 let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **welcome**!")?)).await?;
@@ -58,7 +59,7 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | Funktion | Was sie tut |
 |---|---|
 | `send(conversation, author, NewMessage::text(body))` | Sendet eine Nachricht; `.in_thread_of(root)` antwortet in einem Faden, `.with_client_ref(key)` sendet sie einmal, wie oft der Client es auch wiederholt. `NewMessage::transcript(body)` hält fest, was in einem Gespräch gesagt wurde |
-| `edit(message, author, body)` | Der Verfasser ändert eine Nachricht |
+| `edit(message, author, body)` | Der Verfasser ändert eine Nachricht; eine neue Erwähnung muss ein Mitglied nennen, eine bisherige bleibt |
 | `delete(message, author)` | Der Verfasser löscht eine Nachricht: ein Grabstein ohne Text, Reaktionen, Pins und Lesezeichen behält ihren Platz |
 | `react(message, member, emoji)`, `unreact(…)` | Eine Reaktion mit einem Emoji, höchstens 20 verschiedene je Mitglied und Nachricht |
 | `mark_read(conversation, member, message)` | Ein Mitglied hat bis zu einer Nachricht gelesen; Lesen geht nie zurück |
@@ -99,9 +100,11 @@ für die Nachrichten gespeichert ist.
 
 - `cargo test --all-features --locked` gegen die Datenbank, die `DATABASE_URL` nennt: PostgreSQL, MySQL, MariaDB oder
   SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
-- `scripts/rust-like-ci.sh` führt die Rust- und Datenbank-Jobs der CI in Docker aus; `scripts/concurrency.sh` auf
-  jeder Datenbank die Tests gleichzeitiger Änderungen, die zeigen, wie sehr sich 20 Sender in einem Kanal aufhalten,
-  und die Messungen einer Unterhaltung mit 10 000 Nachrichten samt dem Plan einer Seite.
+- Die Tests gleichzeitiger Änderungen, die zeigen, wie sehr sich 20 Sender in einem Kanal aufhalten, und die
+  Messungen einer Unterhaltung mit 10 000 Nachrichten samt dem Plan einer Seite leeren ihre Datenbank: Die Suite lässt
+  sie aus, und sie laufen nur, wenn `CHAT_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. Die CI führt sie
+  neben den Tests jeder Datenbank auf einer eigenen aus; `scripts/concurrency.sh` auf eigenen Datenbanken.
+- `scripts/rust-like-ci.sh` führt die Rust- und Datenbank-Jobs der CI in Docker aus, diese Tests eingeschlossen.
 
 ## Lizenz
 

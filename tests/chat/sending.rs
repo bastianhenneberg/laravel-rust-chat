@@ -4,7 +4,7 @@ use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     Body, ClientRef, MENTIONED_NOT_A_MEMBER, MessageId, MessageKind, NewMessage, ONLY_THE_AUTHOR, Page, Refused,
-    THREAD_ROOT_INVALID, bookmark, delete, edit, messages, open_direct, pin, react, send, thread,
+    THREAD_ROOT_INVALID, bookmark, delete, edit, messages, open_direct, pin, react, remove_member, send, thread,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, assert_invalid, body, count, group_of, rows_of, said};
@@ -90,6 +90,22 @@ async fn only_members_are_mentioned(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = common::create_app)]
+async fn an_edit_keeps_the_mention_of_who_has_left_but_adds_none(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE, ALAN]).await?;
+    let sent = said(group.id, ADA, "Hi <@p:2>").await?;
+    remove_member(group.id, GRACE, GRACE).await?;
+
+    edit(sent.id, ADA, body("Hi <@p:2>, see you")).await?;
+    assert_eq!(rows_of("chat_mentions", &sent).await?, 1);
+
+    remove_member(group.id, ALAN, ALAN).await?;
+    let refused = edit(sent.id, ADA, body("Hi <@p:2> and <@p:3>")).await.unwrap_err();
+    assert_invalid(&refused, "body", MENTIONED_NOT_A_MEMBER);
+    assert_eq!(rows_of("chat_mentions", &sent).await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
 async fn a_reply_counts_in_its_thread(_app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
     let question = said(group.id, ADA, "Ship today?").await?;
@@ -104,6 +120,27 @@ async fn a_reply_counts_in_its_thread(_app: Application) -> laravel::Result<()> 
     assert_eq!(read.replies.messages, std::slice::from_ref(&reply));
     assert_eq!(messages(group.id, ADA, Page::Latest).await?.messages.len(), 1);
     assert_eq!(reply.thread_root_id, Some(question.id));
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_deleted_reply_leaves_its_thread(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let question = said(group.id, ADA, "Ship today?").await?;
+    let reply = |text| send(group.id, GRACE, NewMessage::text(body(text)).in_thread_of(question.id));
+    let first = reply("Yes").await?.message;
+    let second = reply("Or tomorrow").await?.message;
+
+    delete(second.id, GRACE).await?;
+    let read = thread(question.id, ADA, Page::Latest).await?.root;
+    assert_eq!(
+        (read.thread_reply_count, read.thread_last_reply_at),
+        (1, Some(first.created_at))
+    );
+
+    delete(first.id, GRACE).await?;
+    let read = thread(question.id, ADA, Page::Latest).await?.root;
+    assert_eq!((read.thread_reply_count, read.thread_last_reply_at), (0, None));
     Ok(())
 }
 

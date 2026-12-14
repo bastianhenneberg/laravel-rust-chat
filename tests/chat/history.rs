@@ -56,6 +56,9 @@ async fn pages_go_back_and_forth_from_a_message(_app: Application) -> laravel::R
     assert!(!before.has_more);
     assert_eq!(after_ids, ids[5..55]);
     assert!(after.has_more);
+    let last_page = messages(direct.id, ADA, Page::After(ids[9])).await?;
+    assert_eq!(last_page.messages.len(), 50);
+    assert!(!last_page.has_more);
     Ok(())
 }
 

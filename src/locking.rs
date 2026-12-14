@@ -27,16 +27,18 @@ pub(crate) async fn locked(id: ConversationId) -> laravel::Result<ConversationRo
         .or_abort(404)
 }
 
-/// The conversation of the message `id`, locked, and the message's conversation key; `404` when it isn't there.
+/// The conversation of the message `id`; `404` when it isn't there.
 ///
-/// A message never moves to another conversation, so reading its conversation before the lock is safe.
-pub(crate) async fn locked_for_message(id: MessageId) -> laravel::Result<ConversationRow> {
-    let conversation: ConversationId = db::table("chat_messages")
+/// A change of a message calls it before its transaction, which then locks the conversation first. Read in the
+/// transaction before the lock, it would fix what MySQL's and MariaDB's transaction sees, and open SQLite's read,
+/// before the change waits for the lock: the change would then read what was true before the one it waited for. A
+/// message never moves to another conversation, so the key read before stays right.
+pub(crate) async fn conversation_of(id: MessageId) -> laravel::Result<ConversationId> {
+    db::table("chat_messages")
         .filter(col("id").eq(id))
         .value("conversation_id")
         .await?
-        .or_abort(404)?;
-    locked(conversation).await
+        .or_abort(404)
 }
 
 /// `member`'s place in the conversation, when they are a member; `404` otherwise, so that who isn't a member learns
@@ -59,7 +61,7 @@ pub(crate) async fn lock_on_sqlite(id: ConversationId) -> laravel::Result<()> {
     if db::default_connection()?.driver() == Driver::Sqlite {
         db::table("chat_conversations")
             .filter(col("id").eq(id))
-            .update(values! { version: col("version") })
+            .update(values! { id: col("id") })
             .await?;
     }
     Ok(())

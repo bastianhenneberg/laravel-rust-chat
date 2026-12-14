@@ -1,28 +1,26 @@
 //! Two changes of one conversation at the same time: they wait for each other, and neither loses what the other
-//! wrote. Only a database of its own shows it, so the test is ignored in the suite and run by `scripts/concurrency.sh`
-//! on PostgreSQL, MySQL, MariaDB and SQLite. It empties the database `DATABASE_URL` names instead of working on a
-//! copy, and so refuses to run without `CHAT_CONCURRENCY`, which only the script sets.
+//! wrote. Only a database of its own shows it, so the tests are ignored in the suite and run on a database of their
+//! own on PostgreSQL, MySQL, MariaDB and SQLite, by CI and by `scripts/concurrency.sh`. They empty the database
+//! `DATABASE_URL` names instead of working on a copy, and so run only when `CHAT_CONCURRENCY` names it, too.
 
 use std::time::{Duration, Instant};
 
+use laravel::db::{self, col, values};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ClientRef, Context, ConversationId, Member, NewChannel, NewMessage, mark_read, membership_of, open_channel,
-    open_direct, send,
+    ClientRef, Context, ConversationId, Emoji, Member, NewChannel, NewMessage, bookmark, delete, edit, mark_read,
+    membership_of, open_channel, open_direct, pin, react, send,
 };
 
-use crate::common::{self, ADA, GRACE, body, count, group_of, unread};
+use crate::common::{self, ADA, GRACE, body, count, group_of, rows_of, said, unread};
 
 const ROUNDS: i64 = 20;
 
 #[laravel::test(app = common::create_app_on_the_database)]
-#[ignore = "needs a database of its own: scripts/concurrency.sh"]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
 async fn two_changes_at_the_same_time_wait_for_each_other(app: Application) -> laravel::Result<()> {
-    assert!(
-        std::env::var_os("CHAT_CONCURRENCY").is_some(),
-        "runs only from scripts/concurrency.sh: it empties the database of DATABASE_URL"
-    );
+    common::given_a_database_of_its_own();
     app.command("migrate:fresh --force").await.assert_successful();
 
     for round in 0..ROUNDS {
@@ -32,13 +30,13 @@ async fn two_changes_at_the_same_time_wait_for_each_other(app: Application) -> l
 
         let context = Context::new("project", round)?;
         let (first, second) = tokio::join!(
-            open_channel(ADA, NewChannel::of(context.clone())),
-            open_channel(GRACE, NewChannel::of(context))
+            open_channel(ADA, NewChannel::of(context.clone()).with_members([GRACE])),
+            open_channel(GRACE, NewChannel::of(context).with_members([ADA]))
         );
         assert_eq!(first?.id, second?.id, "round {round}");
     }
     assert_eq!(count("chat_conversations").await?, u64::try_from(ROUNDS * 2).unwrap());
-    assert_eq!(count("chat_members").await?, u64::try_from(ROUNDS * 3).unwrap());
+    assert_eq!(count("chat_members").await?, u64::try_from(ROUNDS * 4).unwrap());
 
     let group = group_of(&[GRACE]).await?;
     for round in 0..ROUNDS {
@@ -81,12 +79,9 @@ const SENDERS: u32 = 20;
 /// How much senders in one channel hold each other up, since each send locks the conversation: [`SENDERS`] members
 /// send one after the other, then all at the same time, and the test prints the times.
 #[laravel::test(app = common::create_app_on_the_database)]
-#[ignore = "needs a database of its own: scripts/concurrency.sh"]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
 async fn two_changes_at_the_same_time_measured_with_twenty_senders(app: Application) -> laravel::Result<()> {
-    assert!(
-        std::env::var_os("CHAT_CONCURRENCY").is_some(),
-        "runs only from scripts/concurrency.sh: it empties the database of DATABASE_URL"
-    );
+    common::given_a_database_of_its_own();
     app.command("migrate:fresh --force").await.assert_successful();
     let senders: Vec<Member> = (1..=SENDERS).map(|id| Member::Person(i64::from(id) + 1)).collect();
     let channel = open_channel(
@@ -150,4 +145,106 @@ fn millis(duration: Duration) -> f64 {
 #[expect(clippy::print_stderr, reason = "the measurement is read in the test's output")]
 fn print(line: &str) {
     eprintln!("{line}");
+}
+
+/// Holds the conversation's row for a while in a transaction of its own, as a change of it does, so that the changes
+/// started meanwhile wait for it, in the order they were started.
+async fn holding(conversation: ConversationId) -> laravel::Result<()> {
+    db::transaction(async move |_| {
+        db::table("chat_conversations")
+            .filter(col("id").eq(conversation))
+            .update(values! { id: col("id") })
+            .await?;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        Ok(())
+    })
+    .await
+}
+
+async fn a_moment() {
+    tokio::time::sleep(Duration::from_millis(150)).await;
+}
+
+/// A change of a message that waited for the lock while the message was deleted reads it deleted: nothing is left on
+/// the tombstone. A read before the lock would have fixed what MySQL's transaction sees to the time before the
+/// deletion.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn a_change_waiting_for_a_deletion_finds_the_message_deleted(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let group = group_of(&[GRACE]).await?;
+    let sent = said(group.id, ADA, "Soon gone").await?;
+
+    let held = task::spawn(holding(group.id));
+    a_moment().await;
+    let deletion = task::spawn(delete(sent.id, ADA));
+    a_moment().await;
+    let reaction = task::spawn(async move { react(sent.id, GRACE, Emoji::parse("👍")?).await });
+    let pinning = task::spawn(pin(sent.id, GRACE));
+    let bookmarking = task::spawn(bookmark(sent.id, GRACE));
+    held.await??;
+    deletion.await??;
+
+    // SQLite hands its lock to whichever waiter tries first, so a change may come before the deletion; the others
+    // wait in the order they started.
+    for outcome in [reaction.await?, pinning.await?, bookmarking.await?] {
+        if let Err(refused) = outcome {
+            assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+        }
+    }
+    for table in ["chat_reactions", "chat_pins", "chat_bookmarks"] {
+        assert_eq!(rows_of(table, &sent).await?, 0, "{table}");
+    }
+    Ok(())
+}
+
+/// Two edits that wait in turn each count the mentions the other left: whichever comes second, the unread mention
+/// is there exactly when the text mentions her.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn two_edits_waiting_in_turn_keep_the_mentions_in_step(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let group = group_of(&[GRACE]).await?;
+    let sent = said(group.id, ADA, "Hi").await?;
+
+    let held = task::spawn(holding(group.id));
+    a_moment().await;
+    let first = task::spawn(edit(sent.id, ADA, body("Hi <@p:2>")));
+    a_moment().await;
+    let second = task::spawn(edit(sent.id, ADA, body("Hi there")));
+    held.await??;
+    first.await??;
+    second.await??;
+
+    let mentioned = rows_of("chat_mentions", &sent).await?;
+    assert_eq!(unread(group.id, GRACE).await?, (1, u32::try_from(mentioned)?));
+    Ok(())
+}
+
+/// A deletion that waited for an edit takes away the mention the edit added.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn a_deletion_waiting_for_an_edit_takes_its_mention_away(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let group = group_of(&[GRACE]).await?;
+    let sent = said(group.id, ADA, "Hi").await?;
+
+    let held = task::spawn(holding(group.id));
+    a_moment().await;
+    let editing = task::spawn(edit(sent.id, ADA, body("Hi <@p:2>")));
+    a_moment().await;
+    let deletion = task::spawn(delete(sent.id, ADA));
+    held.await??;
+    // SQLite hands its lock to whichever waiter tries first: the edit may come after the deletion and find the
+    // message deleted.
+    if let Err(refused) = editing.await? {
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    }
+    deletion.await??;
+
+    assert_eq!(unread(group.id, GRACE).await?, (0, 0));
+    Ok(())
 }

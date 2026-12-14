@@ -3,7 +3,7 @@
 use laravel::db::{self, col, values};
 
 use crate::events::{Change, PinChanged};
-use crate::locking::{ATTEMPTS, locked_for_message, membership, message_not_deleted, now};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now};
 use crate::messages::{TOO_MANY_BOOKMARKS, TOO_MANY_PINS};
 use crate::refused::invalid;
 use crate::{Member, MessageId};
@@ -22,8 +22,9 @@ pub const MAX_BOOKMARKS: u64 = 1_000;
 /// - A validation error (`422`) under `message` beyond [`MAX_PINS`] pinned messages.
 /// - The database's error.
 pub async fn pin(id: MessageId, by: Member) -> laravel::Result<()> {
+    let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        let conversation = locked_for_message(id).await?;
+        let conversation = locked(conversation).await?;
         membership(conversation.id, by).await?;
         message_not_deleted(id).await?;
         let pins = db::table("chat_pins").filter(col("conversation_id").eq(conversation.id));
@@ -61,8 +62,9 @@ pub async fn pin(id: MessageId, by: Member) -> laravel::Result<()> {
 /// - `404` when the message isn't there or `by` isn't a member of its conversation.
 /// - The database's error.
 pub async fn unpin(id: MessageId, by: Member) -> laravel::Result<()> {
+    let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        let conversation = locked_for_message(id).await?;
+        let conversation = locked(conversation).await?;
         membership(conversation.id, by).await?;
         let removed = db::table("chat_pins").filter(col("message_id").eq(id)).delete().await?;
         if removed == 0 {
@@ -88,8 +90,9 @@ pub async fn unpin(id: MessageId, by: Member) -> laravel::Result<()> {
 /// - A validation error (`422`) under `message` beyond [`MAX_BOOKMARKS`] bookmarks.
 /// - The database's error.
 pub async fn bookmark(id: MessageId, member: Member) -> laravel::Result<()> {
+    let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        let conversation = locked_for_message(id).await?;
+        let conversation = locked(conversation).await?;
         membership(conversation.id, member).await?;
         message_not_deleted(id).await?;
         let bookmarks = db::table("chat_bookmarks").filter(member.is_in_columns("member"));
@@ -119,8 +122,9 @@ pub async fn bookmark(id: MessageId, member: Member) -> laravel::Result<()> {
 /// - `404` when the message isn't there or `member` isn't a member of its conversation.
 /// - The database's error.
 pub async fn unbookmark(id: MessageId, member: Member) -> laravel::Result<()> {
+    let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        let conversation = locked_for_message(id).await?;
+        let conversation = locked(conversation).await?;
         membership(conversation.id, member).await?;
         db::table("chat_bookmarks")
             .filter(member.is_in_columns("member"))

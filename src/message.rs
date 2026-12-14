@@ -182,3 +182,16 @@ impl ClientRef {
         &self.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_ref_has_up_to_64_characters_of_its_own() {
+        ClientRef::parse(&"a".repeat(MAX_CLIENT_REF)).unwrap();
+        for text in ["", &"a".repeat(MAX_CLIENT_REF + 1), "a b", "a/b", "ä"] {
+            assert_eq!(ClientRef::parse(text), Err(ParseError::ClientRef), "{text:?}");
+        }
+    }
+}

@@ -2,7 +2,8 @@ use std::fmt;
 
 use crate::messages::{
     BODY_CONTROL_CHARACTER, BODY_EMPTY, BODY_TOO_LONG, CLIENT_REF_INVALID, CONTEXT_KIND_INVALID, DRAFT_TOO_LONG,
-    EMOJI_INVALID, LINK_SCHEME, MEMBER_INVALID, NESTED_TOO_DEEPLY, TITLE_INVALID, TOO_MANY_MENTIONS,
+    EMOJI_INVALID, LINK_SCHEME, MEMBER_INVALID, NESTED_TOO_DEEPLY, TEXT_TURNED_AROUND, TITLE_INVALID,
+    TOO_MANY_MENTIONS,
 };
 
 /// Why a text isn't one of the package's values. It displays as its message, one of [`MESSAGES`](crate::MESSAGES).
@@ -20,12 +21,15 @@ use crate::messages::{
 pub enum ParseError {
     /// Not a [`Member`](crate::Member), `p:12` or `a:3`.
     Member,
-    /// A [`Body`](crate::Body) of only whitespace.
+    /// A [`Body`](crate::Body) that shows nothing: only whitespace or invisible characters.
     BodyEmpty,
     /// A [`Body`](crate::Body) longer than [`MAX_BODY_CHARS`](crate::MAX_BODY_CHARS).
     BodyTooLong,
     /// A [`Body`](crate::Body) with a control character other than a line break or a tab.
     BodyControlCharacter,
+    /// A [`Body`](crate::Body) or a [`Title`](crate::Title) with a bidi embedding, override or isolate, which turns the
+    /// text after it around.
+    TurnedAround,
     /// A link in a [`Body`](crate::Body) that isn't a web or a mail address.
     LinkScheme,
     /// A [`Body`](crate::Body) that mentions more than [`MAX_MENTIONS`](crate::MAX_MENTIONS) members.
@@ -54,6 +58,7 @@ impl ParseError {
             Self::BodyEmpty => BODY_EMPTY,
             Self::BodyTooLong => BODY_TOO_LONG,
             Self::BodyControlCharacter => BODY_CONTROL_CHARACTER,
+            Self::TurnedAround => TEXT_TURNED_AROUND,
             Self::LinkScheme => LINK_SCHEME,
             Self::TooManyMentions => TOO_MANY_MENTIONS,
             Self::NestedTooDeeply => NESTED_TOO_DEEPLY,

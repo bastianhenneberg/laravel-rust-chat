@@ -12,8 +12,9 @@ use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
 
 /// The statements of one change, checked for the order the package keeps: in its transaction, the conversation's row
 /// is locked before anything else is read or written. SQLite, which has no row locks and ignores `for update`, takes
-/// the database's lock with a write that changes nothing first. A change of a message may first read which
-/// conversation the message is in.
+/// the database's lock with a write that changes nothing first. A change of a message reads which conversation the
+/// message is in before its transaction: a read in it before the lock would read what was true before the change it
+/// waits for.
 fn assert_conversation_locked_first(statements: &[(Driver, String)]) {
     let begin = statements
         .iter()
@@ -23,10 +24,6 @@ fn assert_conversation_locked_first(statements: &[(Driver, String)]) {
         .unwrap_or_else(|| panic!("no transaction: {statements:#?}"));
     let is_conversations = |sql: &str| sql.contains("\"chat_conversations\"") || sql.contains("`chat_conversations`");
     let mut next = begin + 1;
-    if statements[next].1.starts_with("select") && !is_conversations(&statements[next].1) {
-        assert!(statements[next].1.contains("chat_messages"), "{statements:#?}");
-        next += 1;
-    }
     let (driver, sql) = &statements[next];
     if *driver == Driver::Sqlite {
         assert!(sql.starts_with("update") && is_conversations(sql), "{statements:#?}");

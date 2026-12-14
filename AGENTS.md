@@ -57,8 +57,10 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
 - Every new dependency is justified (license, maintenance, why the framework doesn't cover it) in a comment next to
   it; `cargo deny check` stays green, and an ignored advisory says why and when it goes.
 - Every change of a conversation keeps one order: transaction, lock the conversation's row, read, check, write. The
-  test `order` holds it with `db::listen` for every write function; `scripts/concurrency.sh` runs two changes at the
-  same time on each database.
+  test `order` holds it with `db::listen` for every write function, and the ignored tests in
+  `tests/chat/concurrency.rs` run changes at the same time on each database, in CI and with `scripts/concurrency.sh`.
+  A change of a message reads its conversation before the transaction: a read in it before the lock would fix what
+  MySQL's and MariaDB's transaction sees, and SQLite's read, to the time before the change it waits for.
 - A message's text never reaches a page as HTML: `Body` refuses or defuses what could run in a browser, and the tests in
   `tests/body.rs` keep the probes for it.
 - The database checks each kind column against the variants of its enum. A new variant of `ConversationKind`,

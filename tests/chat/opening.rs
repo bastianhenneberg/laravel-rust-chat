@@ -115,6 +115,25 @@ async fn a_context_has_one_channel(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = common::create_app)]
+async fn who_isnt_a_member_learns_nothing_of_a_contexts_channel(_app: Application) -> laravel::Result<()> {
+    let project = Context::new("project", 12)?;
+    open_channel(
+        ADA,
+        NewChannel::of(project.clone())
+            .with_title(Title::parse("Merger plans")?)
+            .with_members([GRACE]),
+    )
+    .await?;
+
+    let refused = open_channel(ALAN, NewChannel::of(project)).await.unwrap_err();
+
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    assert_eq!(count("chat_conversations").await?, 1);
+    assert_eq!(count("chat_members").await?, 2);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
 async fn a_channel_of_its_own_is_a_new_one_each_time(_app: Application) -> laravel::Result<()> {
     let general = Title::parse("General")?;
 

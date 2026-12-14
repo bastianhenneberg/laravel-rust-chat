@@ -117,3 +117,14 @@ pub fn assert_invalid(error: &laravel::Error, field: &str, message: &str) {
 pub fn create_app_on_the_database() -> Application {
     on_the_database().create()
 }
+
+/// Stops a test that empties the database `DATABASE_URL` names unless `CHAT_CONCURRENCY` names the same one: a
+/// database handed over for it, never one that only happens to be configured.
+pub fn given_a_database_of_its_own() {
+    let given = std::env::var("CHAT_CONCURRENCY").ok();
+    assert!(
+        given.is_some() && given == std::env::var("DATABASE_URL").ok(),
+        "empties the database of DATABASE_URL: runs only when CHAT_CONCURRENCY names the same database, as \
+         scripts/concurrency.sh and CI do"
+    );
+}

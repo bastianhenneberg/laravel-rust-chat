@@ -2,10 +2,11 @@
 
 use laravel::db::{self, Condition, Values, col, values};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 
 use crate::conversations::touch;
 use crate::events::{MessageDeleted, MessageEdited, MessageSent};
-use crate::locking::{ATTEMPTS, locked, locked_for_message, membership, now};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now};
 use crate::member::any_of;
 use crate::messages::{MENTIONED_NOT_A_MEMBER, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID};
 use crate::refused::{invalid, refused};
@@ -49,7 +50,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
                 return Ok(Sent { message, is_new: false });
             }
         }
-        let mentioned = mentioned_members(conversation.id, author, &message.body).await?;
+        let mentioned = mentioned_members(conversation.id, &mentions_of_others(&message.body, author)).await?;
         if let Some(root) = message.thread_root {
             let is_root = db::table("chat_messages")
                 .filter(col("id").eq(root))
@@ -81,7 +82,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
                 )
                 .await?,
         );
-        insert_mentions(id, &mentioned).await?;
+        insert_mentions(id, &mentioned.iter().map(MemberRow::member).collect::<Vec<_>>()).await?;
         db::table("chat_members")
             .filter(col("conversation_id").eq(conversation.id))
             .filter(col("left_at").is_null())
@@ -100,7 +101,6 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             .update(values! {
                 last_message_id: id,
                 last_activity_at: now,
-                version: col("version") + 1,
                 updated_at: now,
             })
             .await?;
@@ -141,18 +141,32 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
 ///
 /// - `404` when the message isn't there or was deleted, or `editor` isn't a member of its conversation.
 /// - [`Refused`](crate::Refused) (`403`) when `editor` didn't write it.
-/// - A validation error (`422`) under `body` for a mention of someone who isn't a member.
+/// - A validation error (`422`) under `body` for a new mention of someone who isn't a member; a mention the message
+///   had stays, even of a member who has left since.
 /// - The database's error.
 pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<Message> {
+    let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        let conversation = locked_for_message(id).await?;
+        let conversation = locked(conversation).await?;
         membership(conversation.id, editor).await?;
         let before = own_message(id, editor).await?;
         if before.body.as_ref() == Some(&body) {
             return Ok(with_reactions(vec![before]).await?.remove(0));
         }
-        let mentioned_now = mentioned_members(conversation.id, editor, &body).await?;
+        let mentioned_now = mentions_of_others(&body, editor);
         let mentioned_before = mentions_of(id).await?;
+        let added: Vec<Member> = mentioned_now
+            .iter()
+            .copied()
+            .filter(|member| !mentioned_before.contains(member))
+            .collect();
+        let dropped: Vec<Member> = mentioned_before
+            .iter()
+            .copied()
+            .filter(|member| !mentioned_now.contains(member))
+            .collect();
+        // Only a new mention has to be of a member: one the message had stays when its member has left since.
+        mentioned_members(conversation.id, &added).await?;
 
         db::table("chat_messages")
             .filter(col("id").eq(id))
@@ -163,16 +177,6 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
             .delete()
             .await?;
         insert_mentions(id, &mentioned_now).await?;
-        let added: Vec<Member> = mentioned_now
-            .iter()
-            .map(MemberRow::member)
-            .filter(|member| !mentioned_before.contains(member))
-            .collect();
-        let dropped: Vec<Member> = mentioned_before
-            .iter()
-            .copied()
-            .filter(|member| !mentioned_now.iter().any(|row| row.member() == *member))
-            .collect();
         change_unread_mentions(conversation.id, id, &added, 1).await?;
         change_unread_mentions(conversation.id, id, &dropped, -1).await?;
 
@@ -199,8 +203,9 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
 /// - [`Refused`](crate::Refused) (`403`) when `by` didn't write it.
 /// - The database's error.
 pub async fn delete(id: MessageId, by: Member) -> laravel::Result<()> {
+    let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        let conversation = locked_for_message(id).await?;
+        let conversation = locked(conversation).await?;
         let author_row = membership(conversation.id, by).await?;
         let message = own_message(id, by).await?;
         let mentioned = mentions_of(id).await?;
@@ -221,9 +226,17 @@ pub async fn delete(id: MessageId, by: Member) -> laravel::Result<()> {
             .update(unread_change(message.thread_root_id, -1))
             .await?;
         if let Some(root) = message.thread_root_id {
+            let last_reply: Option<Timestamp> = db::table("chat_messages")
+                .filter(col("thread_root_id").eq(root))
+                .filter(col("deleted_at").is_null())
+                .max("created_at")
+                .await?;
             db::table("chat_messages")
                 .filter(col("id").eq(root))
-                .update(values! { thread_reply_count: col("thread_reply_count") - 1 })
+                .update(values! {
+                    thread_reply_count: col("thread_reply_count") - 1,
+                    thread_last_reply_at: last_reply,
+                })
                 .await?;
         }
         touch(conversation.id).await?;
@@ -254,27 +267,27 @@ async fn own_message(id: MessageId, author: Member) -> laravel::Result<MessageRo
     Ok(message)
 }
 
-/// The members `body` mentions besides `author`, each a member of the conversation; a validation error under `body`
-/// when one isn't.
-async fn mentioned_members(
-    conversation: ConversationId,
-    author: Member,
-    body: &Body,
-) -> laravel::Result<Vec<MemberRow>> {
-    let mentions = body.mentions();
-    if mentions.is_empty() {
+/// The members `body` mentions besides `author`.
+fn mentions_of_others(body: &Body, author: Member) -> Vec<Member> {
+    body.mentions().into_iter().filter(|member| *member != author).collect()
+}
+
+/// The rows of `mentioned`, each an active member of the conversation; a validation error under `body` when one
+/// isn't.
+async fn mentioned_members(conversation: ConversationId, mentioned: &[Member]) -> laravel::Result<Vec<MemberRow>> {
+    if mentioned.is_empty() {
         return Ok(Vec::new());
     }
     let members: Vec<MemberRow> = db::table("chat_members")
         .filter(col("conversation_id").eq(conversation))
         .filter(col("left_at").is_null())
-        .filter(any_of(&mentions, "member"))
+        .filter(any_of(mentioned, "member"))
         .get()
         .await?;
-    if members.len() != mentions.len() {
+    if members.len() != mentioned.len() {
         return Err(invalid("body", MENTIONED_NOT_A_MEMBER));
     }
-    Ok(members.into_iter().filter(|row| row.member() != author).collect())
+    Ok(members)
 }
 
 /// The members the message `id` mentions.
@@ -290,16 +303,13 @@ async fn mentions_of(id: MessageId) -> laravel::Result<Vec<Member>> {
         .collect())
 }
 
-async fn insert_mentions(id: MessageId, members: &[MemberRow]) -> laravel::Result<()> {
+async fn insert_mentions(id: MessageId, members: &[Member]) -> laravel::Result<()> {
     if members.is_empty() {
         return Ok(());
     }
     let rows: Vec<_> = members
         .iter()
-        .map(|row| {
-            let member = row.member();
-            values! { message_id: id, member_kind: member.kind(), member_id: member.id() }
-        })
+        .map(|member| values! { message_id: id, member_kind: member.kind(), member_id: member.id() })
         .collect();
     db::table("chat_mentions").insert(rows).await?;
     Ok(())

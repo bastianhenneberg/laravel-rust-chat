@@ -15,7 +15,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             // No foreign key: the message points back at its conversation, and both go together.
             table.big_integer("last_message_id").nullable();
             table.timestamp("last_activity_at");
-            table.big_integer("version").default(1);
             table.timestamps();
 
             table.check(

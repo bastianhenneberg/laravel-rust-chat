@@ -61,6 +61,7 @@ mod refused;
 mod rows;
 mod sending;
 mod title;
+mod visible;
 
 pub use body::{Block, Body, Document, Inline, MAX_BODY_CHARS, MAX_MENTIONS, MAX_NESTING};
 pub use context::Context;

@@ -44,16 +44,17 @@ impl Body {
     ///
     /// # Errors
     ///
-    /// - [`ParseError::BodyEmpty`] for text that is only whitespace.
+    /// - [`ParseError::BodyEmpty`] for text that shows nothing: only whitespace or invisible characters.
     /// - [`ParseError::BodyTooLong`] for more than [`MAX_BODY_CHARS`] characters.
     /// - [`ParseError::BodyControlCharacter`] for a control character other than a line break or a tab.
+    /// - [`ParseError::TurnedAround`] for a bidi embedding, override or isolate, which turns the text after it around.
     /// - [`ParseError::LinkScheme`] for a link or an image that doesn't start with `http://`, `https://` or `mailto:`.
     /// - [`ParseError::TooManyMentions`] for more than [`MAX_MENTIONS`] members mentioned.
     /// - [`ParseError::NestedTooDeeply`] for more than [`MAX_NESTING`] elements nested within one another.
     pub fn parse(text: &str) -> Result<Self, ParseError> {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let text = text.trim_start_matches('\n').trim_end();
-        if text.trim().is_empty() {
+        if !crate::visible::shows_anything(text) {
             return Err(ParseError::BodyEmpty);
         }
         if text.chars().count() > MAX_BODY_CHARS {
@@ -61,6 +62,9 @@ impl Body {
         }
         if text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
             return Err(ParseError::BodyControlCharacter);
+        }
+        if crate::visible::reorders(text) {
+            return Err(ParseError::TurnedAround);
         }
         let document = read(text)?;
         if document.mentions().len() > MAX_MENTIONS {
@@ -76,6 +80,9 @@ impl Body {
     }
 
     /// The members the text mentions outside code, each once, in the order they first appear.
+    ///
+    /// A mention is read from the text once escapes and entities are resolved: an escaped `\<@p:2>` and the entities
+    /// `&lt;@p:2&gt;` are mentions too. Only inline code and a code block keep `<@p:2>` as it is written.
     #[must_use]
     pub fn mentions(&self) -> Vec<Member> {
         self.document().mentions()

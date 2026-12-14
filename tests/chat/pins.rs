@@ -2,10 +2,11 @@
 
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    MAX_PINS, TOO_MANY_PINS, bookmark, bookmarks_of, open_direct, pin, pins_of, remove_member, unbookmark, unpin,
+    MAX_PINS, TOO_MANY_PINS, add_members, bookmark, bookmarks_of, open_direct, pin, pins_of, remove_member, unbookmark,
+    unpin,
 };
 
-use crate::common::{self, ADA, ALAN, GRACE, assert_invalid, count, group_of, said};
+use crate::common::{self, ADA, ALAN, GRACE, assert_invalid, count, group_of, rows_of, said};
 
 #[laravel::test(app = common::create_app)]
 async fn a_pinned_message_is_found_by_every_member(_app: Application) -> laravel::Result<()> {
@@ -81,13 +82,19 @@ async fn a_bookmark_is_its_members_alone(_app: Application) -> laravel::Result<(
 }
 
 #[laravel::test(app = common::create_app)]
-async fn a_bookmark_is_hidden_once_its_member_leaves(_app: Application) -> laravel::Result<()> {
+async fn a_bookmark_goes_once_its_member_leaves(_app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
+    let elsewhere = group_of(&[GRACE]).await?;
     let sent = said(group.id, ADA, "Read later").await?;
+    let kept = said(elsewhere.id, ADA, "Keep this").await?;
     bookmark(sent.id, GRACE).await?;
+    bookmark(sent.id, ADA).await?;
+    bookmark(kept.id, GRACE).await?;
 
     remove_member(group.id, GRACE, GRACE).await?;
+    add_members(group.id, ADA, [GRACE]).await?;
 
-    assert_eq!(bookmarks_of(GRACE, None).await?.messages, []);
+    assert_eq!(bookmarks_of(GRACE, None).await?.messages, [kept]);
+    assert_eq!(rows_of("chat_bookmarks", &sent).await?, 1);
     Ok(())
 }

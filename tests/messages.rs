@@ -13,6 +13,7 @@ fn every_error_of_a_value_has_its_message_in_the_list() {
         (ParseError::BodyEmpty, "chat_body_empty"),
         (ParseError::BodyTooLong, "chat_body_too_long"),
         (ParseError::BodyControlCharacter, "chat_body_control_character"),
+        (ParseError::TurnedAround, "chat_text_turned_around"),
         (ParseError::LinkScheme, "chat_link_scheme"),
         (ParseError::TooManyMentions, "chat_too_many_mentions"),
         (ParseError::NestedTooDeeply, "chat_nested_too_deeply"),
@@ -25,7 +26,7 @@ fn every_error_of_a_value_has_its_message_in_the_list() {
         assert!(MESSAGES.contains(&(name, error.message())), "{error:?}");
         assert_eq!(error.to_string(), error.message());
     }
-    assert_eq!(MESSAGES.len(), 22);
+    assert_eq!(MESSAGES.len(), 23);
 }
 
 #[test]

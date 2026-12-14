@@ -5,12 +5,15 @@ laravel_rust_support::messages! {
 
     /// The error for text that isn't a member, `p:12` or `a:3`.
     MEMBER_INVALID = "Choose a person or an agent.";
-    /// The error under `body` for a message of only whitespace.
+    /// The error under `body` for a message that shows nothing: only whitespace or invisible characters.
     BODY_EMPTY = "Write a message.";
     /// The error under `body` for a message longer than [`MAX_BODY_CHARS`](crate::MAX_BODY_CHARS).
     BODY_TOO_LONG = "A message has at most 8000 characters.";
     /// The error under `body` for a message with a control character.
     BODY_CONTROL_CHARACTER = "A message can't contain control characters.";
+    /// The error under `body` or `title` for a text with a bidi embedding, override or isolate, which turns the text
+    /// after it around: `invoice\u{202E}fdp.exe` would show as `invoiceexe.pdf`.
+    TEXT_TURNED_AROUND = "Remove the character that turns this text around.";
     /// The error under `body` for a link that isn't a web or a mail address.
     LINK_SCHEME = "Links start with http://, https:// or mailto:.";
     /// The error under `body` for a message that mentions more than [`MAX_MENTIONS`](crate::MAX_MENTIONS) members.
@@ -23,7 +26,7 @@ laravel_rust_support::messages! {
     EMOJI_INVALID = "React with one emoji.";
     /// The error under `emoji` for a member's reaction beyond [`MAX_REACTIONS`](crate::MAX_REACTIONS) on one message.
     TOO_MANY_REACTIONS = "React with at most 20 emoji to one message.";
-    /// The error under `title` for a title that is empty, too long or has control characters.
+    /// The error under `title` for a title that shows nothing, is too long or has control characters.
     TITLE_INVALID = "Enter a title of at most 120 characters.";
     /// The error under `draft` for a draft longer than [`MAX_BODY_CHARS`](crate::MAX_BODY_CHARS), or with a control
     /// character.

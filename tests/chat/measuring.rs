@@ -1,7 +1,7 @@
 //! How long reading and sending take in a conversation with 10 000 messages, and the plan the database chooses for a
 //! page. The test prints its measurements, on a database whose statistics are up to date, which a test's transaction
-//! would hide: so it is ignored in the suite and run by `scripts/concurrency.sh` on each database. It empties the
-//! database `DATABASE_URL` names, and so refuses to run without `CHAT_CONCURRENCY`, which only the script sets.
+//! would hide: so it is ignored in the suite and run on a database of its own, by CI and by `scripts/concurrency.sh`.
+//! It empties the database `DATABASE_URL` names, and so runs only when `CHAT_CONCURRENCY` names it, too.
 
 use std::time::Instant;
 
@@ -105,12 +105,9 @@ fn print(line: &str) {
 }
 
 #[laravel::test(app = common::create_app_on_the_database)]
-#[ignore = "needs a database of its own: scripts/concurrency.sh"]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
 async fn measuring_a_conversation_of_ten_thousand_messages(app: Application) -> laravel::Result<()> {
-    assert!(
-        std::env::var_os("CHAT_CONCURRENCY").is_some(),
-        "runs only from scripts/concurrency.sh: it empties the database of DATABASE_URL"
-    );
+    common::given_a_database_of_its_own();
     app.command("migrate:fresh --force").await.assert_successful();
     let group = group_of(&[GRACE, ALAN]).await?;
     let elsewhere = group_of(&[GRACE]).await?;

@@ -28,9 +28,9 @@ providers.add(ChatServiceProvider::new());
 |---|---|
 | `open_direct(one, other)` | The direct conversation of two members, opened on first use; there is one per pair, whoever opens it |
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | A group its creator owns |
-| `open_channel(owner, NewChannel::of(context))` | The channel of a record of the application, such as `Context::new("project", 12)`: one per record. `NewChannel::titled(title)` opens a channel of its own |
+| `open_channel(owner, NewChannel::of(context))` | The channel of a record of the application, such as `Context::new("project", 12)`: one per record, given only to its members. `NewChannel::titled(title)` opens a channel of its own |
 | `add_members(conversation, by, members)` | An owner adds members; who joins has read what came before |
-| `remove_member(conversation, by, member)` | A member leaves, or an owner removes them; when the last owner leaves, the member who joined first takes over |
+| `remove_member(conversation, by, member)` | A member leaves, or an owner removes them; their bookmarks of it go; when the last owner leaves, the member who joined first takes over |
 | `set_preferences(conversation, member, Preferences::new()…)` | A member's own settings: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` and their opposites |
 | `save_draft(conversation, member, draft)` | Keeps what a member started writing, for them alone |
 | `conversations_of(member, Shelf::inbox())` | A page of a member's conversations, the most recently active first, with their unread counts and last message; `Shelf::archive()` lists the archived ones, `.after(&last)` the next page |
@@ -46,8 +46,9 @@ A message's text is a `Body`: CommonMark without HTML, at most 8 000 characters,
 - HTML, as a block or within a line, stays text, shown as written; an HTML block becomes code.
 - A link leads to `http://`, `https://` or `mailto:`; any other link, `javascript:` or `data:` among them, refuses the
   whole text. An image becomes a link to it, so a message loads nothing from elsewhere.
-- Control characters other than line breaks and tabs are refused, and so are more than 32 elements nested within
-  one another, such as quotes in quotes.
+- Control characters other than line breaks and tabs are refused, and so are bidi embeddings, overrides and
+  isolates, which turn the text after them around, text that shows nothing, and more than 32 elements nested within
+  one another, such as quotes in quotes. A title follows the same rules.
 
 ```rust
 let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **welcome**!")?)).await?;
@@ -56,7 +57,7 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | Function | What it does |
 |---|---|
 | `send(conversation, author, NewMessage::text(body))` | Sends a message; `.in_thread_of(root)` replies in a thread, `.with_client_ref(key)` sends it once however often the client retries. `NewMessage::transcript(body)` holds what was said in a call |
-| `edit(message, author, body)` | Its author changes a message |
+| `edit(message, author, body)` | Its author changes a message; a mention it adds must be of a member, one it had stays |
 | `delete(message, author)` | Its author deletes a message: a tombstone without its text, reactions, pins and bookmarks keeps its place |
 | `react(message, member, emoji)`, `unreact(…)` | A reaction with an emoji, at most 20 different ones per member and message |
 | `mark_read(conversation, member, message)` | A member has read up to a message; reading never goes back |
@@ -95,9 +96,11 @@ changing what is stored for the messages.
 
 - `cargo test --all-features --locked` against the database `DATABASE_URL` names: PostgreSQL, MySQL, MariaDB or SQLite
   (`-- --test-threads=1`), each test on a copy of its own.
-- `scripts/rust-like-ci.sh` runs CI's Rust and database jobs in Docker; `scripts/concurrency.sh` runs, on each
-  database, the tests of changes at the same time, which print how much 20 senders in one channel hold each other up,
-  and the measurements of a conversation of 10 000 messages with the plan of a page.
+- The tests of changes at the same time, which print how much 20 senders in one channel hold each other up, and the
+  measurements of a conversation of 10 000 messages with the plan of a page, empty their database: the suite leaves
+  them out, and they run only when `CHAT_CONCURRENCY` names the same database as `DATABASE_URL`. CI runs them on a
+  database of their own next to each database's tests; `scripts/concurrency.sh` runs them on databases of its own.
+- `scripts/rust-like-ci.sh` runs CI's Rust and database jobs in Docker, those tests included.
 
 ## License
 

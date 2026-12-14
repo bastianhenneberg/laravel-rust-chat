@@ -3,7 +3,7 @@
 
 use laravel_rust_chat::{
     BODY_EMPTY, Block, Body, Document, Inline, LINK_SCHEME, MAX_BODY_CHARS, MAX_MENTIONS, MAX_NESTING, Member,
-    ParseError,
+    ParseError, TEXT_TURNED_AROUND,
 };
 
 fn document(text: &str) -> Document {
@@ -110,6 +110,8 @@ fn mentions_are_read_from_the_text_but_not_from_code() {
     let body = Body::parse("Hi <@p:2> and <@a:7>, `<@p:3>` stays code, <@p:2> again").unwrap();
 
     assert_eq!(body.mentions(), [Member::Person(2), Member::Agent(7)]);
+    let escaped = Body::parse("\\<@p:2> and &lt;@p:3&gt;").unwrap();
+    assert_eq!(escaped.mentions(), [Member::Person(2), Member::Person(3)]);
     let too_many = (1..=MAX_MENTIONS + 1)
         .map(|id| format!("<@p:{id}>"))
         .collect::<Vec<_>>()
@@ -127,6 +129,13 @@ fn a_body_has_text_within_its_length() {
         ParseError::BodyTooLong
     );
     assert_eq!(Body::parse("a\u{0}b").unwrap_err(), ParseError::BodyControlCharacter);
+    for invisible in ["\u{200B}", "\u{FEFF}\n\u{3164}", "\u{2800}"] {
+        assert_eq!(
+            Body::parse(invisible).unwrap_err(),
+            ParseError::BodyEmpty,
+            "{invisible:?}"
+        );
+    }
     assert_eq!(Body::parse("\n\nHi\r\nthere  \n").unwrap().as_str(), "Hi\nthere");
 }
 
@@ -165,4 +174,20 @@ fn a_body_is_read_through_its_checks() {
         serde_json::to_string(&Body::parse("**Hi**").unwrap()).unwrap(),
         "\"**Hi**\""
     );
+}
+
+#[test]
+fn text_that_would_turn_around_what_follows_is_refused() {
+    for text in [
+        "invoice\u{202E}fdp.exe",
+        "[pay here](https://evil.example\u{202E}moc.knab)",
+        "a\u{2067}b\u{2069}",
+    ] {
+        let refused = Body::parse(text).unwrap_err();
+        assert_eq!(refused, ParseError::TurnedAround, "{text:?}");
+        assert_eq!(refused.message(), TEXT_TURNED_AROUND);
+    }
+    for text in ["שלום\u{200F} Ada", "مرحبا\u{200E} ok", "👩\u{200D}💻 ready"] {
+        Body::parse(text).unwrap();
+    }
 }

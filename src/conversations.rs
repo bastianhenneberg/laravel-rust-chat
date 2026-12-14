@@ -172,11 +172,12 @@ pub async fn create_group(owner: Member, group: NewGroup) -> laravel::Result<Con
 /// The channel of `channel`'s context, opened and owned by `owner` when it isn't there yet; a channel without a
 /// context is always a new one.
 ///
-/// A context has one channel, however many open it at the same time. When it is there already, it stays as it is:
-/// add members to it with [`add_members`].
+/// A context has one channel, however many open it at the same time. When it is there already, it stays as it is,
+/// and only a member of it is given it: add members to it with [`add_members`].
 ///
 /// # Errors
 ///
+/// - `404` when the channel of the context is there and `owner` isn't a member of it.
 /// - A validation error (`422`) under `members` for more than [`MAX_MEMBERS_AT_ONCE`] members.
 /// - The database's error.
 pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result<Conversation> {
@@ -201,6 +202,7 @@ pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result
             .sole()
             .await?;
         if inserted == 0 {
+            membership(conversation.id, owner).await?;
             return conversation.into_conversation();
         }
         opened(conversation.id, owner, &members, now).await
@@ -292,8 +294,10 @@ pub async fn add_members(
     .await
 }
 
-/// Takes `member` out of the conversation, as `by`: an owner, or `member` themselves, who leaves. Their messages stay.
-/// When the last owner leaves, the member who joined first owns the conversation.
+/// Takes `member` out of the conversation, as `by`: an owner, or `member` themselves, who leaves.
+///
+/// Their messages stay; their draft, their settings and their bookmarks of its messages go. When the last owner
+/// leaves, the member who joined first owns the conversation.
 ///
 /// # Errors
 ///
@@ -324,6 +328,14 @@ pub async fn remove_member(conversation: ConversationId, by: Member, member: Mem
                 draft: None::<String>,
                 left_at: now()?,
             })
+            .await?;
+        let messages_here = db::table("chat_messages")
+            .select(["id"])
+            .filter(col("conversation_id").eq(conversation.id));
+        db::table("chat_bookmarks")
+            .filter(member.is_in_columns("member"))
+            .filter(col("message_id").is_in(messages_here))
+            .delete()
             .await?;
         if leaving.role == Role::Owner {
             hand_over(conversation.id).await?;
@@ -434,11 +446,11 @@ async fn join(
     Ok(())
 }
 
-/// Counts a change of the conversation's own row or its members.
+/// Marks a change of the conversation's own row or its members.
 pub(crate) async fn touch(conversation: ConversationId) -> laravel::Result<()> {
     db::table("chat_conversations")
         .filter(col("id").eq(conversation))
-        .update(values! { version: col("version") + 1, updated_at: now()? })
+        .update(values! { updated_at: now()? })
         .await?;
     Ok(())
 }

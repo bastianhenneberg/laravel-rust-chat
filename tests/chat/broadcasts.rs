@@ -101,8 +101,14 @@ async fn a_refused_change_tells_nobody(_app: Application) -> laravel::Result<()>
     let sent = said(group.id, ADA, "Mine").await?;
     let broadcasts = broadcast::fake();
 
-    let _refused = delete(sent.id, GRACE).await.unwrap_err();
-    let _refused = edit(sent.id, GRACE, body("Hijacked")).await.unwrap_err();
+    assert_eq!(
+        delete(sent.id, GRACE).await.unwrap_err().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        edit(sent.id, GRACE, body("Hijacked")).await.unwrap_err().status(),
+        StatusCode::FORBIDDEN
+    );
 
     broadcasts.assert_nothing_broadcasted();
     Ok(())

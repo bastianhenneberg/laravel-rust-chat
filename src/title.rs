@@ -25,11 +25,18 @@ impl Title {
     ///
     /// # Errors
     ///
-    /// [`ParseError::Title`] for text that is empty, longer than 120 characters or has a control character.
+    /// - [`ParseError::Title`] for text that shows nothing, is longer than 120 characters or has a control character.
+    /// - [`ParseError::TurnedAround`] for a bidi embedding, override or isolate, which turns the text after it around.
     pub fn parse(text: &str) -> Result<Self, ParseError> {
         let text = text.trim();
-        if text.is_empty() || text.chars().count() > MAX_CHARS || text.chars().any(char::is_control) {
+        if !crate::visible::shows_anything(text)
+            || text.chars().count() > MAX_CHARS
+            || text.chars().any(char::is_control)
+        {
             return Err(ParseError::Title);
+        }
+        if crate::visible::reorders(text) {
+            return Err(ParseError::TurnedAround);
         }
         Ok(Self(text.to_owned()))
     }
@@ -70,8 +77,23 @@ mod tests {
             Title::parse(&"ä".repeat(120)).map(|title| title.0.chars().count()),
             Ok(120)
         );
-        for text in ["", "   ", &"a".repeat(121), "two\nlines", "tab\there"] {
+        for text in ["مرحبا\u{200F}", "👩\u{200D}💻 Team", "می\u{200C}خواهم"] {
+            Title::parse(text).unwrap();
+        }
+        for text in [
+            "",
+            "   ",
+            &"a".repeat(121),
+            "two\nlines",
+            "tab\there",
+            "\u{200B}",
+            "\u{3164}",
+            "\u{2800}",
+        ] {
             assert_eq!(Title::parse(text), Err(ParseError::Title), "{text:?}");
+        }
+        for text in ["invoice\u{202E}fdp.exe", "a\u{2066}b"] {
+            assert_eq!(Title::parse(text), Err(ParseError::TurnedAround), "{text:?}");
         }
     }
 }
