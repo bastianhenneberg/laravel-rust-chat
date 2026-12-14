@@ -2,16 +2,23 @@
 
 use laravel::db::{self, Condition, Values, col, values};
 use laravel::prelude::*;
+use laravel::storage;
 use laravel::time::Timestamp;
 
+use crate::attachment::is_recording;
 use crate::conversations::touch;
-use crate::events::{MessageDeleted, MessageEdited, MessageSent};
+use crate::events::{ConversationActive, MessageDeleted, MessageEdited, MessageSent};
 use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now};
 use crate::member::any_of;
-use crate::messages::{MENTIONED_NOT_A_MEMBER, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID};
+use crate::messages::{
+    MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID, VOICE_NEEDS_ONE_RECORDING,
+};
 use crate::refused::{invalid, refused};
-use crate::rows::{MemberRow, MessageRow, with_reactions};
-use crate::{Body, ConversationId, Member, Message, MessageId, NewMessage};
+use crate::rows::{MemberRow, MessageRow, attachments_of, loaded};
+use crate::{
+    Attachment, Body, ClientRef, ConversationId, Member, Message, MessageId, MessageKind, NewAttachment, NewMessage,
+};
+use crate::{application, transcription};
 
 /// A message as [`send`] left it: just sent, or found under its client's key.
 #[derive(Clone, Debug)]
@@ -26,42 +33,29 @@ pub struct Sent {
 /// Sends `message` to the conversation as `author`.
 ///
 /// Every other member has one more unread message, and each member it mentions one more unread mention; a reply counts
-/// in its thread. A message with a client's key that `author` sent before is that message, sent once.
+/// in its thread. `<@all>` mentions every other member: the application lets only who may mention everyone send it.
+/// A message with a client's key that `author` sent before is that message, sent once. A voice message is transcribed
+/// once it is sent, when the application gave the chat a [`Transcriber`](crate::Transcriber). The files of a message
+/// must be stored already; they belong to it once it is sent.
 ///
 /// # Errors
 ///
 /// - `404` when the conversation isn't there or `author` isn't a member of it.
-/// - A validation error (`422`) under `body` for a mention of someone who isn't a member, or under `thread_root` for a
-///   reply to a message that isn't in the conversation, is a reply itself or was deleted.
+/// - A validation error (`422`) under `body` for a mention of someone who isn't a member, under `thread_root` for a
+///   reply to a message that isn't in the conversation, is a reply itself or was deleted, or under `files` for a
+///   message without text or files, or a voice message that isn't one sound file.
 /// - The database's error.
 pub async fn send(conversation: ConversationId, author: Member, message: NewMessage) -> laravel::Result<Sent> {
+    check_content(&message)?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
-        let author_row = membership(conversation.id, author).await?;
-        if let Some(client_ref) = &message.client_ref {
-            let sent_before: Option<MessageRow> = db::table("chat_messages")
-                .filter(col("conversation_id").eq(conversation.id))
-                .filter(author.is_in_columns("author"))
-                .filter(col("client_ref").eq(client_ref))
-                .first()
-                .await?;
-            if let Some(row) = sent_before {
-                let message = with_reactions(vec![row]).await?.remove(0);
-                return Ok(Sent { message, is_new: false });
-            }
+        let (author_row, others) = members_of(conversation.id, author).await?;
+        if let Some(message) = sent_before(conversation.id, author, message.client_ref.as_ref()).await? {
+            return Ok(Sent { message, is_new: false });
         }
-        let mentioned = mentioned_members(conversation.id, &mentions_of_others(&message.body, author)).await?;
+        let mentioned = mentioned_among(&others, message.body.as_ref(), author)?;
         if let Some(root) = message.thread_root {
-            let is_root = db::table("chat_messages")
-                .filter(col("id").eq(root))
-                .filter(col("conversation_id").eq(conversation.id))
-                .filter(col("thread_root_id").is_null())
-                .filter(col("deleted_at").is_null())
-                .exists()
-                .await?;
-            if !is_root {
-                return Err(invalid("thread_root", THREAD_ROOT_INVALID));
-            }
+            check_thread_root(conversation.id, root).await?;
         }
 
         let now = now()?;
@@ -73,7 +67,8 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
                         author_kind: author.kind(),
                         author_id: author.id(),
                         kind: message.kind,
-                        body: &message.body,
+                        body: message.body.as_ref(),
+                        search_text: search_text(message.body.as_ref(), message.attachments.iter().map(|file| file.name.as_str())),
                         thread_root_id: message.thread_root,
                         client_ref: message.client_ref.as_ref(),
                         created_at: now,
@@ -82,7 +77,8 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
                 )
                 .await?,
         );
-        insert_mentions(id, &mentioned.iter().map(MemberRow::member).collect::<Vec<_>>()).await?;
+        insert_mentions(id, &mentioned.iter().map(|row| row.member()).collect::<Vec<_>>()).await?;
+        let attachments = insert_attachments(id, &message.attachments, now).await?;
         db::table("chat_members")
             .filter(col("conversation_id").eq(conversation.id))
             .filter(col("left_at").is_null())
@@ -110,7 +106,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             conversation_id: conversation.id,
             author: Some(author),
             kind: message.kind,
-            body: Some(message.body),
+            body: message.body,
             thread_root_id: message.thread_root,
             thread_reply_count: 0,
             thread_last_reply_at: None,
@@ -119,13 +115,25 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             client_ref: message.client_ref,
             created_at: now,
             reactions: Vec::new(),
+            attachments,
         };
+        if sent.kind == MessageKind::Voice {
+            transcription::queue(&sent).await?;
+        }
         MessageSent {
             conversation_id: conversation.id,
             message: sent.clone(),
         }
         .dispatch()
         .await?;
+        ConversationActive {
+            conversation_id: conversation.id,
+            message_id: id,
+            members: others.iter().map(MemberRow::member).collect(),
+        }
+        .dispatch()
+        .await?;
+        application::announce(&sent, &others, &mentioned, now).await?;
         Ok(Sent {
             message: sent,
             is_new: true,
@@ -151,9 +159,16 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         membership(conversation.id, editor).await?;
         let before = own_message(id, editor).await?;
         if before.body.as_ref() == Some(&body) {
-            return Ok(with_reactions(vec![before]).await?.remove(0));
+            return Ok(loaded(vec![before]).await?.remove(0));
         }
-        let mentioned_now = mentions_of_others(&body, editor);
+        let mut mentioned_now = mentions_of_others(&body, editor);
+        if body.mentions_everyone() {
+            for row in others_in(conversation.id, editor).await? {
+                if !mentioned_now.contains(&row.member()) {
+                    mentioned_now.push(row.member());
+                }
+            }
+        }
         let mentioned_before = mentions_of(id).await?;
         let added: Vec<Member> = mentioned_now
             .iter()
@@ -168,9 +183,16 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         // Only a new mention has to be of a member: one the message had stays when its member has left since.
         mentioned_members(conversation.id, &added).await?;
 
+        let files = attachments_of(&[id]).await?;
+        let words = search_text(
+            Some(&body),
+            files
+                .iter()
+                .flat_map(|file| std::iter::once(file.name.as_str()).chain(file.transcript.as_deref())),
+        );
         db::table("chat_messages")
             .filter(col("id").eq(id))
-            .update(values! { body: &body, edited_at: now()? })
+            .update(values! { body: &body, search_text: words, edited_at: now()? })
             .await?;
         db::table("chat_mentions")
             .filter(col("message_id").eq(id))
@@ -180,7 +202,7 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         change_unread_mentions(conversation.id, id, &added, 1).await?;
         change_unread_mentions(conversation.id, id, &dropped, -1).await?;
 
-        let message = with_reactions(vec![own_message(id, editor).await?]).await?.remove(0);
+        let message = loaded(vec![own_message(id, editor).await?]).await?.remove(0);
         MessageEdited {
             conversation_id: conversation.id,
             message: message.clone(),
@@ -194,8 +216,9 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
 
 /// Deletes the message `id`, as its author `by`, and leaves a tombstone.
 ///
-/// The tombstone has no text, reactions, pins or bookmarks, and keeps the message's place in its thread. Whoever
-/// hadn't read the message has one unread message fewer.
+/// The tombstone has no text, reactions, pins, bookmarks or files, and keeps the message's place in its thread. Its
+/// files are deleted from their disk once the deletion is committed. Whoever hadn't read the message has one unread
+/// message fewer.
 ///
 /// # Errors
 ///
@@ -203,28 +226,63 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
 /// - [`Refused`](crate::Refused) (`403`) when `by` didn't write it.
 /// - The database's error.
 pub async fn delete(id: MessageId, by: Member) -> laravel::Result<()> {
+    tombstone(id, by, Deleter::Author).await
+}
+
+/// Deletes another member's message `id`, as `moderator`, as [`delete`] does.
+///
+/// The application lets only who may moderate do it. A moderator is a member of the conversation: nobody deletes in a
+/// conversation they can't read.
+///
+/// # Errors
+///
+/// - `404` when the message isn't there or was deleted, or `moderator` isn't a member of its conversation.
+/// - The database's error.
+pub async fn delete_as_moderator(id: MessageId, moderator: Member) -> laravel::Result<()> {
+    tombstone(id, moderator, Deleter::Moderator).await
+}
+
+/// Who deletes a message.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Deleter {
+    Author,
+    Moderator,
+}
+
+async fn tombstone(id: MessageId, by: Member, deleter: Deleter) -> laravel::Result<()> {
     let conversation = conversation_of(id).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
-        let author_row = membership(conversation.id, by).await?;
-        let message = own_message(id, by).await?;
+        membership(conversation.id, by).await?;
+        let message = match deleter {
+            Deleter::Author => own_message(id, by).await?,
+            Deleter::Moderator => any_message(id).await?,
+        };
         let mentioned = mentions_of(id).await?;
+        let files = attachments_of(&[id]).await?;
 
         db::table("chat_messages")
             .filter(col("id").eq(id))
-            .update(values! { body: None::<String>, deleted_at: now()? })
+            .update(values! { body: None::<String>, search_text: None::<String>, deleted_at: now()? })
             .await?;
-        for table in ["chat_mentions", "chat_reactions", "chat_pins", "chat_bookmarks"] {
+        for table in [
+            "chat_mentions",
+            "chat_reactions",
+            "chat_pins",
+            "chat_bookmarks",
+            "chat_attachments",
+        ] {
             db::table(table).filter(col("message_id").eq(id)).delete().await?;
         }
         change_unread_mentions(conversation.id, id, &mentioned, -1).await?;
-        db::table("chat_members")
+        let mut readers = db::table("chat_members")
             .filter(col("conversation_id").eq(conversation.id))
             .filter(col("left_at").is_null())
-            .filter(col("id").ne(author_row.id))
-            .filter(not_read(id))
-            .update(unread_change(message.thread_root_id, -1))
-            .await?;
+            .filter(not_read(id));
+        if let Some(author) = message.author() {
+            readers = readers.filter(!author.is_in_columns("member"));
+        }
+        readers.update(unread_change(message.thread_root_id, -1)).await?;
         if let Some(root) = message.thread_root_id {
             let last_reply: Option<Timestamp> = db::table("chat_messages")
                 .filter(col("thread_root_id").eq(root))
@@ -240,10 +298,16 @@ pub async fn delete(id: MessageId, by: Member) -> laravel::Result<()> {
                 .await?;
         }
         touch(conversation.id).await?;
+        db::after_commit(async move || {
+            remove_files(&files).await;
+            Ok(())
+        })
+        .await?;
         MessageDeleted {
             conversation_id: conversation.id,
             message_id: id,
             deleted_by: by,
+            by_moderator: deleter == Deleter::Moderator,
         }
         .dispatch()
         .await
@@ -251,20 +315,175 @@ pub async fn delete(id: MessageId, by: Member) -> laravel::Result<()> {
     .await
 }
 
-/// The message `id`, locked, when it is there and `author` wrote it; `404` for a deleted one, [`Refused`] for one of
-/// someone else.
-async fn own_message(id: MessageId, author: Member) -> laravel::Result<MessageRow> {
-    let message: MessageRow = db::table("chat_messages")
+/// Deletes the files of `attachments` from their disks. A file that can't be deleted is reported, not answered: the
+/// message is deleted, and its files are no longer handed out.
+async fn remove_files(attachments: &[Attachment]) {
+    for attachment in attachments {
+        let deleted = match storage::disk(&attachment.disk) {
+            Ok(disk) => disk.delete(&attachment.path).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = deleted {
+            laravel::report(error);
+        }
+    }
+}
+
+/// The message `id`, locked, when it is there; `404` for a deleted one.
+async fn any_message(id: MessageId) -> laravel::Result<MessageRow> {
+    db::table("chat_messages")
         .filter(col("id").eq(id))
         .filter(col("deleted_at").is_null())
         .lock_for_update()
         .first()
         .await?
-        .or_abort(404)?;
+        .or_abort(404)
+}
+
+/// The message `id`, locked, when it is there and `author` wrote it; `404` for a deleted one, [`Refused`] for one of
+/// someone else.
+async fn own_message(id: MessageId, author: Member) -> laravel::Result<MessageRow> {
+    let message = any_message(id).await?;
     if message.author() != Some(author) {
         return Err(refused(ONLY_THE_AUTHOR));
     }
     Ok(message)
+}
+
+/// The message `author` sent before in the conversation under `client_ref`, if any.
+async fn sent_before(
+    conversation: ConversationId,
+    author: Member,
+    client_ref: Option<&ClientRef>,
+) -> laravel::Result<Option<Message>> {
+    let Some(client_ref) = client_ref else {
+        return Ok(None);
+    };
+    let row: Option<MessageRow> = db::table("chat_messages")
+        .filter(col("conversation_id").eq(conversation))
+        .filter(author.is_in_columns("author"))
+        .filter(col("client_ref").eq(client_ref))
+        .first()
+        .await?;
+    match row {
+        Some(row) => Ok(loaded(vec![row]).await?.pop()),
+        None => Ok(None),
+    }
+}
+
+/// A validation error under `thread_root` unless `root` is a message of the conversation that isn't a reply itself
+/// and wasn't deleted.
+async fn check_thread_root(conversation: ConversationId, root: MessageId) -> laravel::Result<()> {
+    let is_root = db::table("chat_messages")
+        .filter(col("id").eq(root))
+        .filter(col("conversation_id").eq(conversation))
+        .filter(col("thread_root_id").is_null())
+        .filter(col("deleted_at").is_null())
+        .exists()
+        .await?;
+    if is_root {
+        Ok(())
+    } else {
+        Err(invalid("thread_root", THREAD_ROOT_INVALID))
+    }
+}
+
+/// The row of `author` among the conversation's active members, and the rows of the others; `404` when `author`
+/// isn't one of them.
+async fn members_of(conversation: ConversationId, author: Member) -> laravel::Result<(MemberRow, Vec<MemberRow>)> {
+    let (mine, others): (Vec<MemberRow>, Vec<MemberRow>) = db::table("chat_members")
+        .filter(col("conversation_id").eq(conversation))
+        .filter(col("left_at").is_null())
+        .get::<MemberRow>()
+        .await?
+        .into_iter()
+        .partition(|row| row.member() == author);
+    let author_row = mine.into_iter().next().or_abort(404)?;
+    Ok((author_row, others))
+}
+
+/// The rows among `others` of the members `body` mentions besides `author`: all of them for `<@all>`. A validation
+/// error under `body` when one isn't among them.
+fn mentioned_among<'a>(
+    others: &'a [MemberRow],
+    body: Option<&Body>,
+    author: Member,
+) -> laravel::Result<Vec<&'a MemberRow>> {
+    let Some(body) = body else {
+        return Ok(Vec::new());
+    };
+    let named = mentions_of_others(body, author);
+    if named
+        .iter()
+        .any(|member| !others.iter().any(|row| row.member() == *member))
+    {
+        return Err(invalid("body", MENTIONED_NOT_A_MEMBER));
+    }
+    Ok(others
+        .iter()
+        .filter(|row| body.mentions_everyone() || named.contains(&row.member()))
+        .collect())
+}
+
+/// The rows of the conversation's active members besides `member`.
+async fn others_in(conversation: ConversationId, member: Member) -> laravel::Result<Vec<MemberRow>> {
+    let rows: Vec<MemberRow> = db::table("chat_members")
+        .filter(col("conversation_id").eq(conversation))
+        .filter(col("left_at").is_null())
+        .get()
+        .await?;
+    Ok(rows.into_iter().filter(|row| row.member() != member).collect())
+}
+
+/// What a search reads of a message: the words of `body` and `files`, the names and transcripts of its attachments,
+/// in lowercase; nothing when there are none.
+pub(crate) fn search_text<'a>(body: Option<&Body>, files: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let words: Vec<String> = body
+        .map(|body| body.document().words())
+        .into_iter()
+        .chain(files.into_iter().map(str::to_lowercase))
+        .filter(|words| !words.is_empty())
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// A validation error under `files` for a message without text or files, or a voice message that isn't one sound file.
+fn check_content(message: &NewMessage) -> laravel::Result<()> {
+    if message.body.is_none() && message.attachments.is_empty() {
+        return Err(invalid("files", NOTHING_TO_SEND));
+    }
+    let is_one_recording = matches!(message.attachments.as_slice(), [file] if is_recording(&file.media_type));
+    if message.kind == MessageKind::Voice && !is_one_recording {
+        return Err(invalid("files", VOICE_NEEDS_ONE_RECORDING));
+    }
+    Ok(())
+}
+
+/// Adds `files` to the message `id`, and answers them as they were stored: two queries for any number.
+async fn insert_attachments(
+    id: MessageId,
+    files: &[NewAttachment],
+    now: Timestamp,
+) -> laravel::Result<Vec<Attachment>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<Values> = files
+        .iter()
+        .map(|file| {
+            values! {
+                message_id: id,
+                disk: file.disk.as_str(),
+                path: file.path.as_str(),
+                name: &file.name,
+                media_type: file.media_type.as_str(),
+                size: i64::try_from(file.size).unwrap_or(i64::MAX),
+                created_at: now,
+            }
+        })
+        .collect();
+    db::table("chat_attachments").insert(rows).await?;
+    attachments_of(&[id]).await
 }
 
 /// The members `body` mentions besides `author`.
@@ -316,7 +535,7 @@ async fn insert_mentions(id: MessageId, members: &[Member]) -> laravel::Result<(
 }
 
 /// Changes the unread mentions of the members of `rows` by `by`: a new message, which none of them read.
-async fn change_mentions(rows: &[MemberRow], by: i64) -> laravel::Result<()> {
+async fn change_mentions(rows: &[&MemberRow], by: i64) -> laravel::Result<()> {
     let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
     if ids.is_empty() {
         return Ok(());

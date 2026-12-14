@@ -1,0 +1,361 @@
+//! What the application answers for the chat: who may do what, who the members are, what a context is, and where a
+//! new message is announced besides the chat's own channels.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use laravel::auth::Authenticatable;
+use laravel::prelude::*;
+use laravel::queue::{Queueable, job};
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::rows::MemberRow;
+use crate::{Context, ConversationId, Member, Message, MessageId, Notify};
+
+/// What someone may do in the chat; the application answers it in [`ChatUser::may`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ChatAbility {
+    /// Use the chat at all: read and write in their conversations, open direct conversations.
+    Use,
+    /// Create groups.
+    CreateGroups,
+    /// Open channels.
+    CreateChannels,
+    /// Mention everyone of a conversation at once with `<@all>`.
+    MentionEveryone,
+    /// Delete others' messages and take members out, in the conversations they are a member of.
+    Moderate,
+    /// Send voice messages.
+    UseVoice,
+}
+
+/// The application's account, as the chat's routes see it: a person, by the account's key, who may do what the
+/// application says.
+///
+/// ```ignore
+/// impl ChatUser for User {
+///     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
+///         self.has_permission(match ability { ChatAbility::Use => "chat.use", /* … */ }).await
+///     }
+/// }
+/// ```
+pub trait ChatUser: Authenticatable<Id = i64> {
+    /// Whether the account may do `ability`.
+    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// The account as a member of conversations.
+    fn member(&self) -> Member {
+        Member::Person(self.auth_id())
+    }
+}
+
+/// How the application shows a member: their name and, if they have one, the address of their picture.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Profile {
+    /// The name shown for them.
+    pub name: String,
+    /// The address of their picture.
+    pub avatar_url: Option<String>,
+}
+
+impl Profile {
+    /// A member called `name`, without a picture.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            avatar_url: None,
+        }
+    }
+
+    /// The profile with the picture at `url`.
+    #[must_use]
+    pub fn with_avatar(mut self, url: impl Into<String>) -> Self {
+        self.avatar_url = Some(url.into());
+        self
+    }
+}
+
+/// The people and agents of the application, as the chat shows and finds them. Give it to the chat with
+/// [`ChatServiceProvider::directory`](crate::ChatServiceProvider::directory); without one, members are shown by their
+/// keys and nobody is found.
+pub trait ChatDirectory: Send + Sync + 'static {
+    /// The profiles of `members`, all in one go; a member without one is left out.
+    fn profiles(&self, members: &[Member]) -> impl Future<Output = laravel::Result<HashMap<Member, Profile>>> + Send;
+
+    /// Up to `limit` people and agents whose names match `text`, who `viewer` may write to: for choosing whom to
+    /// mention or to add.
+    fn search(
+        &self,
+        viewer: Member,
+        text: &str,
+        limit: usize,
+    ) -> impl Future<Output = laravel::Result<Vec<(Member, Profile)>>> + Send;
+}
+
+/// How the application shows a context: its title and where it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ContextLink {
+    /// The context's title, such as the project's name.
+    pub title: String,
+    /// The address of the context's page.
+    pub href: String,
+}
+
+impl ContextLink {
+    /// The context called `title`, at `href`.
+    pub fn new(title: impl Into<String>, href: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            href: href.into(),
+        }
+    }
+}
+
+/// The records of the application channels belong to. Give it to the chat with
+/// [`ChatServiceProvider::contexts`](crate::ChatServiceProvider::contexts); without one, nobody opens or joins the
+/// channel of a context through the routes.
+pub trait ChatContext: Send + Sync + 'static {
+    /// How `contexts` are shown, all in one go; one that is no longer there is left out.
+    fn describe(
+        &self,
+        contexts: &[Context],
+    ) -> impl Future<Output = laravel::Result<HashMap<Context, ContextLink>>> + Send;
+
+    /// Who takes part in `context`: they become members of its channel when it is opened.
+    fn members(&self, context: &Context) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
+
+    /// Whether `member` may open or join the channel of `context`. Someone an owner or a moderator removed from the
+    /// channel joins it again while this says yes: who takes part in the context decides.
+    fn may_open(&self, member: Member, context: &Context) -> impl Future<Output = laravel::Result<bool>> + Send;
+}
+
+/// A message to announce, and to whom: each member of its conversation besides its author whose settings let it
+/// through.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Delivery {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// The message.
+    pub message_id: MessageId,
+    /// Who hears of it, and whether it mentions them.
+    pub recipients: Vec<Recipient>,
+}
+
+/// A member who hears of a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Recipient {
+    /// The member.
+    pub member: Member,
+    /// Whether the message mentions them.
+    pub mentioned: bool,
+}
+
+/// Where the application announces a new message besides the chat's channels, such as a push to a phone.
+///
+/// Give it to the chat with [`ChatServiceProvider::events`](crate::ChatServiceProvider::events). It runs in a queued
+/// job once the message is committed, which tries three times.
+pub trait ChatEvents: Send + Sync + 'static {
+    /// Announces `delivery`.
+    fn deliver(&self, delivery: Delivery) -> impl Future<Output = laravel::Result<()>> + Send;
+}
+
+/// A future of one of the application's answers, boxed so that the container can hold any implementation.
+type Answer<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
+
+trait AnyDirectory: Send + Sync {
+    fn profiles<'a>(&'a self, members: &'a [Member]) -> Answer<'a, HashMap<Member, Profile>>;
+    fn search<'a>(&'a self, viewer: Member, text: &'a str, limit: usize) -> Answer<'a, Vec<(Member, Profile)>>;
+}
+
+impl<T: ChatDirectory> AnyDirectory for T {
+    fn profiles<'a>(&'a self, members: &'a [Member]) -> Answer<'a, HashMap<Member, Profile>> {
+        Box::pin(ChatDirectory::profiles(self, members))
+    }
+
+    fn search<'a>(&'a self, viewer: Member, text: &'a str, limit: usize) -> Answer<'a, Vec<(Member, Profile)>> {
+        Box::pin(ChatDirectory::search(self, viewer, text, limit))
+    }
+}
+
+trait AnyContext: Send + Sync {
+    fn describe<'a>(&'a self, contexts: &'a [Context]) -> Answer<'a, HashMap<Context, ContextLink>>;
+    fn members<'a>(&'a self, context: &'a Context) -> Answer<'a, Vec<Member>>;
+    fn may_open<'a>(&'a self, member: Member, context: &'a Context) -> Answer<'a, bool>;
+}
+
+impl<T: ChatContext> AnyContext for T {
+    fn describe<'a>(&'a self, contexts: &'a [Context]) -> Answer<'a, HashMap<Context, ContextLink>> {
+        Box::pin(ChatContext::describe(self, contexts))
+    }
+
+    fn members<'a>(&'a self, context: &'a Context) -> Answer<'a, Vec<Member>> {
+        Box::pin(ChatContext::members(self, context))
+    }
+
+    fn may_open<'a>(&'a self, member: Member, context: &'a Context) -> Answer<'a, bool> {
+        Box::pin(ChatContext::may_open(self, member, context))
+    }
+}
+
+trait AnyEvents: Send + Sync {
+    fn deliver(&self, delivery: Delivery) -> Answer<'_, ()>;
+}
+
+impl<T: ChatEvents> AnyEvents for T {
+    fn deliver(&self, delivery: Delivery) -> Answer<'_, ()> {
+        Box::pin(ChatEvents::deliver(self, delivery))
+    }
+}
+
+/// What the application gave the chat, as the container holds it.
+#[derive(Clone, Default)]
+pub(crate) struct Application {
+    directory: Option<Arc<dyn AnyDirectory>>,
+    contexts: Option<Arc<dyn AnyContext>>,
+    events: Option<Arc<dyn AnyEvents>>,
+}
+
+impl fmt::Debug for Application {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Application")
+            .field("directory", &self.directory.is_some())
+            .field("contexts", &self.contexts.is_some())
+            .field("events", &self.events.is_some())
+            .finish()
+    }
+}
+
+impl Application {
+    pub(crate) fn with_directory(&mut self, directory: impl ChatDirectory) {
+        self.directory = Some(Arc::new(directory));
+    }
+
+    pub(crate) fn with_contexts(&mut self, contexts: impl ChatContext) {
+        self.contexts = Some(Arc::new(contexts));
+    }
+
+    pub(crate) fn with_events(&mut self, events: impl ChatEvents) {
+        self.events = Some(Arc::new(events));
+    }
+
+    /// The profiles of `members`; none without a directory.
+    pub(crate) async fn profiles(&self, members: &[Member]) -> laravel::Result<HashMap<Member, Profile>> {
+        match &self.directory {
+            Some(directory) if !members.is_empty() => directory.profiles(members).await,
+            _ => Ok(HashMap::new()),
+        }
+    }
+
+    /// The people and agents found for `text`; none without a directory.
+    pub(crate) async fn find(
+        &self,
+        viewer: Member,
+        text: &str,
+        limit: usize,
+    ) -> laravel::Result<Vec<(Member, Profile)>> {
+        match &self.directory {
+            Some(directory) => directory.search(viewer, text, limit).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// How `contexts` are shown; nothing without contexts.
+    pub(crate) async fn describe(&self, contexts: &[Context]) -> laravel::Result<HashMap<Context, ContextLink>> {
+        match &self.contexts {
+            Some(described) if !contexts.is_empty() => described.describe(contexts).await,
+            _ => Ok(HashMap::new()),
+        }
+    }
+
+    /// Who takes part in `context`; nobody without contexts.
+    pub(crate) async fn members_of(&self, context: &Context) -> laravel::Result<Vec<Member>> {
+        match &self.contexts {
+            Some(contexts) => contexts.members(context).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Whether `member` may open or join the channel of `context`; never without contexts.
+    pub(crate) async fn may_open(&self, member: Member, context: &Context) -> laravel::Result<bool> {
+        match &self.contexts {
+            Some(contexts) => contexts.may_open(member, context).await,
+            None => Ok(false),
+        }
+    }
+
+    /// Whether the application announces messages itself.
+    pub(crate) const fn announces(&self) -> bool {
+        self.events.is_some()
+    }
+
+    /// Announces `delivery`, when the application announces messages.
+    pub(crate) async fn deliver(&self, delivery: Delivery) -> laravel::Result<()> {
+        match &self.events {
+            Some(events) => events.deliver(delivery).await,
+            None => Ok(()),
+        }
+    }
+}
+
+/// Queues the announcement of `message` to the `others` of its conversation whose settings let it through at `now`,
+/// when the application announces messages: every message, or only one that mentions them, and nothing while muted.
+pub(crate) async fn announce(
+    message: &Message,
+    others: &[MemberRow],
+    mentioned: &[&MemberRow],
+    now: Timestamp,
+) -> laravel::Result<()> {
+    if !laravel::resolve::<Application>().await?.announces() {
+        return Ok(());
+    }
+    let recipients: Vec<Recipient> = others
+        .iter()
+        .filter(|row| !row.is_muted_at(now))
+        .filter_map(|row| {
+            let is_mentioned = mentioned.iter().any(|mentioned| mentioned.id == row.id);
+            let hears = match row.notify() {
+                Notify::Everything => true,
+                Notify::Mentions => is_mentioned,
+                Notify::Nothing => false,
+            };
+            hears.then_some(Recipient {
+                member: row.member(),
+                mentioned: is_mentioned,
+            })
+        })
+        .collect();
+    if recipients.is_empty() {
+        return Ok(());
+    }
+    AnnounceMessage {
+        delivery: Delivery {
+            conversation_id: message.conversation_id,
+            message_id: message.id,
+            recipients,
+        },
+    }
+    .dispatch()
+    .await?;
+    Ok(())
+}
+
+/// Hands a new message to the application's [`ChatEvents`].
+#[derive(Debug, Serialize, Deserialize, Queueable)]
+struct AnnounceMessage {
+    delivery: Delivery,
+}
+
+#[job(name = "chat.announce", tries = 3, backoff = [10.seconds(), 1.minutes()])]
+impl AnnounceMessage {
+    async fn handle(self, application: Inject<Application>) -> laravel::Result<()> {
+        application.deliver(self.delivery).await
+    }
+}

@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use laravel::{Enum, Newtype};
 use serde::{Deserialize, Serialize};
 
-use crate::{Body, ConversationId, Emoji, Member, ParseError};
+use crate::{Attachment, Body, ConversationId, Emoji, Member, NewAttachment, ParseError};
 
 /// The key of a message. Within a conversation, a later message has a greater key.
 ///
@@ -54,7 +54,7 @@ pub enum MessageKind {
     Voice,
 }
 
-/// A message, with the reactions to it.
+/// A message, with the reactions to it and the files sent with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Message {
@@ -66,7 +66,7 @@ pub struct Message {
     pub author: Option<Member>,
     /// What kind of message it is.
     pub kind: MessageKind,
-    /// Its text; nothing once it was deleted.
+    /// Its text; nothing for a message of only files, and once it was deleted.
     pub body: Option<Body>,
     /// The message whose thread it replies in.
     pub thread_root_id: Option<MessageId>,
@@ -84,6 +84,8 @@ pub struct Message {
     pub created_at: Timestamp,
     /// The reactions, by emoji in the order they were first given.
     pub reactions: Vec<Reactions>,
+    /// The files sent with it, in the order they were sent; none once it was deleted.
+    pub attachments: Vec<Attachment>,
 }
 
 /// The members who reacted to a message with one emoji, in the order they did.
@@ -110,7 +112,8 @@ pub struct Reactions {
 #[must_use]
 pub struct NewMessage {
     pub(crate) kind: MessageKind,
-    pub(crate) body: Body,
+    pub(crate) body: Option<Body>,
+    pub(crate) attachments: Vec<NewAttachment>,
     pub(crate) thread_root: Option<MessageId>,
     pub(crate) client_ref: Option<ClientRef>,
 }
@@ -118,22 +121,39 @@ pub struct NewMessage {
 impl NewMessage {
     /// A message of `body`.
     pub const fn text(body: Body) -> Self {
+        Self::of(MessageKind::Text, Some(body), Vec::new())
+    }
+
+    /// A message of only `files`, without text.
+    pub const fn files(files: Vec<NewAttachment>) -> Self {
+        Self::of(MessageKind::Text, None, files)
+    }
+
+    /// A voice message: the sound file `recording`, which is transcribed once it is sent when the application gave the
+    /// chat a [`Transcriber`](crate::Transcriber).
+    pub fn voice(recording: NewAttachment) -> Self {
+        Self::of(MessageKind::Voice, None, vec![recording])
+    }
+
+    /// What was said in a meeting, written down as `body`.
+    pub const fn transcript(body: Body) -> Self {
+        Self::of(MessageKind::Transcript, Some(body), Vec::new())
+    }
+
+    const fn of(kind: MessageKind, body: Option<Body>, attachments: Vec<NewAttachment>) -> Self {
         Self {
-            kind: MessageKind::Text,
+            kind,
             body,
+            attachments,
             thread_root: None,
             client_ref: None,
         }
     }
 
-    /// What was said in a meeting, written down as `body`.
-    pub const fn transcript(body: Body) -> Self {
-        Self {
-            kind: MessageKind::Transcript,
-            body,
-            thread_root: None,
-            client_ref: None,
-        }
+    /// The message with `files` besides its text.
+    pub fn with_attachments(mut self, files: Vec<NewAttachment>) -> Self {
+        self.attachments.extend(files);
+        self
     }
 
     /// The message as a reply in the thread of `root`.

@@ -7,8 +7,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Member, ParseError};
 
-/// The text of a message as its author wrote it: [CommonMark](https://spec.commonmark.org/) with strikethrough,
-/// without HTML, and with mentions written `<@p:12>` for a person and `<@a:3>` for an agent.
+/// The text of a message as its author wrote it: [CommonMark](https://spec.commonmark.org/) with strikethrough and
+/// mentions, without HTML.
+///
+/// A mention is written `<@p:12>` for a person, `<@a:3>` for an agent and `<@all>` for everyone in the conversation.
 ///
 /// It is made only by [`parse`](Self::parse), which refuses what can't be shown safely, so a stored message is
 /// always one of these. It is stored and sent as the text; [`document`](Self::document) reads it as a tree of blocks
@@ -88,6 +90,12 @@ impl Body {
         self.document().mentions()
     }
 
+    /// Whether the text mentions everyone in the conversation with `<@all>`, outside code.
+    #[must_use]
+    pub fn mentions_everyone(&self) -> bool {
+        self.document().mentions_everyone()
+    }
+
     /// The text as blocks and inlines, for a page to render as elements.
     #[must_use]
     pub fn document(&self) -> Document {
@@ -138,9 +146,43 @@ impl Document {
     #[must_use]
     pub fn mentions(&self) -> Vec<Member> {
         let mut found = Vec::new();
+        self.walk(|part| {
+            if let Part::Inline(Inline::Mention { member }) = part
+                && !found.contains(member)
+            {
+                found.push(*member);
+            }
+        });
+        found
+    }
+
+    /// Whether it mentions everyone in the conversation, with `<@all>`.
+    #[must_use]
+    pub fn mentions_everyone(&self) -> bool {
+        let mut found = false;
+        self.walk(|part| found |= matches!(part, Part::Inline(Inline::Everyone)));
+        found
+    }
+
+    /// Its words in lowercase, as a search reads them: the text, code and the content of links, without Markdown,
+    /// mentions or addresses.
+    pub(crate) fn words(&self) -> String {
+        let mut words: Vec<&str> = Vec::new();
+        self.walk(|part| match part {
+            Part::Inline(Inline::Text { text } | Inline::Code { text }) | Part::Block(Block::Code { text, .. }) => {
+                words.push(text);
+            }
+            _ => {}
+        });
+        words.join(" ").to_lowercase()
+    }
+
+    /// Visits every block and every inline, top to bottom and left to right.
+    fn walk<'a>(&'a self, mut visit: impl FnMut(Part<'a>)) {
         let mut blocks: Vec<&Block> = self.blocks.iter().rev().collect();
         let mut inlines: Vec<&Inline> = Vec::new();
         while let Some(block) = blocks.pop() {
+            visit(Part::Block(block));
             match block {
                 Block::Paragraph { content } => inlines.extend(content.iter().rev()),
                 Block::Quote { blocks: inner } => blocks.extend(inner.iter().rev()),
@@ -152,18 +194,23 @@ impl Document {
                 Block::Code { .. } | Block::Rule => {}
             }
             while let Some(inline) = inlines.pop() {
-                match inline {
-                    Inline::Mention { member } if !found.contains(member) => found.push(*member),
-                    Inline::Emphasis { content }
-                    | Inline::Strong { content }
-                    | Inline::Strikethrough { content }
-                    | Inline::Link { content, .. } => inlines.extend(content.iter().rev()),
-                    _ => {}
+                visit(Part::Inline(inline));
+                if let Inline::Emphasis { content }
+                | Inline::Strong { content }
+                | Inline::Strikethrough { content }
+                | Inline::Link { content, .. } = inline
+                {
+                    inlines.extend(content.iter().rev());
                 }
             }
         }
-        found
     }
+}
+
+/// A block or an inline, as [`Document::walk`] visits it.
+enum Part<'a> {
+    Block(&'a Block),
+    Inline(&'a Inline),
 }
 
 /// A block of a message's text. Its debug output shows only the first character of a text, as [`Body`]'s does.
@@ -242,6 +289,8 @@ pub enum Inline {
         /// The member.
         member: Member,
     },
+    /// Everyone in the conversation, mentioned with `<@all>`.
+    Everyone,
     /// A line break within a paragraph.
     LineBreak,
 }
@@ -280,6 +329,7 @@ impl fmt::Debug for Inline {
                 .field("content", content)
                 .finish(),
             Self::Mention { member } => f.debug_struct("Mention").field("member", member).finish(),
+            Self::Everyone => f.write_str("Everyone"),
             Self::LineBreak => f.write_str("LineBreak"),
         }
     }
@@ -530,7 +580,7 @@ fn href(link_type: LinkType, destination: &str) -> Result<String, ParseError> {
     }
 }
 
-/// Splits the text of `inlines` at mentions, `<@p:12>` or `<@a:3>`.
+/// Splits the text of `inlines` at mentions, `<@p:12>`, `<@a:3>` or `<@all>`.
 fn with_mentions(inlines: Vec<Inline>) -> Vec<Inline> {
     let mut split = Vec::with_capacity(inlines.len());
     for inline in inlines {
@@ -555,22 +605,31 @@ fn with_mentions(inlines: Vec<Inline>) -> Vec<Inline> {
         };
         let mut rest = text.as_str();
         while let Some(start) = rest.find("<@") {
-            let mention = rest[start + 2..]
-                .split_once('>')
-                .and_then(|(token, _)| token.parse::<Member>().ok().map(|member| (token.len(), member)));
-            let Some((length, member)) = mention else {
+            let mention = rest[start + 2..].split_once('>').and_then(|(token, _)| {
+                let inline = match token {
+                    EVERYONE => Inline::Everyone,
+                    member => Inline::Mention {
+                        member: member.parse::<Member>().ok()?,
+                    },
+                };
+                Some((token.len(), inline))
+            });
+            let Some((length, inline)) = mention else {
                 push_text(&mut split, &rest[..start + 2]);
                 rest = &rest[start + 2..];
                 continue;
             };
             push_text(&mut split, &rest[..start]);
-            split.push(Inline::Mention { member });
+            split.push(inline);
             rest = &rest[start + 2 + length + 1..];
         }
         push_text(&mut split, rest);
     }
     split
 }
+
+/// The token of `<@all>`.
+const EVERYONE: &str = "all";
 
 fn push_text(inlines: &mut Vec<Inline>, text: &str) {
     if text.is_empty() {

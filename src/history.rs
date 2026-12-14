@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::Serialize;
 
 use crate::locking::membership;
-use crate::rows::{ConversationRow, MemberRow, MessageRow, with_reactions};
+use crate::rows::{ConversationRow, MemberRow, MessageRow, loaded};
 use crate::{Conversation, ConversationId, Member, Membership, Message, MessageId};
 
 /// How many messages, or conversations, a page holds.
@@ -26,7 +27,7 @@ pub enum Page {
 }
 
 /// A page of messages, oldest first.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct Messages {
     /// The messages, the oldest first.
@@ -36,7 +37,7 @@ pub struct Messages {
 }
 
 /// A thread: the message it replies to, and a page of its replies, oldest first.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct Thread {
     /// The message the thread replies to.
@@ -46,14 +47,14 @@ pub struct Thread {
 }
 
 /// A conversation as a member's list shows it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct Listed {
     /// The conversation.
     pub conversation: Conversation,
     /// The member's place in it, with their unread counts.
     pub membership: Membership,
-    /// Its newest message, without reactions.
+    /// Its newest message, without reactions or files.
     pub last_message: Option<Message>,
 }
 
@@ -87,8 +88,13 @@ impl Shelf {
     }
 
     /// The page after `last`, the last conversation of the page before.
-    pub const fn after(mut self, last: &Conversation) -> Self {
-        self.after = Some((last.last_activity_at, last.id));
+    pub const fn after(self, last: &Conversation) -> Self {
+        self.after_activity(last.last_activity_at, last.id)
+    }
+
+    /// The page after the conversation `id`, last active at `at`: the last one of the page before.
+    pub const fn after_activity(mut self, at: Timestamp, id: ConversationId) -> Self {
+        self.after = Some((at, id));
         self
     }
 }
@@ -145,7 +151,7 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
             .get::<MessageRow>()
             .await?
             .into_iter()
-            .map(|row| (row.conversation_id, row.into_message(Vec::new())))
+            .map(|row| (row.conversation_id, row.into_message(Vec::new(), Vec::new())))
             .collect()
     };
 
@@ -166,7 +172,7 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
 }
 
 /// A page of the conversation's messages for `viewer`, a member of it: [`PER_PAGE`] of them, without the replies in
-/// threads, with their reactions, in three queries.
+/// threads, with their reactions and files, in four queries.
 ///
 /// # Errors
 ///
@@ -181,7 +187,7 @@ pub async fn messages(conversation: ConversationId, viewer: Member, page: Page) 
 }
 
 /// The thread of the message `root` for `viewer`, a member of its conversation: the message and a page of
-/// [`PER_PAGE`] replies, with their reactions, in three queries.
+/// [`PER_PAGE`] replies, with their reactions and files, in four queries.
 ///
 /// # Errors
 ///
@@ -204,7 +210,7 @@ pub async fn thread(root: MessageId, viewer: Member, page: Page) -> laravel::Res
         .filter(col("conversation_id").eq(root.conversation_id))
         .filter(col("thread_root_id").eq(root.id));
     let (rows, has_more) = page_of(query, page).await?;
-    let mut messages = with_reactions(std::iter::once(root).chain(rows).collect()).await?;
+    let mut messages = loaded(std::iter::once(root).chain(rows).collect()).await?;
     let root = messages.remove(0);
     Ok(Thread {
         root,
@@ -213,7 +219,7 @@ pub async fn thread(root: MessageId, viewer: Member, page: Page) -> laravel::Res
 }
 
 /// The messages pinned to the conversation, for `viewer`, a member of it: the most recently pinned first, with their
-/// reactions, in three queries.
+/// reactions and files, in four queries.
 ///
 /// # Errors
 ///
@@ -228,11 +234,13 @@ pub async fn pins_of(conversation: ConversationId, viewer: Member) -> laravel::R
         .order_by(col("chat_pins.id").desc())
         .get()
         .await?;
-    with_reactions(rows).await
+    loaded(rows).await
 }
 
-/// The messages `member` bookmarked in the conversations they are still a member of: the most recent message first,
-/// [`PER_PAGE`] of them, from before `before` when given, with their reactions, in two queries.
+/// The messages `member` bookmarked in the conversations they are still a member of.
+///
+/// The most recent message comes first, [`PER_PAGE`] of them, from before `before` when given, with their reactions
+/// and files, in three queries.
 ///
 /// # Errors
 ///
@@ -253,6 +261,11 @@ pub async fn bookmarks_of(member: Member, before: Option<MessageId>) -> laravel:
     if let Some(before) = before {
         query = query.filter(col("chat_messages.id").lt(before));
     }
+    newest_first(query).await
+}
+
+/// A page of the messages `query` finds, the newest first, with their reactions and files.
+pub(crate) async fn newest_first(query: db::Builder) -> laravel::Result<Messages> {
     let mut rows: Vec<MessageRow> = query
         .select(["chat_messages.*"])
         .order_by(col("chat_messages.id").desc())
@@ -262,7 +275,7 @@ pub async fn bookmarks_of(member: Member, before: Option<MessageId>) -> laravel:
     let has_more = rows.len() > page_size();
     rows.truncate(page_size());
     Ok(Messages {
-        messages: with_reactions(rows).await?,
+        messages: loaded(rows).await?,
         has_more,
     })
 }
@@ -271,7 +284,7 @@ pub async fn bookmarks_of(member: Member, before: Option<MessageId>) -> laravel:
 async fn paged(query: db::Builder, page: Page) -> laravel::Result<Messages> {
     let (rows, has_more) = page_of(query, page).await?;
     Ok(Messages {
-        messages: with_reactions(rows).await?,
+        messages: loaded(rows).await?,
         has_more,
     })
 }

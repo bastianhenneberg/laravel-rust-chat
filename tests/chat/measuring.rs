@@ -8,7 +8,7 @@ use std::time::Instant;
 use laravel::db::{self, Driver, Values, values};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ConversationId, MessageId, NewMessage, Page, Shelf, conversations_of, mark_read, messages, send,
+    ConversationId, MessageId, NewMessage, Page, Search, Shelf, conversations_of, mark_read, messages, search, send,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said};
@@ -153,5 +153,116 @@ async fn measuring_a_conversation_of_ten_thousand_messages(app: Application) -> 
         (50, 50, 50)
     );
     assert!(sent.is_new);
+    Ok(())
+}
+
+/// The words the filled messages are written with, so that a search finds some of them and not all.
+const WORDS: [&str; 8] = [
+    "rechnung", "termin", "angebot", "projekt", "größe", "bücher", "montag", "kunde",
+];
+
+/// Fills the conversation with [`MESSAGES`] messages whose text a search finds, and `elsewhere` with as many.
+async fn filled_with_words(conversation: ConversationId, elsewhere: ConversationId) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    for chunk in (0..MESSAGES * 2).collect::<Vec<_>>().chunks(500) {
+        let rows: Vec<Values> = chunk
+            .iter()
+            .map(|index| {
+                let index = usize::try_from(*index).unwrap();
+                let text = format!(
+                    "Nachricht {index} über {} und {}",
+                    WORDS[index % 8],
+                    WORDS[(index / 8) % 8]
+                );
+                values! {
+                    conversation_id: if index % 2 == 0 { conversation } else { elsewhere },
+                    author_kind: "person",
+                    author_id: 1,
+                    kind: "text",
+                    body: text.clone(),
+                    search_text: text.to_lowercase(),
+                    created_at: now,
+                }
+            })
+            .collect();
+        db::table("chat_messages").insert(rows).await?;
+    }
+    Ok(())
+}
+
+async fn explain_search(words: &str) -> laravel::Result<()> {
+    let driver = db::default_connection()?.driver();
+    let plan = match driver {
+        Driver::Postgres => {
+            db::query!(
+                "EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM chat_messages WHERE to_tsvector('german', \
+                 coalesce(search_text, '')) @@ websearch_to_tsquery('german', {words}) ORDER BY id DESC LIMIT 51"
+            )
+            .select()
+            .await?
+        }
+        Driver::MySql | Driver::MariaDb => {
+            db::query!(
+                "EXPLAIN SELECT id FROM chat_messages WHERE MATCH (search_text) AGAINST ({words}) ORDER BY id DESC \
+                 LIMIT 51"
+            )
+            .select()
+            .await?
+        }
+        Driver::Sqlite => return Ok(()),
+    };
+    print("EXPLAIN search:");
+    for row in plan {
+        let line = match driver {
+            Driver::Postgres => row.try_get::<String>(0)?,
+            _ => format!(
+                "key {:?}, type {:?}",
+                row.try_get::<Option<String>>("key")?,
+                row.try_get::<Option<String>>("type")?
+            ),
+        };
+        print(&format!("  {line}"));
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn measuring_a_search_among_twenty_thousand_messages(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let group = group_of(&[GRACE]).await?;
+    let elsewhere = group_of(&[ALAN]).await?;
+    filled_with_words(group.id, elsewhere.id).await?;
+    match db::default_connection()?.driver() {
+        Driver::Postgres | Driver::Sqlite => db::query!("ANALYZE chat_messages").statement().await?,
+        _ => db::query!("ANALYZE TABLE chat_messages").statement().await?,
+    };
+
+    let page = timed("search for one word", search(GRACE, Search::words("rechnung")?)).await?;
+    let next = timed(
+        "next page of the search",
+        search(
+            GRACE,
+            Search::words("rechnung")?.before(page.messages.last().unwrap().id),
+        ),
+    )
+    .await?;
+    let both = timed("search for two words", search(GRACE, Search::words("rechnung kunde")?)).await?;
+    let rare = timed("search for a rare word", search(GRACE, Search::words("19998")?)).await?;
+    explain_search("rechnung").await?;
+    explain_search("19998").await?;
+
+    assert_eq!((page.messages.len(), page.has_more), (50, true));
+    assert!(next.messages.iter().all(|message| message.conversation_id == group.id));
+    assert_ne!(both.messages.len(), 0);
+    assert_eq!(rare.messages.len(), 1);
+    assert!(
+        search(ALAN, Search::words("rechnung")?)
+            .await?
+            .messages
+            .iter()
+            .all(|message| message.conversation_id == elsewhere.id)
+    );
     Ok(())
 }

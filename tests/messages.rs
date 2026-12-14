@@ -2,8 +2,10 @@
 //! the package's prefix.
 
 use laravel_rust_chat::{
-    DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, Draft, MENTIONED_NOT_A_MEMBER, MESSAGES, ONLY_OWNERS, ONLY_THE_AUTHOR,
-    ParseError, THREAD_ROOT_INVALID, TOO_MANY_BOOKMARKS, TOO_MANY_MEMBERS, TOO_MANY_PINS, TOO_MANY_REACTIONS,
+    CHANNEL_NEEDS_TITLE, DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, Draft, FILE_TOO_LARGE,
+    MENTION_EVERYONE_NOT_ALLOWED, MENTIONED_NOT_A_MEMBER, MESSAGES, NOTHING_TO_SEND, ONLY_OWNERS, ONLY_THE_AUTHOR,
+    ParseError, SEARCH_INVALID, THREAD_ROOT_INVALID, TOO_MANY_BOOKMARKS, TOO_MANY_FILES, TOO_MANY_MEMBERS,
+    TOO_MANY_PINS, TOO_MANY_REACTIONS, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
 };
 
 #[test]
@@ -22,11 +24,12 @@ fn every_error_of_a_value_has_its_message_in_the_list() {
         (ParseError::Draft, "chat_draft_too_long"),
         (ParseError::ContextKind, "chat_context_kind_invalid"),
         (ParseError::ClientRef, "chat_client_ref_invalid"),
+        (ParseError::FileName, "chat_file_name_invalid"),
     ] {
         assert!(MESSAGES.contains(&(name, error.message())), "{error:?}");
         assert_eq!(error.to_string(), error.message());
     }
-    assert_eq!(MESSAGES.len(), 23);
+    assert_eq!(MESSAGES.len(), 33);
 }
 
 #[test]
@@ -42,6 +45,15 @@ fn the_checks_of_a_change_have_their_messages_in_the_list() {
         (TOO_MANY_BOOKMARKS, "chat_too_many_bookmarks"),
         (ONLY_OWNERS, "chat_only_owners"),
         (ONLY_THE_AUTHOR, "chat_only_the_author"),
+        (FILE_TOO_LARGE, "chat_file_too_large"),
+        (TOO_MANY_FILES, "chat_too_many_files"),
+        (NOTHING_TO_SEND, "chat_nothing_to_send"),
+        (VOICE_NEEDS_ONE_RECORDING, "chat_voice_needs_one_recording"),
+        (CHANNEL_NEEDS_TITLE, "chat_channel_needs_title"),
+        (SEARCH_INVALID, "chat_search_invalid"),
+        (MENTION_EVERYONE_NOT_ALLOWED, "chat_mention_everyone_not_allowed"),
+        (VOICE_NOT_ALLOWED, "chat_voice_not_allowed"),
+        (VOICE_HAS_NO_TEXT, "chat_voice_has_no_text"),
     ] {
         assert!(MESSAGES.contains(&(name, message)), "{name}");
     }

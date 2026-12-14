@@ -1,7 +1,9 @@
 //! Opening conversations and changing who belongs to them.
 
 use laravel::db::{self, Values, col, values};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::Serialize;
 
 use crate::events::MembersChanged;
 use crate::locking::{ATTEMPTS, lock_on_sqlite, locked, membership, now};
@@ -9,7 +11,7 @@ use crate::member::any_of;
 use crate::messages::{DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, ONLY_OWNERS, TOO_MANY_MEMBERS};
 use crate::refused::{invalid, refused};
 use crate::rows::{ConversationRow, MemberRow};
-use crate::{Context, Conversation, ConversationId, ConversationKind, Member, MessageId, Role, Title};
+use crate::{Context, Conversation, ConversationId, ConversationKind, Member, Membership, MessageId, Role, Title};
 
 /// The most members [`add_members`] and the opening of a conversation take at once.
 pub const MAX_MEMBERS_AT_ONCE: usize = 500;
@@ -64,6 +66,7 @@ pub struct NewChannel {
     context: Option<Context>,
     title: Option<Title>,
     members: Vec<Member>,
+    joins: bool,
 }
 
 impl NewChannel {
@@ -73,6 +76,7 @@ impl NewChannel {
             context: Some(context),
             title: None,
             members: Vec::new(),
+            joins: false,
         }
     }
 
@@ -82,6 +86,7 @@ impl NewChannel {
             context: None,
             title: Some(title),
             members: Vec::new(),
+            joins: false,
         }
     }
 
@@ -94,6 +99,13 @@ impl NewChannel {
     /// The channel with `members` besides its owner.
     pub fn with_members(mut self, members: impl IntoIterator<Item = Member>) -> Self {
         self.members.extend(members);
+        self
+    }
+
+    /// Lets the one who opens the channel of a context join it when it is there already: for someone the application
+    /// lets take part in the context, as [`ChatContext::may_open`](crate::ChatContext::may_open) says.
+    pub const fn or_join(mut self) -> Self {
+        self.joins = true;
         self
     }
 }
@@ -173,11 +185,12 @@ pub async fn create_group(owner: Member, group: NewGroup) -> laravel::Result<Con
 /// context is always a new one.
 ///
 /// A context has one channel, however many open it at the same time. When it is there already, it stays as it is,
-/// and only a member of it is given it: add members to it with [`add_members`].
+/// and only a member of it is given it, or one who [joins](NewChannel::or_join): add members to it with
+/// [`add_members`].
 ///
 /// # Errors
 ///
-/// - `404` when the channel of the context is there and `owner` isn't a member of it.
+/// - `404` when the channel of the context is there and `owner` isn't a member of it, nor joins it.
 /// - A validation error (`422`) under `members` for more than [`MAX_MEMBERS_AT_ONCE`] members.
 /// - The database's error.
 pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result<Conversation> {
@@ -202,11 +215,83 @@ pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result
             .sole()
             .await?;
         if inserted == 0 {
-            membership(conversation.id, owner).await?;
+            if channel.joins {
+                admit(&conversation, owner, now).await?;
+            } else {
+                membership(conversation.id, owner).await?;
+            }
             return conversation.into_conversation();
         }
         opened(conversation.id, owner, &members, now).await
     })
+    .await
+}
+
+/// Lets `member` join the channel `conversation`, which belongs to a context.
+///
+/// It is for someone the application lets take part in the context, as
+/// [`ChatContext::may_open`](crate::ChatContext::may_open) says. A member stays as they are; one who joins has read
+/// what came before.
+///
+/// # Errors
+///
+/// - `404` when the conversation isn't there or isn't the channel of a context.
+/// - The database's error.
+pub async fn join_channel(conversation: ConversationId, member: Member) -> laravel::Result<Conversation> {
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let conversation = locked(conversation).await?;
+        if conversation.kind != ConversationKind::Channel || !conversation.has_context() {
+            return Err(laravel::abort(404));
+        }
+        admit(&conversation, member, now()?).await?;
+        conversation.into_conversation()
+    })
+    .await
+}
+
+/// Lets `member` join `conversation`, locked, as a member having read what came before, and tells of it; nothing for a
+/// member already.
+async fn admit(conversation: &ConversationRow, member: Member, now: Timestamp) -> laravel::Result<()> {
+    let known: Option<MemberRow> = db::table("chat_members")
+        .filter(col("conversation_id").eq(conversation.id))
+        .filter(member.is_in_columns("member"))
+        .first()
+        .await?;
+    match known {
+        Some(row) if row.left_at.is_none() => return Ok(()),
+        Some(row) => {
+            db::table("chat_members")
+                .filter(col("id").eq(row.id))
+                .update(values! {
+                    role: Role::Member,
+                    last_read_message_id: conversation.last_message_id,
+                    unread_count: 0,
+                    unread_replies: 0,
+                    unread_mentions: 0,
+                    joined_at: now,
+                    left_at: None::<Timestamp>,
+                })
+                .await?;
+        }
+        None => {
+            join(
+                conversation.id,
+                &[(member, Role::Member)],
+                conversation.last_message_id,
+                now,
+            )
+            .await?;
+        }
+    }
+    touch(conversation.id).await?;
+    MembersChanged {
+        conversation_id: conversation.id,
+        kind: conversation.kind,
+        added: vec![member],
+        removed: Vec::new(),
+        by: Some(member),
+    }
+    .dispatch()
     .await
 }
 
@@ -306,13 +391,40 @@ pub async fn add_members(
 /// - A validation error (`422`) under `members` for a direct conversation.
 /// - The database's error.
 pub async fn remove_member(conversation: ConversationId, by: Member, member: Member) -> laravel::Result<()> {
+    take_out(conversation, by, member, Remover::Member).await
+}
+
+/// Takes `member` out of the conversation, as [`remove_member`] does, as `moderator`, who needn't own it: the
+/// application lets only who may moderate do it. A moderator is a member of the conversation.
+///
+/// # Errors
+///
+/// - `404` when the conversation isn't there, or `moderator` or `member` isn't a member of it.
+/// - A validation error (`422`) under `members` for a direct conversation.
+/// - The database's error.
+pub async fn remove_member_as_moderator(
+    conversation: ConversationId,
+    moderator: Member,
+    member: Member,
+) -> laravel::Result<()> {
+    take_out(conversation, moderator, member, Remover::Moderator).await
+}
+
+/// Who takes a member out of a conversation: a member, who must own it unless they leave, or a moderator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Remover {
+    Member,
+    Moderator,
+}
+
+async fn take_out(conversation: ConversationId, by: Member, member: Member, remover: Remover) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
-        let remover = membership(conversation.id, by).await?;
+        let by_row = membership(conversation.id, by).await?;
         if conversation.kind == ConversationKind::Direct {
             return Err(invalid("members", DIRECT_MEMBERS_FIXED));
         }
-        if by != member && remover.role != Role::Owner {
+        if remover == Remover::Member && by != member && by_row.role != Role::Owner {
             return Err(refused(ONLY_OWNERS));
         }
         let leaving = membership(conversation.id, member).await?;
@@ -453,4 +565,62 @@ pub(crate) async fn touch(conversation: ConversationId) -> laravel::Result<()> {
         .update(values! { updated_at: now()? })
         .await?;
     Ok(())
+}
+
+/// A conversation as one of its members sees it: with their place in it and who else belongs to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Present {
+    /// The conversation.
+    pub conversation: Conversation,
+    /// The viewer's place in it.
+    pub membership: Membership,
+    /// Its active members, the viewer among them, in the order they joined.
+    pub members: Vec<Member>,
+}
+
+/// The conversation `id` as `viewer` sees it, in two queries.
+///
+/// # Errors
+///
+/// - `404` when the conversation isn't there or `viewer` isn't a member of it.
+/// - The database's error.
+pub async fn conversation(id: ConversationId, viewer: Member) -> laravel::Result<Present> {
+    let conversation: ConversationRow = db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let rows: Vec<MemberRow> = db::table("chat_members")
+        .filter(col("conversation_id").eq(id))
+        .filter(col("left_at").is_null())
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    let members = rows.iter().map(MemberRow::member).collect();
+    let membership = rows
+        .into_iter()
+        .find(|row| row.member() == viewer)
+        .or_abort(404)?
+        .into_membership();
+    Ok(Present {
+        conversation: conversation.into_conversation()?,
+        membership,
+        members,
+    })
+}
+
+/// The context the conversation `id` belongs to, when it is the channel of one.
+///
+/// # Errors
+///
+/// - `404` when the conversation isn't there.
+/// - The database's error.
+pub async fn context_of(id: ConversationId) -> laravel::Result<Option<Context>> {
+    let conversation: ConversationRow = db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    Ok(conversation.into_conversation()?.context)
 }

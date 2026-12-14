@@ -1,12 +1,30 @@
 # Changelog
 
 All notable changes to this crate are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
+[Semantic Versioning](https://semver.org).
 
 ## Unreleased
 
 ### Added
 
+- Routes as JSON, `routes::<User>`, behind the traits the application implements: `ChatUser` (`may(ChatAbility)`),
+  `ChatDirectory` (profiles, finding people), `ChatContext` (showing a context, its people, who may open or join its
+  channel) and `ChatEvents` (announcing a new message elsewhere, in a queued job). A guest hears `401`, an account
+  without the ability `403`, one that isn't a member `404`, all before the input is read.
+- `channels::<User>`: who may listen to a conversation's channel, to a person's own channel and to who is online.
+  `ConversationActive` tells each other member's channel of a new message, without its text; `Typing` goes through a
+  throttled route with the member the session names, and nothing is kept.
+- Files with a message, up to `Uploads` (10 files of 25 MB unless the application says): checked once the form is
+  read and before any is kept, typed by their content, kept under random names on a disk that isn't public, handed out
+  through an address signed for one member for five minutes, inline only for pictures and sounds, and deleted with
+  their message.
+- Voice messages, one recording as a browser makes it (WebM, MP4) or another sound file, transcribed after they are
+  sent by the application's `Transcriber` in a queued job.
+- `search` and `Search`: German full-text search on PostgreSQL, whole words on MySQL and MariaDB, parts of words on
+  SQLite, among the conversations the member is in now, with filters and pages by key.
+- `<@all>` mentions everyone in a conversation; `join_channel` and `NewChannel::or_join` for the channel of a context;
+  `delete_as_moderator`, `remove_member_as_moderator`, `unread_of`, `conversation` and `context_of`.
 - `Member`: a person or an AI agent of the application, by its key.
 - The tables of conversations, their members and messages, with mentions, reactions, pins and bookmarks, added by
   `ChatServiceProvider`, with checks in the database for what each column may hold.

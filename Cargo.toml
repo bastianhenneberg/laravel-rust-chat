@@ -21,7 +21,7 @@ features = ["laravel-rust/database-postgres"]
 
 # The migrations are loaded by `laravel::db::migrations!` from their folders, not through `mod` lines.
 [package.metadata.cargo-shear]
-ignored-paths = ["database/migrations/*.rs"]
+ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 
 [dependencies]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
@@ -30,6 +30,8 @@ laravel-rust = { version = "0.3.0", default-features = false, features = ["datab
 laravel-rust-support = "0.1.2"
 # serde (MIT/Apache-2.0) comes with the framework: the values are read and written as the strings they stand for.
 serde = { version = "1", features = ["derive"] }
+# serde_json (MIT/Apache-2.0) comes with the framework: a broadcast's payload is a JSON object.
+serde_json = "1"
 # A CommonMark parser (MIT, the one rustdoc and mdBook use), which the framework doesn't have: a message is checked
 # and read as CommonMark, without HTML. Without its default features it brings no HTML writer and no command line,
 # only bitflags, memchr and unicase, which the framework brings already.

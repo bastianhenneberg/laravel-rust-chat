@@ -17,7 +17,7 @@ async fn sent(count: u64, conversation: laravel_rust_chat::ConversationId) -> la
 }
 
 #[laravel::test(app = common::create_app)]
-async fn a_page_of_messages_takes_three_queries(_app: Application) -> laravel::Result<()> {
+async fn a_page_of_messages_takes_four_queries(_app: Application) -> laravel::Result<()> {
     let direct = open_direct(ADA, GRACE).await?;
     let ids = sent(PER_PAGE + 10, direct.id).await?;
     for id in &ids[ids.len() - 5..] {
@@ -28,8 +28,8 @@ async fn a_page_of_messages_takes_three_queries(_app: Application) -> laravel::R
     let page = messages(direct.id, ADA, Page::Latest).await?;
 
     let queries = queries(&statements);
-    // The reader's membership, the page and its reactions.
-    assert_eq!(queries.len(), 3, "{queries:#?}");
+    // The reader's membership, the page, its reactions and its files.
+    assert_eq!(queries.len(), 4, "{queries:#?}");
     assert!(
         queries[1].contains("order by") && queries[1].contains("limit 51"),
         "{}",
@@ -63,7 +63,7 @@ async fn pages_go_back_and_forth_from_a_message(_app: Application) -> laravel::R
 }
 
 #[laravel::test(app = common::create_app)]
-async fn a_thread_takes_three_queries_and_only_a_member_reads_it(_app: Application) -> laravel::Result<()> {
+async fn a_thread_takes_four_queries_and_only_a_member_reads_it(_app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
     let question = said(group.id, ADA, "Ship?").await?;
     for index in 0..5 {
@@ -79,8 +79,8 @@ async fn a_thread_takes_three_queries_and_only_a_member_reads_it(_app: Applicati
     let read = thread(question.id, ADA, Page::Latest).await?;
 
     let queries = queries(&statements);
-    // The root with the reader's membership, the replies and the reactions of both.
-    assert_eq!(queries.len(), 3, "{queries:#?}");
+    // The root with the reader's membership, the replies, and the reactions and files of both.
+    assert_eq!(queries.len(), 4, "{queries:#?}");
     assert_eq!(
         (read.root.id, read.replies.messages.len(), read.replies.has_more),
         (question.id, 5, false)

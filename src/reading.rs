@@ -1,11 +1,13 @@
-//! Marking a conversation read.
+//! Marking a conversation read, and counting what a member hasn't read.
 
 use laravel::db::{self, col, values};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::Serialize;
 
 use crate::events::ReadUpTo;
-use crate::locking::{ATTEMPTS, locked, membership};
-use crate::{ConversationId, Member, Membership, MessageId};
+use crate::locking::{ATTEMPTS, locked, membership, now};
+use crate::{ConversationId, Member, Membership, MessageId, Notify};
 
 /// Marks the conversation read by `member` up to its message `up_to`, and counts again what they haven't read.
 ///
@@ -76,4 +78,60 @@ pub async fn mark_read(conversation: ConversationId, member: Member, up_to: Mess
 
 async fn counted(query: db::Builder) -> laravel::Result<u32> {
     Ok(u32::try_from(query.count().await?).unwrap_or(u32::MAX))
+}
+
+/// What a member hasn't read across their conversations, as a bell shows it: see [`unread_of`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Unread {
+    /// The conversations with something unread for the bell.
+    pub conversations: u32,
+    /// The unread messages and replies for the bell.
+    pub messages: u32,
+    /// The unread messages and replies that mention the member.
+    pub mentions: u32,
+}
+
+/// What `member` hasn't read in the conversations they are a member of, as the bell counts it, in one query.
+///
+/// Each conversation's [`Notify`] says what counts: every message, only mentions, or nothing. A muted conversation
+/// counts nothing, nor does an archived one.
+///
+/// # Errors
+///
+/// The database's error.
+pub async fn unread_of(member: Member) -> laravel::Result<Unread> {
+    let now = now()?;
+    let rows: Vec<(Notify, Option<Timestamp>, u32, u32, u32)> = db::table("chat_members")
+        .filter(member.is_in_columns("member"))
+        .filter(col("left_at").is_null())
+        .filter(col("archived_at").is_null())
+        .filter(col("unread_count").gt(0) | col("unread_replies").gt(0) | col("unread_mentions").gt(0))
+        .select([
+            "notify",
+            "muted_until",
+            "unread_count",
+            "unread_replies",
+            "unread_mentions",
+        ])
+        .get()
+        .await?;
+    let mut unread = Unread::default();
+    for (notify, muted_until, count, replies, mentions) in rows {
+        if muted_until.is_some_and(|until| until > now) {
+            continue;
+        }
+        let messages = match notify {
+            Notify::Everything => count + replies,
+            Notify::Mentions => mentions,
+            Notify::Nothing => 0,
+        };
+        let mentions = if notify == Notify::Nothing { 0 } else { mentions };
+        if messages + mentions > 0 {
+            unread.conversations += 1;
+            unread.messages += messages;
+            unread.mentions += mentions;
+        }
+    }
+    Ok(unread)
 }

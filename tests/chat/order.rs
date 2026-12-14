@@ -4,8 +4,9 @@
 use laravel::db::Driver;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Emoji, NewMessage, Preferences, add_members, bookmark, delete, edit, mark_read, pin, react, remove_member,
-    save_draft, send, set_preferences, unbookmark, unpin, unreact,
+    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, bookmark, delete, delete_as_moderator, edit,
+    join_channel, mark_read, open_channel, pin, react, remove_member, remove_member_as_moderator, save_draft, send,
+    set_preferences, unbookmark, unpin, unreact,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
@@ -77,6 +78,12 @@ async fn every_change_locks_the_conversation_before_it_reads_or_writes(_app: App
     locks_first!(s, save_draft(group.id, GRACE, None));
     locks_first!(s, add_members(group.id, ADA, [ALAN]));
     locks_first!(s, remove_member(group.id, ADA, ALAN));
+    locks_first!(s, add_members(group.id, ADA, [ALAN]));
+    locks_first!(s, remove_member_as_moderator(group.id, GRACE, ALAN));
+    let channel = open_channel(ADA, NewChannel::of(Context::new("project", 1)?)).await?;
+    locks_first!(s, join_channel(channel.id, ALAN));
+    let other = said(group.id, ADA, "Moderate me").await?;
+    locks_first!(s, delete_as_moderator(other.id, GRACE));
     locks_first!(s, delete(sent.id, ADA));
     Ok(())
 }
@@ -90,9 +97,9 @@ async fn sending_takes_a_fixed_number_of_statements(_app: Application) -> larave
     said(group.id, ADA, "Hello <@p:2>").await?;
 
     let queries = crate::common::queries(&statements);
-    // Lock, the author's membership, the mentioned members, the message, its mention, the unread messages, the unread
-    // mention, the conversation; SQLite takes its lock with a write first.
+    // Lock, the members, the message, its mention, the unread messages, the unread mention, the conversation; SQLite
+    // takes its lock with a write first.
     let lock_on_sqlite = usize::from(statements.lock().unwrap()[0].0 == Driver::Sqlite);
-    assert_eq!(queries.len(), 8 + lock_on_sqlite, "{queries:#?}");
+    assert_eq!(queries.len(), 7 + lock_on_sqlite, "{queries:#?}");
     Ok(())
 }

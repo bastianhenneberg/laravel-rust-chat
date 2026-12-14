@@ -9,8 +9,8 @@ use laravel::db::{self, col, values};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ClientRef, Context, ConversationId, Emoji, Member, NewChannel, NewMessage, bookmark, delete, edit, mark_read,
-    membership_of, open_channel, open_direct, pin, react, send,
+    ClientRef, Context, ConversationId, Emoji, Member, NewChannel, NewMessage, bookmark, delete, edit, join_channel,
+    mark_read, membership_of, open_channel, open_direct, pin, react, remove_member, send,
 };
 
 use crate::common::{self, ADA, GRACE, body, count, group_of, rows_of, said, unread};
@@ -246,5 +246,44 @@ async fn a_deletion_waiting_for_an_edit_takes_its_mention_away(app: Application)
     deletion.await??;
 
     assert_eq!(unread(group.id, GRACE).await?, (0, 0));
+    Ok(())
+}
+
+/// Two joins of one person that wait in turn leave one membership, and a removal that waited for a join finds her
+/// in: whoever comes second reads what the first wrote.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn joins_and_a_removal_waiting_in_turn_keep_one_membership(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let channel = open_channel(ADA, NewChannel::of(Context::new("project", 1)?)).await?;
+
+    let held = task::spawn(holding(channel.id));
+    a_moment().await;
+    let first = task::spawn(join_channel(channel.id, GRACE));
+    a_moment().await;
+    let second = task::spawn(join_channel(channel.id, GRACE));
+    a_moment().await;
+    let removal = task::spawn(remove_member(channel.id, ADA, GRACE));
+    held.await??;
+    first.await??;
+    second.await??;
+    let removed = removal.await?;
+
+    let graces = db::table("chat_members")
+        .filter(col("conversation_id").eq(channel.id))
+        .filter(col("member_kind").eq("person"))
+        .filter(col("member_id").eq(GRACE.id()))
+        .count()
+        .await?;
+    assert_eq!(graces, 1);
+    // SQLite hands its lock to whichever waiter tries first, so the removal may come before the joins.
+    match removed {
+        Ok(()) => assert_eq!(
+            membership_of(channel.id, GRACE).await.unwrap_err().status(),
+            StatusCode::NOT_FOUND
+        ),
+        Err(refused) => assert_eq!(refused.status(), StatusCode::NOT_FOUND),
+    }
     Ok(())
 }

@@ -38,6 +38,8 @@
     clippy::must_use_candidate
 )]
 
+mod application;
+mod attachment;
 mod body;
 mod columns;
 mod context;
@@ -48,6 +50,7 @@ mod emoji;
 mod error;
 mod events;
 mod history;
+mod http;
 mod locking;
 mod member;
 mod message;
@@ -59,21 +62,29 @@ mod reactions;
 mod reading;
 mod refused;
 mod rows;
+mod search;
 mod sending;
 mod title;
+mod transcription;
 mod visible;
 
+pub use application::{
+    ChatAbility, ChatContext, ChatDirectory, ChatEvents, ChatUser, ContextLink, Delivery, Profile, Recipient,
+};
+pub use attachment::{Attachment, AttachmentId, FileName, NewAttachment, Uploads, attachment};
 pub use body::{Block, Body, Document, Inline, MAX_BODY_CHARS, MAX_MENTIONS, MAX_NESTING};
 pub use context::Context;
 pub use conversation::{Conversation, ConversationId, ConversationKind, Membership, Notify, Role};
 pub use conversations::{
-    MAX_MEMBERS_AT_ONCE, NewChannel, NewGroup, add_members, create_group, open_channel, open_direct, remove_member,
+    MAX_MEMBERS_AT_ONCE, NewChannel, NewGroup, Present, add_members, context_of, conversation, create_group,
+    join_channel, open_channel, open_direct, remove_member, remove_member_as_moderator,
 };
 pub use draft::Draft;
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
-    Change, MembersChanged, MessageDeleted, MessageEdited, MessageSent, PinChanged, ReactionChanged, ReadUpTo,
+    Change, ConversationActive, MembersChanged, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed,
+    PinChanged, ReactionChanged, ReadUpTo, Typing,
 };
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
@@ -85,7 +96,109 @@ pub use pins::{MAX_BOOKMARKS, MAX_PINS, bookmark, pin, unbookmark, unpin};
 pub use preferences::{Preferences, membership_of, save_draft, set_preferences};
 pub use provider::ChatServiceProvider;
 pub use reactions::{MAX_REACTIONS, react, unreact};
-pub use reading::mark_read;
+pub use reading::{Unread, mark_read, unread_of};
 pub use refused::Refused;
-pub use sending::{Sent, delete, edit, send};
+pub use search::{MAX_SEARCH_CHARS, Search, search};
+pub use sending::{Sent, delete, delete_as_moderator, edit, send};
 pub use title::Title;
+pub use transcription::{Recording, Transcriber};
+
+use laravel::auth::Authenticate;
+use laravel::broadcast::Channels;
+use laravel::http::middleware::{LimitBody, LimitUploads, Throttle, ValidateSignature};
+use laravel::prelude::*;
+
+/// How often a member may say they are typing.
+const TYPING_PER_MINUTE: u32 = 30;
+
+/// The chat's routes for the accounts `U`, answered as JSON, for an application to mount under a prefix of its choice:
+///
+/// ```ignore
+/// routing.web(|route| route.prefix("/chat").group(laravel_rust_chat::routes::<User>));
+/// ```
+///
+/// Each route is for signed-in accounts that [may use](ChatAbility::Use) the chat, and for members of the conversation
+/// it names: everyone else hears `404`, as for a conversation that isn't there.
+pub fn routes<U: ChatUser>(route: &mut Router) {
+    use ChatAbility::{CreateChannels, CreateGroups, Use};
+    use http::{Allows, attachments, conversations, messages};
+
+    route
+        .middleware(Authenticate)
+        .middleware(Allows::<U>::to(Use))
+        .group(|route| {
+            route.middleware(LimitBody::bytes(http::BODY_LIMIT)).group(|route| {
+                route.get("/conversations", conversations::index::<U>);
+                route.post("/directs", conversations::store_direct::<U>);
+                route
+                    .post("/groups", conversations::store_group::<U>)
+                    .middleware(Allows::<U>::to(CreateGroups));
+                route
+                    .post("/channels", conversations::store_channel::<U>)
+                    .middleware(Allows::<U>::to(CreateChannels));
+                route.get("/conversations/{conversation}", conversations::show::<U>);
+                route.post("/conversations/{conversation}/join", conversations::join::<U>);
+                route.put(
+                    "/conversations/{conversation}/preferences",
+                    conversations::update_preferences::<U>,
+                );
+                route.put("/conversations/{conversation}/draft", conversations::update_draft::<U>);
+                route.post(
+                    "/conversations/{conversation}/members",
+                    conversations::store_members::<U>,
+                );
+                route.delete(
+                    "/conversations/{conversation}/members/{member}",
+                    conversations::destroy_member::<U>,
+                );
+                route.put("/conversations/{conversation}/read", conversations::update_read::<U>);
+                route
+                    .post("/conversations/{conversation}/typing", conversations::store_typing::<U>)
+                    .middleware(Throttle::per_minute(TYPING_PER_MINUTE).bucket("chat.typing"));
+                route.get("/conversations/{conversation}/pins", conversations::pins::<U>);
+                route.get("/conversations/{conversation}/messages", messages::index::<U>);
+                route.get("/messages/{message}/thread", messages::thread::<U>);
+                route.put("/messages/{message}", messages::update::<U>);
+                route.delete("/messages/{message}", messages::destroy::<U>);
+                route.put("/messages/{message}/reactions/{emoji}", messages::store_reaction::<U>);
+                route.delete("/messages/{message}/reactions/{emoji}", messages::destroy_reaction::<U>);
+                route.put("/messages/{message}/pin", messages::store_pin::<U>);
+                route.delete("/messages/{message}/pin", messages::destroy_pin::<U>);
+                route.put("/messages/{message}/bookmark", messages::store_bookmark::<U>);
+                route.delete("/messages/{message}/bookmark", messages::destroy_bookmark::<U>);
+                route.get("/bookmarks", messages::bookmarks::<U>);
+                route.get("/search", messages::search::<U>);
+                route.get("/unread", messages::unread::<U>);
+                route.get("/people", messages::people::<U>);
+                route.get("/attachments/{attachment}", attachments::show::<U>);
+                route
+                    .get("/attachments/{attachment}/file/{viewer}", attachments::file::<U>)
+                    .middleware(ValidateSignature);
+            });
+            route
+                .post("/conversations/{conversation}/messages", messages::store::<U>)
+                .middleware(LimitBody::bytes(http::BODY_LIMIT))
+                .middleware(LimitUploads::bytes(http::UPLOAD_LIMIT));
+        });
+}
+
+/// The chat's channels for the accounts `U`, for an application's `routes/channels.rs`:
+///
+/// ```ignore
+/// pub fn routes(channel: &mut Channels) {
+///     laravel_rust_chat::channels::<User>(channel);
+/// }
+/// ```
+///
+/// - `chat.conversations.{conversation}` (private): what happens in a conversation, for its members.
+/// - `chat.members.person.{id}` (private): what concerns one person, such as a new message in one of their
+///   conversations, for them alone.
+/// - `chat.presence` (presence): who is online, as `{ "kind": "person", "id": 12 }` and nothing more.
+///
+/// Each is for accounts that [may use](ChatAbility::Use) the chat. A conversation's channel is private, not presence:
+/// who has a conversation open would tell who read what, which the chat doesn't show.
+pub fn channels<U: ChatUser>(channel: &mut Channels) {
+    channel.private("chat.conversations.{conversation}", http::channels::conversation::<U>);
+    channel.private("chat.members.person.{person}", http::channels::person::<U>);
+    channel.presence("chat.presence", http::channels::presence::<U>);
+}

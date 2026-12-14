@@ -3,7 +3,7 @@
 
 use laravel::db::{Decode, Nullable, Row, Value};
 
-use crate::{Body, ClientRef, Draft, Emoji, ParseError, Title};
+use crate::{Body, ClientRef, Draft, Emoji, FileName, ParseError, Title};
 
 /// The error for a stored value its type refuses. It doesn't name the value: it is personal data.
 fn unreadable(column: &str, error: ParseError) -> laravel::Error {
@@ -38,4 +38,5 @@ stored_as_text! {
     Emoji => "emoji",
     Draft => "draft",
     ClientRef => "client_ref",
+    FileName => "file name",
 }

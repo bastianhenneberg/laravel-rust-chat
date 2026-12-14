@@ -35,7 +35,7 @@ async fn a_conversation_row_keeps_to_its_kind(_app: Application) -> laravel::Res
 }
 
 #[laravel::test(app = common::create_app)]
-async fn a_message_row_has_its_text_unless_it_was_deleted(_app: Application) -> laravel::Result<()> {
+async fn a_deleted_message_row_has_no_text(_app: Application) -> laravel::Result<()> {
     let direct = open_direct(ADA, GRACE).await?;
     let message = |body: Option<&'static str>, deleted: bool| {
         values! {
@@ -49,13 +49,15 @@ async fn a_message_row_has_its_text_unless_it_was_deleted(_app: Application) -> 
         }
     };
     db::table("chat_messages").insert(message(Some("Hi"), false)).await?;
+    db::table("chat_messages").insert(message(None, false)).await?;
     db::table("chat_messages").insert(message(None, true)).await?;
 
-    for row in [message(None, false), message(Some("Hi"), true)] {
-        let refused = db::table("chat_messages").insert(row).await.unwrap_err();
-        assert!(refused.to_string().contains("chat_messages_"), "{refused}");
-    }
-    assert_eq!(db::table("chat_messages").count().await?, 2);
+    let refused = db::table("chat_messages")
+        .insert(message(Some("Hi"), true))
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("chat_messages_body_check"), "{refused}");
+    assert_eq!(db::table("chat_messages").count().await?, 3);
     Ok(())
 }
 

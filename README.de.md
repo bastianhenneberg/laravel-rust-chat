@@ -3,17 +3,20 @@
 Unterhaltungen für Laravel-for-Rust-Anwendungen: Direktnachrichten, Gruppen und Kanäle für Menschen und KI-Agenten,
 mit Fäden, Erwähnungen, Reaktionen, Pins, Lesezeichen, Entwürfen und Ungelesen-Zählern, in der Datenbank der Anwendung.
 
-Dies ist ein Community-Paket. Es wird nicht von Laravel erstellt, gepflegt oder unterstützt. English: [README.md](README.md)
+Dies ist ein Community-Paket. Es wird nicht von Laravel erstellt, gepflegt oder unterstützt.
+English: [README.md](README.md)
 
-**In Entwicklung.** Noch ist nichts veröffentlicht. Bisher enthält das Crate die Unterhaltungen und ihre Nachrichten
-als Rust-API; Routen, Seiten, Broadcasting im Betrieb, Anhänge, Suche und MCP-Werkzeuge folgen. Sicherheitslücken bitte
-wie in [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md) beschrieben melden.
+**In Entwicklung.** Noch ist nichts veröffentlicht. Das Crate enthält die Unterhaltungen und ihre Nachrichten als
+Rust-API und als JSON-Routen mit ihren Kanälen, Dateien, Sprachnachrichten und Suche; Seiten und MCP-Werkzeuge folgen.
+Sicherheitslücken bitte wie in
+[SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md) beschrieben melden.
 
 ## Mitglieder
 
 Ein Mitglied ist eine Person oder ein KI-Agent der Anwendung, über seinen Schlüssel: `Member::Person(12)` oder
 `Member::Agent(3)`. Mehr weiß das Paket nicht von ihnen; wer sie sind und wer mit wem sprechen darf, entscheidet die
-Anwendung. In JSON ist ein Mitglied `{"kind": "person", "id": 12}`, in einer Erwähnung `<@p:12>`.
+Anwendung. In JSON ist ein Mitglied `{"kind": "person", "id": 12}`, in einer Erwähnung `<@p:12>`; `<@all>` erwähnt
+alle in der Unterhaltung.
 
 ## Unterhaltungen
 
@@ -65,14 +68,112 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | `mark_read(conversation, member, message)` | Ein Mitglied hat bis zu einer Nachricht gelesen; Lesen geht nie zurück |
 | `pin(message, by)`, `unpin(…)`, `pins_of(conversation, member)` | Für alle Mitglieder angeheftete Nachrichten, höchstens 100 |
 | `bookmark(message, member)`, `unbookmark(…)`, `bookmarks_of(member, before)` | Nachrichten, die ein Mitglied für sich aufhebt |
-| `messages(conversation, member, Page::Latest)` | Eine Seite mit 50 Nachrichten samt Reaktionen, ohne die Antworten in Fäden, in drei Abfragen; `Page::Before(id)` liest weiter zurück, `Page::After(id)` holt auf |
-| `thread(root, member, page)` | Eine Nachricht und eine Seite ihrer Antworten, in drei Abfragen |
+| `messages(conversation, member, Page::Latest)` | Eine Seite mit 50 Nachrichten samt Reaktionen und Dateien, ohne die Antworten in Fäden, in vier Abfragen; `Page::Before(id)` liest weiter zurück, `Page::After(id)` holt auf |
+| `thread(root, member, page)` | Eine Nachricht und eine Seite ihrer Antworten, in vier Abfragen |
+| `search(member, Search::words("rechnung"))` | Die Nachrichten mit den Wörtern in den Unterhaltungen des Mitglieds, die neuesten zuerst; siehe [Suche](#suche) |
+| `delete_as_moderator(message, moderator)`, `remove_member_as_moderator(…)` | Was eine Moderatorin tut, als Mitglied der Unterhaltung |
+| `unread_of(member)` | Was die Glocke über alle Unterhaltungen eines Mitglieds zählt, wie es `Notify` der jeweiligen zulässt |
 
 Jedes Mitglied hat drei Zähler: `unread_count`, die nicht gelöschten Nachrichten anderer nach der zuletzt gelesenen;
 `unread_replies`, dasselbe für Antworten in Fäden; und `unread_mentions`, die davon, die es erwähnen. Senden, Löschen,
 eine geänderte Erwähnung und Lesen halten sie Schritt. Vorerst zählt jedes Mitglied die Antworten aller Fäden; die
 Antworten haben einen eigenen Zähler, damit „Faden folgen“ später entscheiden kann, welche zählen, ohne zu ändern, was
 für die Nachrichten gespeichert ist.
+
+## Was die Anwendung beantwortet
+
+Die Routen fragen die Anwendung vier Dinge, je ein Trait, das sie umsetzt:
+
+| Trait | Übergeben mit | Was es beantwortet |
+|---|---|---|
+| `ChatUser` | dem Kontotyp von `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
+| `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, und die Personen, die eine Erwähnung findet |
+| `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand seinen Kanal öffnen oder ihm beitreten darf |
+| `ChatEvents` | `ChatServiceProvider::events` | eine neue Nachricht, die anderswo angekündigt wird, etwa als Push, an alle, die sie laut Einstellungen hören, in einem Queue-Job |
+
+Ohne Verzeichnis werden Mitglieder mit ihren Schlüsseln gezeigt; ohne Bezüge öffnet oder betritt niemand den Kanal
+eines Bezugs über die Routen; ohne Ereignisse bleibt es bei den eigenen Kanälen des Chats.
+
+## Routen
+
+`routes::<User>` fügt JSON-Routen unter einem Präfix nach Wahl der Anwendung hinzu; `channels::<User>` autorisiert die
+Kanäle des Chats in ihrer `routes/channels.rs`:
+
+```rust
+routing.web(|route| route.prefix("/chat").group(laravel_rust_chat::routes::<User>));
+routing.channels(laravel_rust_chat::channels::<User>);
+```
+
+Jede Route antwortet einem Gast mit `401`, einem Konto, das den Chat nicht nutzen darf (`Use`), mit `403` und einem
+Konto, das nicht Mitglied der Unterhaltung oder Nachricht im Pfad ist, mit `404` wie für eine, die es nicht gibt: All
+das kommt, bevor die Eingabe gelesen wird, sodass niemand aus der Antwort auf seine Eingabe etwas erfährt, der es nicht
+darf. Eine Eingabe, die nicht passt, antwortet mit `422` unter ihrem Feld.
+
+| Route | Was sie tut |
+|---|---|
+| `GET /conversations?archive&after&after_activity` | Die Liste oder das Archiv, nach Schlüssel geblättert |
+| `POST /directs`, `/groups`, `/channels` | Öffnet oder erstellt eine Unterhaltung; Gruppen brauchen `CreateGroups`, Kanäle `CreateChannels`. Der Kanal eines Bezugs (`context_kind`, `context_id`) braucht `ChatContext::may_open` und tritt ihm bei, wenn es ihn schon gibt |
+| `GET /conversations/{c}` | Die Unterhaltung, der Platz des Kontos darin, ihre Mitglieder mit Profilen und ihr Bezug |
+| `POST /conversations/{c}/join` | Tritt dem Kanal eines Bezugs bei, an dem die Anwendung das Konto teilhaben lässt; `404` für alles andere |
+| `PUT /conversations/{c}/preferences`, `/draft`, `/read` | Eigene Einstellungen, Entwurf und Lesestand des Kontos |
+| `POST /conversations/{c}/members`, `DELETE …/members/{member}` | Eine Besitzerin fügt Mitglieder hinzu oder entfernt sie; ein Mitglied tritt aus; eine Moderatorin entfernt eines |
+| `POST /conversations/{c}/typing` | Sagt den anderen, dass das Konto tippt, höchstens 30-mal pro Minute; siehe [Echtzeit](#echtzeit) |
+| `GET /conversations/{c}/messages?before&after`, `GET /messages/{m}/thread` | Seiten von Nachrichten und eines Fadens |
+| `POST /conversations/{c}/messages` | Sendet eine Nachricht, als JSON oder als Formular mit `files[]`; `<@all>` braucht `MentionEveryone`, `voice=1` braucht `UseVoice` |
+| `PUT`, `DELETE /messages/{m}` | Der Autor ändert oder löscht sie; eine Moderatorin, die Mitglied ist, löscht sie auch |
+| `PUT`, `DELETE /messages/{m}/reactions/{emoji}`, `/pin`, `/bookmark` | Reaktionen, Pins und Lesezeichen |
+| `GET /conversations/{c}/pins`, `GET /bookmarks?before` | Angeheftete Nachrichten und die Lesezeichen des Kontos |
+| `GET /search?q&conversation&author&from&until&attachments&before` | Siehe [Suche](#suche) |
+| `GET /unread` | Was die Glocke zählt: Unterhaltungen, Nachrichten und Erwähnungen |
+| `GET /people?q` | Personen zum Erwähnen oder Hinzufügen, aus `ChatDirectory` |
+| `GET /attachments/{a}` | Führt zur signierten Adresse einer Datei; siehe [Dateien](#dateien-und-sprachnachrichten) |
+
+## Echtzeit
+
+| Kanal | Wer zuhören darf | Was er trägt |
+|---|---|---|
+| `private-chat.conversations.{id}` | Ihre aktiven Mitglieder, die den Chat nutzen dürfen | Nachrichten, Änderungen, Löschungen, Transkripte, Reaktionen, Pins, Mitglieder, Tippen |
+| `private-chat.members.person.{id}` | Nur diese Person | `ReadUpTo`, `MembersChanged` und `ConversationActive` für jede neue Nachricht in einer ihrer Unterhaltungen, ohne Text und ohne Zähler |
+| `presence-chat.presence` | Alle, die den Chat nutzen dürfen | Wer online ist, als `{"kind": "person", "id": 12}` und sonst nichts |
+
+Der Kanal einer Unterhaltung ist privat, nicht presence: Wer eine Unterhaltung offen hat, verriete, wer was gelesen
+hat, eine Lesebestätigung, die der Chat nicht gibt. Tippen läuft über den Server, `POST /conversations/{c}/typing`, der
+`Typing` mit dem Mitglied aus der Sitzung an alle anderen im Kanal sendet und nichts speichert; ein Browser kann nicht
+im Namen eines anderen tippen, wie er es mit einem Client-Ereignis könnte. Die Glocke einer Anwendung ist eine Live
+Prop auf dem eigenen Kanal der Person, die `unread_of` neu lädt, wenn `ConversationActive` ankommt.
+
+Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
+oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf.
+
+## Dateien und Sprachnachrichten
+
+Eine Nachricht hat bis zu 10 Dateien zu je höchstens 25 MB; `Uploads` ändert beides und die Disk, `local`, wenn die
+Anwendung nichts sagt. Das Formular wird ganz gelesen, und die Route prüft Anzahl und Größe der Dateien, bevor sie eine
+behält, mit `422` unter `files`: Ein Browser erfährt so den Grund, wo eine Antwort vor dem Lesen des Bodys für ihn wie
+eine abgebrochene Verbindung aussieht. Der Typ einer Datei wird aus ihrem Inhalt gelesen, nie aus ihrem Namen, und ihr
+Name hat höchstens 255 Zeichen ohne Steuerzeichen oder Text, der sich umdreht. Gespeichert wird sie unter einem
+zufälligen Namen auf einer Disk, die nicht öffentlich ist.
+
+`GET /attachments/{a}` führt ein Mitglied zu einer Adresse, die für es signiert ist und fünf Minuten gilt. Diese
+Adresse gibt die Datei nur derselben Person, solange sie Mitglied ist: Bilder (PNG, JPEG, GIF, WebP) und Aufnahmen
+(WebM und MP4, wie Browser sie aufnehmen, Ogg, Opus, MP3, M4A, AAC, WAV) im Browser, jede andere Datei, SVG und HTML
+eingeschlossen, als Download vom Typ `application/octet-stream`, immer mit `nosniff`,
+`Content-Security-Policy: sandbox` und `Cache-Control: private, no-store`. Eine Seite, die eine lange Aufnahme
+abspielt, holt nach fünf Minuten eine frische Adresse. Wird eine Nachricht gelöscht, werden ihre Dateien gelöscht.
+
+Eine Sprachnachricht ist eine Aufnahme, ohne Text. Mit einem `Transcriber`, `ChatServiceProvider::transcribe_with`,
+gibt ein Queue-Job sie nach dem Senden an den Spracherkennungsdienst der Anwendung, behält den Text bei der Datei,
+macht ihn durchsuchbar und sendet `MessageTranscribed`; er versucht es fünfmal. Ohne einen haben Sprachnachrichten
+kein Transkript.
+
+## Suche
+
+`search(member, Search::words(…))` findet Nachrichten über ihre Wörter und Dateinamen, eine Sprachnachricht über ihr
+Transkript, in den Unterhaltungen, deren Mitglied das Mitglied jetzt ist, ohne gelöschte Nachrichten: 50 auf einmal,
+die neuesten zuerst, die nächste Seite mit `.before(last)`. Filter: `.in_conversation`, `.by(author)`, `.sent_after`,
+`.sent_before`, `.with_files()`. Auf PostgreSQL werden die Wörter auf Deutsch gefunden, mit ihren Formen (`Rechnungen`
+findet `Rechnung`) und wie eine Suchmaschine sie liest (`"…"`, `or`, `-`), über einen GIN-Index; MySQL und MariaDB
+finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Teil eines Wortes.
 
 ## Regeln, die jede Änderung einhält
 
@@ -94,14 +195,19 @@ für die Nachrichten gespeichert ist.
 ## Grenzen
 
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
-- `@everyone`, Rechte über Besitzer und Mitglied hinaus, Anhänge, Suche, Lesebestätigungen und Anrufe kommen später.
+- Wer eine Unterhaltung verlässt oder aus ihr entfernt wird, kann ihren Kanal nicht neu abonnieren, aber eine noch
+  verbundene Seite hört mit, bis sie sich neu verbindet: Reverb kann ein einzelnes Abonnement noch nicht vom Server aus
+  beenden.
+- Lesebestätigungen je Person, Seiten, MCP-Werkzeuge, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen
+  später.
 
 ## Entwickeln
 
 - `cargo test --all-features --locked` gegen die Datenbank, die `DATABASE_URL` nennt: PostgreSQL, MySQL, MariaDB oder
   SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
 - Die Tests gleichzeitiger Änderungen, die zeigen, wie sehr sich 20 Sender in einem Kanal aufhalten, und die
-  Messungen einer Unterhaltung mit 10 000 Nachrichten samt dem Plan einer Seite leeren ihre Datenbank: Die Suite lässt
+  Messungen einer Unterhaltung mit 10 000 Nachrichten und einer Suche unter 20 000, samt den Plänen der Datenbank,
+  leeren ihre Datenbank: Die Suite lässt
   sie aus, und sie laufen nur, wenn `CHAT_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. Die CI führt sie
   neben den Tests jeder Datenbank auf einer eigenen aus; `scripts/concurrency.sh` auf eigenen Datenbanken.
 - `scripts/rust-like-ci.sh` führt die Rust- und Datenbank-Jobs der CI in Docker aus, diese Tests eingeschlossen.

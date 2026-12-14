@@ -9,8 +9,9 @@
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
 use serde::Serialize;
+use serde_json::{Value, json};
 
-use crate::{ConversationId, ConversationKind, Emoji, Member, Message, MessageId};
+use crate::{AttachmentId, ConversationId, ConversationKind, Emoji, Member, Message, MessageId};
 
 /// A message was sent: the message as stored.
 #[derive(Clone, Debug, Event)]
@@ -45,6 +46,61 @@ pub struct MessageDeleted {
     pub message_id: MessageId,
     /// Who deleted it.
     pub deleted_by: Member,
+    /// Whether a moderator deleted another member's message.
+    pub by_moderator: bool,
+}
+
+/// A voice message was written down: the words of one of its recordings.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "chat.conversations.{conversation_id}"))]
+#[non_exhaustive]
+pub struct MessageTranscribed {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// The voice message.
+    pub message_id: MessageId,
+    /// The recording.
+    pub attachment_id: AttachmentId,
+    /// What it says.
+    pub transcript: String,
+}
+
+/// A conversation has a new message: it goes to the own channel of every other member.
+///
+/// A page then shows the conversation at the top of their list and their unread counts anew. It carries no text and
+/// no counts: a member's page asks for their own.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ConversationActive {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// The new message.
+    pub message_id: MessageId,
+    /// Who the message is new to; not in the broadcast, which goes to each of them.
+    pub members: Vec<Member>,
+}
+
+impl Broadcast for ConversationActive {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        self.members.iter().map(|member| member_channel(*member)).collect()
+    }
+
+    fn broadcast_with(&self) -> laravel::Result<Value> {
+        Ok(json!({ "conversation_id": self.conversation_id, "message_id": self.message_id }))
+    }
+}
+
+/// A member is typing in a conversation. Nothing is stored; it goes only to the conversation's channel, sent right
+/// away, without a queue.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "chat.conversations.{conversation_id}", immediately))]
+#[non_exhaustive]
+pub struct Typing {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// Who is typing.
+    pub member: Member,
 }
 
 /// A member reacted to a message, or took a reaction back.
@@ -150,7 +206,7 @@ impl Broadcast for MembersChanged {
 }
 
 /// A member's own channel, such as `chat.members.person.12`.
-fn member_channel(member: Member) -> laravel::Result<Channel> {
+pub(crate) fn member_channel(member: Member) -> laravel::Result<Channel> {
     let kind = match member {
         Member::Person(_) => "person",
         Member::Agent(_) => "agent",

@@ -128,3 +128,10 @@ pub fn given_a_database_of_its_own() {
          scripts/concurrency.sh and CI do"
     );
 }
+
+/// Whether the database's full-text search sees rows the test's transaction hasn't committed: MySQL and MariaDB index
+/// them only at the commit, so their search is checked on a database of its own (`measuring.rs`).
+pub fn searches_uncommitted() -> bool {
+    let driver = db::default_connection().map(|connection| connection.driver());
+    matches!(driver, Ok(Driver::Postgres | Driver::Sqlite))
+}

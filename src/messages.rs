@@ -49,8 +49,30 @@ laravel_rust_support::messages! {
     TOO_MANY_PINS = "A conversation keeps at most 100 pinned messages. Unpin one first.";
     /// The error under `message` for a bookmark beyond [`MAX_BOOKMARKS`](crate::MAX_BOOKMARKS) of one member.
     TOO_MANY_BOOKMARKS = "Keep at most 1000 bookmarks. Remove one first.";
+    /// The error for a file's name that shows nothing, is longer than 255 characters, or has a control character, `/`
+    /// or `\`.
+    FILE_NAME_INVALID = "A file's name has up to 255 characters, without control characters, / or \\.";
+    /// The error under `files` for a file larger than [`Uploads::max_file_bytes`](crate::Uploads).
+    FILE_TOO_LARGE = "This file is too large to send.";
+    /// The error under `files` for more files at once than [`Uploads::max_files`](crate::Uploads).
+    TOO_MANY_FILES = "Send fewer files with one message.";
+    /// The error under `files` for a message without text that has no files either.
+    NOTHING_TO_SEND = "Write a message or attach a file.";
+    /// The error under `files` for a voice message that isn't one sound file.
+    VOICE_NEEDS_ONE_RECORDING = "A voice message is one recording.";
+    /// The error under `body` for a voice message with text.
+    VOICE_HAS_NO_TEXT = "A voice message has no text.";
+    /// The error under `title` for a channel without a context and without a title.
+    CHANNEL_NEEDS_TITLE = "Give the channel a title.";
+    /// The error under `q` for a search without a word, longer than [`MAX_SEARCH_CHARS`](crate::MAX_SEARCH_CHARS)
+    /// characters, or with a control character or text that turns around.
+    SEARCH_INVALID = "Search for a word, in at most 200 characters, without control characters.";
     /// The refusal of a change of the members by someone who isn't an owner of the conversation.
     ONLY_OWNERS = "Only an owner of the conversation can change its members.";
+    /// The refusal of `<@all>` by someone the application doesn't let mention everyone.
+    MENTION_EVERYONE_NOT_ALLOWED = "You can't mention everyone in a conversation.";
+    /// The refusal of a voice message by someone the application doesn't let send one.
+    VOICE_NOT_ALLOWED = "You can't send voice messages.";
     /// The refusal of a change or deletion of a message by someone other than its author.
     ONLY_THE_AUTHOR = "Only its author can change or delete a message.";
 }

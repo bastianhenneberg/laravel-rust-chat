@@ -4,8 +4,9 @@
 # and the measurements of a conversation of 10 000 messages. Run it after a change to how a change locks its
 # conversation or to how a page is read; CI runs them, too, with every change. The databases are removed at the end;
 # the SQLite file goes into a folder of its own under $TMPDIR, removed as well. The tests empty the database they are
-# given, so they run only when CHAT_CONCURRENCY names the same database as DATABASE_URL, as here. It reaches the databases at their containers' addresses, which Docker on Linux
-# offers to the host and Docker Desktop on macOS and Windows doesn't.
+# given, so they run only when CHAT_CONCURRENCY names the same database as DATABASE_URL, as here. It reaches the
+# databases at their containers' addresses, which Docker on Linux offers to the host and Docker Desktop on macOS and
+# Windows doesn't.
 set -euo pipefail
 
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)

@@ -7,8 +7,8 @@ use laravel::time::Timestamp;
 
 use crate::member::MemberKind;
 use crate::{
-    Body, ClientRef, Context, Conversation, ConversationId, ConversationKind, Draft, Emoji, Member, Membership,
-    Message, MessageId, MessageKind, Notify, Reactions, Role, Title,
+    Attachment, AttachmentId, Body, ClientRef, Context, Conversation, ConversationId, ConversationKind, Draft, Emoji,
+    FileName, Member, Membership, Message, MessageId, MessageKind, Notify, Reactions, Role, Title,
 };
 
 #[derive(Debug, FromRow)]
@@ -24,6 +24,11 @@ pub(crate) struct ConversationRow {
 }
 
 impl ConversationRow {
+    /// Whether the conversation belongs to a context.
+    pub(crate) const fn has_context(&self) -> bool {
+        self.context_kind.is_some() && self.context_id.is_some()
+    }
+
     pub(crate) fn into_conversation(self) -> laravel::Result<Conversation> {
         let context = match (self.context_kind, self.context_id) {
             (Some(kind), Some(id)) => Some(
@@ -69,6 +74,15 @@ impl MemberRow {
         Member::from_columns(self.member_kind, self.member_id)
     }
 
+    pub(crate) const fn notify(&self) -> Notify {
+        self.notify
+    }
+
+    /// Whether the member muted the conversation until after `now`.
+    pub(crate) fn is_muted_at(&self, now: Timestamp) -> bool {
+        self.muted_until.is_some_and(|until| until > now)
+    }
+
     pub(crate) fn into_membership(self) -> Membership {
         Membership {
             conversation_id: self.conversation_id,
@@ -110,7 +124,7 @@ impl MessageRow {
         Some(Member::from_columns(self.author_kind?, self.author_id?))
     }
 
-    pub(crate) fn into_message(self, reactions: Vec<Reactions>) -> Message {
+    pub(crate) fn into_message(self, reactions: Vec<Reactions>, attachments: Vec<Attachment>) -> Message {
         Message {
             id: self.id,
             conversation_id: self.conversation_id,
@@ -125,6 +139,7 @@ impl MessageRow {
             client_ref: self.client_ref,
             created_at: self.created_at,
             reactions,
+            attachments,
         }
     }
 }
@@ -137,18 +152,17 @@ struct ReactionRow {
     emoji: Emoji,
 }
 
-/// The messages of `rows` with their reactions, read in one query.
-pub(crate) async fn with_reactions(rows: Vec<MessageRow>) -> laravel::Result<Vec<Message>> {
+/// The messages of `rows` with their reactions and attachments: two queries, however many messages.
+pub(crate) async fn loaded(rows: Vec<MessageRow>) -> laravel::Result<Vec<Message>> {
     let ids: Vec<MessageId> = rows.iter().map(|row| row.id).collect();
-    let reactions: Vec<ReactionRow> = if ids.is_empty() {
-        Vec::new()
-    } else {
-        db::table("chat_reactions")
-            .filter(col("message_id").is_in(&ids))
-            .order_by("id")
-            .get()
-            .await?
-    };
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reactions: Vec<ReactionRow> = db::table("chat_reactions")
+        .filter(col("message_id").is_in(&ids))
+        .order_by("id")
+        .get()
+        .await?;
     let mut by_message: HashMap<MessageId, Vec<Reactions>> = HashMap::new();
     for reaction in reactions {
         let member = Member::from_columns(reaction.member_kind, reaction.member_id);
@@ -164,11 +178,55 @@ pub(crate) async fn with_reactions(rows: Vec<MessageRow>) -> laravel::Result<Vec
             }),
         }
     }
+    let mut files: HashMap<MessageId, Vec<Attachment>> = HashMap::new();
+    for attachment in attachments_of(&ids).await? {
+        files.entry(attachment.message_id).or_default().push(attachment);
+    }
     Ok(rows
         .into_iter()
         .map(|row| {
             let reactions = by_message.remove(&row.id).unwrap_or_default();
-            row.into_message(reactions)
+            let attachments = files.remove(&row.id).unwrap_or_default();
+            row.into_message(reactions, attachments)
         })
         .collect())
+}
+
+/// The attachments of the messages `ids`, in the order they were sent.
+pub(crate) async fn attachments_of(ids: &[MessageId]) -> laravel::Result<Vec<Attachment>> {
+    let rows: Vec<AttachmentRow> = db::table("chat_attachments")
+        .filter(col("message_id").is_in(ids))
+        .order_by("id")
+        .get()
+        .await?;
+    Ok(rows.into_iter().map(AttachmentRow::into_attachment).collect())
+}
+
+#[derive(Debug, FromRow)]
+pub(crate) struct AttachmentRow {
+    id: AttachmentId,
+    message_id: MessageId,
+    disk: String,
+    path: String,
+    name: FileName,
+    media_type: String,
+    size: i64,
+    transcript: Option<String>,
+    created_at: Timestamp,
+}
+
+impl AttachmentRow {
+    pub(crate) fn into_attachment(self) -> Attachment {
+        Attachment {
+            id: self.id,
+            message_id: self.message_id,
+            name: self.name,
+            media_type: self.media_type,
+            size: u64::try_from(self.size).unwrap_or_default(),
+            transcript: self.transcript,
+            created_at: self.created_at,
+            disk: self.disk,
+            path: self.path,
+        }
+    }
 }
