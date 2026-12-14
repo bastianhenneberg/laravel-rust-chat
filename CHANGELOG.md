@@ -11,7 +11,8 @@ All notable changes to this crate are documented here. The format follows
 - MCP tools with the feature `mcp`: `mcp::tools` gives laravel-rust-mcp-access one tool for each route, which asks for
   the rights, then for the membership, then reads its arguments, and locks its conversation first when it changes
   something. `chat_attachment_get` and `chat_attachment_upload_url` hand out addresses signed for one member and five
-  minutes, so that no file passes through MCP.
+  minutes, so that no file passes through MCP; an upload address sends one message, and asks the account named by
+  `ChatUser::account` again whether it may when it is used.
 - `append` and `chat_message_append`: an author continues their own message in the first two minutes, as a streamed
   answer does, heard as `MessageAppended`; `APPEND_WINDOW_SECONDS`.
 - Webhooks with the feature `webhooks`: `SignedWebhooks` sends new messages, mentions and changes of membership to the

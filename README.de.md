@@ -87,7 +87,7 @@ Die Routen fragen die Anwendung vier Dinge, je ein Trait, das sie umsetzt:
 
 | Trait | Übergeben mit | Was es beantwortet |
 |---|---|---|
-| `ChatUser` | dem Kontotyp von `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
+| `ChatUser` | dem Kontotyp von `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice`; `account(id)`: das Konto, wo keine Sitzung es nennt |
 | `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, die Personen, die eine Erwähnung findet, und wen eine Person in eine Unterhaltung holen darf |
 | `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand seinen Kanal öffnen oder ihm beitreten darf |
 | `ChatEvents` | `ChatServiceProvider::events` | eine neue Nachricht, die anderswo angekündigt wird, etwa als Push, an alle, die sie laut Einstellungen hören, in einem Queue-Job |
@@ -151,6 +151,27 @@ impl ChatHolder for User {
 McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(Area::Chat))
 ```
 
+Die Werkzeuge fragen `ChatUser::may` des Kontos, nicht das Token. Lassen deine Tokens jemanden weniger tun als im
+Browser, etwa einen Super-Admin, der seine Sonderrechte nur über ein Token hat, das ihm einen Bereich dafür öffnet,
+dann antworte in `may` so, wie das Token der laufenden Anfrage ihn handeln lässt.
+`laravel_rust_api_tokens::current_token()` gibt dieses Token, das des MCP-Aufrufs, und `None` in einer Anfrage ohne
+Token, etwa im Browser:
+
+```rust,ignore
+use laravel_rust_api_tokens::current_token;
+
+impl ChatUser for User {
+    async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
+        let permission = /* die Berechtigung für `ability` */;
+        // Über ein Token die Sonderrechte nur mit dem Bereich `super_admin`; `permissions()` hält die der Rollen.
+        if self.is_super_admin && current_token().await.is_none_or(|token| token.can(SUPER_ADMIN)) {
+            return Ok(true);
+        }
+        Ok(self.permissions().await?.contains(permission))
+    }
+}
+```
+
 Jedes Werkzeug fragt in dieser Reihenfolge, bevor es den Rest seiner Argumente liest: ob der Inhaber den Chat nutzen
 (`Use`) und tun darf, was das Werkzeug tut (`CreateGroups`, `CreateChannels`), und ob er Mitglied der Unterhaltung ist,
 die es nennt; eine Nachricht oder eine Datei wird mit ihrer Unterhaltung genannt. Wer nicht darf, hört „das darfst du
@@ -164,7 +185,7 @@ in seiner Transaktion, damit es wie die Routen auf eine andere Änderung an ihr 
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Nachrichten; ein `client_ref` lässt erneutes Senden die Nachricht finden |
 | `chat_message_append` | Hängt Text an die eigene Nachricht in den ersten zwei Minuten nach dem Senden, für eine Antwort, die gestreamt wird: Jeder Teil erreicht die Mitglieder sofort als `MessageAppended` und zählt als eine ungelesene Nachricht |
 | `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt |
-| `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert und erlaubt `<@all>` und Sprache nur, wenn er es beim Ausstellen darf; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
+| `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert; beim Senden muss er noch Mitglied sein und den Chat nutzen dürfen (`Use`), und `<@all>` und Sprache brauchen das Recht beim Ausstellen und beim Senden; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
 
 Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert und brauchen keine Sitzung, und wer
 inzwischen gegangen ist, wird abgewiesen. Die Beschreibung eines Werkzeugs ist eine der `MESSAGES` (`chat_tool_…`), die
@@ -270,10 +291,10 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
   eine Nachricht. Eingaben, die nicht passen, ergeben einen Validierungsfehler (`422`) unter ihrem Feld, dessen
   Meldung in `MESSAGES` steht, unter dem Namen, unter dem eine Anwendung sie übersetzt.
 - Jede Änderung meldet sich mit einem Ereignis, sobald die Transaktion bestätigt ist: `MessageSent`, `MessageEdited`,
-  `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden auf dem eigenen
-  Kanal `chat.members.person.{id}` jedes Mitglieds gesendet, das die Änderung nach ihrer Sperre liest; `ReadUpTo` nur
-  auf dem des Lesenden, und `MembersChanged` zusätzlich auf den Kanälen derer, die gingen. Eine Unterhaltung hat
-  keinen eigenen Kanal.
+  `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden
+  auf dem eigenen Kanal `chat.members.person.{id}` jedes Mitglieds gesendet, das die Änderung nach ihrer Sperre liest;
+  `ReadUpTo` nur auf dem des Lesenden, und `MembersChanged` zusätzlich auf den Kanälen derer, die gingen. Eine
+  Unterhaltung hat keinen eigenen Kanal.
 
 ## Grenzen
 
@@ -281,6 +302,8 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
 - Wer den Chat nicht mehr nutzen darf oder gesperrt wird, behält auf einer noch offenen Seite seinen eigenen Kanal
   und `chat.presence`, bis sie sich neu verbindet: Reverb kann ein Abonnement noch nicht vom Server aus beenden. Er
   hört nur, was in Unterhaltungen geschieht, deren Mitglied er noch ist; auch aus denen gehört er entfernt.
+- Ein Webhook fragt, ob sein Mitglied noch Mitglied ist und ob es die Nachricht noch gibt, kurz vor dem Senden, nicht
+  unter einer Sperre: Wer genau in diesem Moment geht, kann noch einmal davon hören.
 - Lesebestätigungen je Person, Seiten, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen später.
 
 ## Entwickeln

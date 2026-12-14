@@ -1,6 +1,9 @@
 //! The chat's events as signed webhooks: signed as Standard Webhooks asks, tried again when the endpoint didn't take
 //! them, never sent into the server's own network, and with nothing the member may no longer read.
 
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::db::{self, col, values};
@@ -359,6 +362,42 @@ async fn a_name_that_resolves_into_the_servers_own_network_is_never_connected_to
             .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock),
         "a connection reached the server's own network"
     );
+    Ok(())
+}
+
+/// A listener on the server's own network that answers every connection with `answer`, and how many it took.
+fn listening(answer: String) -> laravel::Result<(u16, Arc<AtomicUsize>)> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&connections);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _timeout = stream.set_read_timeout(Some(Duration::from_millis(300)));
+            let mut request = [0_u8; 8192];
+            let _read = stream.read(&mut request);
+            let _answered = stream.write_all(answer.as_bytes());
+        }
+    });
+    Ok((port, connections))
+}
+
+#[laravel::test(app = create_app_for_private_networks)]
+async fn a_redirect_is_never_followed(app: Application) -> laravel::Result<()> {
+    let _broadcasts = laravel::broadcast::fake();
+    let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let (inner, inner_connections) = listening(ok.to_owned())?;
+    let (outer, outer_connections) = listening(format!(
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{inner}/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    ))?;
+    subscribe(ASSISTANT, &format!("http://127.0.0.1:{outer}/hook")).await?;
+    let delivery = a_message_for_the_assistant().await?.remove(0);
+
+    app.job(delivery).await.assert_failed();
+
+    assert_eq!(outer_connections.load(Ordering::SeqCst), 1);
+    assert_eq!(inner_connections.load(Ordering::SeqCst), 0, "the redirect was followed");
     Ok(())
 }
 

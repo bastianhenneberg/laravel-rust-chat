@@ -7,7 +7,7 @@ use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     ChatAbility, ChatUser, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED, MESSAGES, MessageAppended,
-    MessageId, NewAttachment, NewMessage, send,
+    MessageId, NewAttachment, NewMessage, VOICE_NOT_ALLOWED, send,
 };
 use serde_json::{Value, json};
 
@@ -547,6 +547,10 @@ async fn only_the_author_continues_or_edits_a_message(app: Application) -> larav
 
     assert_eq!(appended.await, FORBIDDEN);
     assert_eq!(edited.await, FORBIDDEN);
+    for (tool, field) in [("chat_message_append", "text"), ("chat_message_edit", "body")] {
+        let unreadable = json!({ "conversation": c, "message": m, field: 3 });
+        assert_eq!(refused(&app, &token, tool, unreadable).await, FORBIDDEN, "{tool}");
+    }
     let said: String = db::table("chat_messages")
         .filter(col("id").eq(m))
         .value("body")
@@ -614,8 +618,16 @@ async fn files_are_sent_through_an_upload_address_as_its_member(app: Application
         .attach("files[]", file())
         .form(vec![("body", "<@all>")])
         .await;
+    let as_ada = url.replace(&format!("/{}?", grace.id), &format!("/{}?", ada.id));
+    assert_ne!(as_ada, url);
     let raised = app
         .post(url.replace("everyone=0", "everyone=1"))
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "<@all>")])
+        .await;
+    let other_account = app
+        .post(as_ada)
         .header("accept", "application/json")
         .attach("files[]", file())
         .form(vec![("body", "<@all>")])
@@ -629,7 +641,21 @@ async fn files_are_sent_through_an_upload_address_as_its_member(app: Application
     raised
         .assert_forbidden()
         .assert_json_path("message", json!("Invalid signature."));
+    other_account
+        .assert_forbidden()
+        .assert_json_path("message", json!("Invalid signature."));
     assert_eq!(count("chat_attachments").await?, 2);
+    db::table("users")
+        .filter(col("id").eq(grace.id))
+        .update(laravel::db::values! { abilities: "Use,MentionEveryone" })
+        .await?;
+    app.post(&url)
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "<@all>")])
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", json!(MENTION_EVERYONE_NOT_ALLOWED));
     app.travel(301.seconds());
     app.post(&url)
         .header("accept", "application/json")
@@ -699,6 +725,82 @@ async fn who_doesnt_own_a_conversation_adds_nobody_before_their_list_is_read(app
     .await;
 
     assert_eq!(refused, FORBIDDEN);
+    Ok(())
+}
+
+/// The first bytes of what Chrome records, enough for its type to be read from its content.
+const WEBM: &[u8] =
+    b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\xf2\x81\x04\x42\xf3\x81\x08\x42\x82\x84webm";
+
+#[laravel::test(app = create_app)]
+async fn what_an_upload_address_sends_is_asked_of_its_account_when_it_is_used(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _disk = storage::fake("local")?;
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let token = token(&ada).await?;
+    let address = || {
+        done(
+            &app,
+            &token,
+            "chat_attachment_upload_url",
+            json!({ "conversation": chat.conversation.get() }),
+        )
+    };
+    let voice = address().await["url"].as_str().unwrap().to_owned();
+    let everyone = address().await["url"].as_str().unwrap().to_owned();
+    let text = address().await["url"].as_str().unwrap().to_owned();
+    let messages = count("chat_messages").await?;
+    let may_do = |abilities: &'static str| {
+        db::table("users")
+            .filter(col("id").eq(ada.id))
+            .update(laravel::db::values! { abilities: abilities })
+    };
+
+    may_do("Use").await?;
+    let recorded = app
+        .post(&voice)
+        .header("accept", "application/json")
+        .attach(
+            "files[]",
+            laravel::http::client::Attachment::from_data(WEBM.to_vec(), "note.webm"),
+        )
+        .form(vec![("voice", "1")])
+        .await;
+    let to_everyone = app
+        .post(&everyone)
+        .header("accept", "application/json")
+        .attach(
+            "files[]",
+            laravel::http::client::Attachment::fake_image("photo.png", 4, 4),
+        )
+        .form(vec![("body", "<@all>")])
+        .await;
+    may_do("").await?;
+    let without_the_chat = app
+        .post(&text)
+        .header("accept", "application/json")
+        .attach(
+            "files[]",
+            laravel::http::client::Attachment::fake_image("photo.png", 4, 4),
+        )
+        .form(vec![("body", "Still here?")])
+        .await;
+
+    recorded
+        .assert_forbidden()
+        .assert_json_path("message", json!(VOICE_NOT_ALLOWED));
+    to_everyone
+        .assert_forbidden()
+        .assert_json_path("message", json!(MENTION_EVERYONE_NOT_ALLOWED));
+    without_the_chat.assert_forbidden();
+    assert_eq!(count("chat_messages").await?, messages);
+    assert_eq!(
+        count("chat_attachments").await?,
+        1,
+        "the file of the first message alone"
+    );
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 //! The addresses the chat's MCP tools hand out to a client without a session: a file to download, and a message with
 //! files to send. Each is signed for one member and lasts five minutes; the signature alone opens it, and its member
-//! must still be a member of the conversation. An upload address sends one message: posting to it again answers with
-//! the message it sent.
+//! must still be a member of the conversation. An upload address sends one message, as its account may when it is
+//! used: posting to it again answers with the message it sent.
 
 use laravel::prelude::*;
 use laravel::url;
@@ -10,7 +10,7 @@ use super::Actor;
 use super::attachments::{SIGNED_FOR_MINUTES, handed_out};
 use super::member_of;
 use super::messages::{NewMessageInput, Outgoing, answered, sent};
-use crate::{AttachmentId, ChatAbility, ConversationId, Member};
+use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, Member};
 
 /// The address of the attachment `id` for `member`, which the signature alone opens for five minutes.
 pub(crate) fn address_for(id: AttachmentId, member: Member) -> laravel::Result<String> {
@@ -28,70 +28,73 @@ pub(crate) async fn file_for_member(Params((id, member)): Params<(AttachmentId, 
     handed_out(id, member).await
 }
 
-/// What the signed address of an upload lets its member do besides sending text and files, as the application
-/// answered when it was issued, and the key of the one message it sends.
+/// What a signed upload address lets its account do besides sending text and files, as the application answered when
+/// it was issued, and the key of the one message it sends.
 #[laravel::query]
 pub(crate) struct Granted {
     /// The `client_ref` of the message the address sends, so that posting to it again finds that message.
     once: String,
-    /// Whether they may send a voice message.
+    /// Whether they could send a voice message.
     #[default]
     voice: bool,
-    /// Whether they may mention everyone.
+    /// Whether they could mention everyone.
     #[default]
     everyone: bool,
 }
 
-/// The member a signed upload address names, with what it lets them do.
-struct Uploader {
-    member: Member,
+/// The account a signed upload address names, which may do what it could when the address was issued and still may:
+/// a token that let it do less than the browser does is gone at the address, and a right taken away since counts.
+struct Uploader<U> {
+    user: U,
     granted: Granted,
 }
 
-impl Actor for Uploader {
+impl<U: ChatUser> Actor for Uploader<U> {
     fn member(&self) -> Member {
-        self.member
+        self.user.member()
     }
 
-    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(match ability {
+    async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
+        let could = match ability {
             ChatAbility::UseVoice => self.granted.voice,
             ChatAbility::MentionEveryone => self.granted.everyone,
             _ => false,
-        }))
+        };
+        Ok(could && self.user.may(ability).await?)
     }
 }
 
-/// The address at which `actor`, a member of the conversation `id` who may use the chat, sends one message with files
-/// in the next five minutes, as a form like the page's, without a session.
-pub(crate) async fn upload_address(id: ConversationId, actor: &impl Actor) -> laravel::Result<String> {
-    let granted = |may: bool| if may { "1" } else { "0" }.to_owned();
-    let once = format!("upload:{}", laravel::str::uuid());
+/// The address at which `user`, a member of the conversation `id`, sends one message with files in the next five
+/// minutes, as a form like the page's, without a session.
+pub(crate) async fn upload_address<U: ChatUser>(id: ConversationId, user: &U) -> laravel::Result<String> {
+    let could = |may: bool| if may { "1" } else { "0" }.to_owned();
     url::temporary_signed_route(
-        store_upload,
+        store_upload::<U>,
         SIGNED_FOR_MINUTES.minutes(),
         [
             ("conversation", id.get().to_string()),
-            ("member", actor.member().to_string()),
-            ("once", once),
-            ("voice", granted(actor.may(ChatAbility::UseVoice).await?)),
-            ("everyone", granted(actor.may(ChatAbility::MentionEveryone).await?)),
+            ("account", user.auth_id().to_string()),
+            ("once", format!("upload:{}", laravel::str::uuid())),
+            ("voice", could(user.may(ChatAbility::UseVoice).await?)),
+            ("everyone", could(user.may(ChatAbility::MentionEveryone).await?)),
         ],
     )
 }
 
-/// `POST /uploads/{conversation}/{member}`, signed: sends a message with files as the member the address names, while
-/// they are still a member; `201` with it, or `200` with the message this address sent before.
-pub(crate) async fn store_upload(
-    Params((id, member)): Params<(ConversationId, String)>,
+/// `POST /uploads/{conversation}/{account}`, signed: sends a message with files as the account the address names, as
+/// the page sends one: while it may use the chat and is a member of the conversation, asked when the address is used.
+/// `201` with the message, or `200` with the message this address sent before.
+pub(crate) async fn store_upload<U: ChatUser>(
+    Params((id, account)): Params<(ConversationId, i64)>,
     Query(granted): Query<Granted>,
     request: Request,
 ) -> laravel::Result<Response> {
-    let member = member.parse::<Member>().ok().or_abort(404)?;
-    member_of(id, member).await?;
+    let user = U::account(account).await?.or_abort(404)?;
+    laravel::abort_unless(user.may(ChatAbility::Use).await?, 403)?;
+    member_of(id, user.member()).await?;
     let input: NewMessageInput = request.validate().await?;
     let mut outgoing: Outgoing = input.into();
     outgoing.client_ref = Some(granted.once.clone());
-    let sent = sent(id, &Uploader { member, granted }, outgoing).await?;
+    let sent = sent(id, &Uploader { user, granted }, outgoing).await?;
     Ok(answered(sent))
 }

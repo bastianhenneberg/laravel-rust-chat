@@ -121,6 +121,10 @@ impl ChatUser for User {
             .any(|granted| granted == format!("{ability:?}"))))
     }
 
+    async fn account(id: i64) -> laravel::Result<Option<Self>> {
+        User::query().find(id).await
+    }
+
     /// The account called `Assistant` is the [`ASSISTANT`], an AI agent with an account of its own.
     fn member(&self) -> Member {
         if self.name == "Assistant" {

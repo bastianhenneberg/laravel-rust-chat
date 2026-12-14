@@ -24,8 +24,8 @@ use serde_json::{Map, Value, json};
 use crate::http::attachments::SIGNED_FOR_MINUTES;
 use crate::http::conversations::{self, ReadInput};
 use crate::http::messages::{self as routes, OlderQuery, Outgoing, PageQuery, reaction_of};
+use crate::http::parsed;
 use crate::http::signed::{address_for, upload_address};
-use crate::http::{member_of, parsed};
 use crate::locking::{lock_ahead, lock_on_sqlite, membership};
 use crate::messages::{
     TOOL_ATTACHMENT_GET, TOOL_ATTACHMENT_UPLOAD_URL, TOOL_BOOKMARK, TOOL_BOOKMARKS_LIST, TOOL_CHANNEL_JOIN,
@@ -35,7 +35,9 @@ use crate::messages::{
     TOOL_PREFERENCES_SET, TOOL_REACT, TOOL_READ_MARK, TOOL_SEARCH, TOOL_THREAD_GET, TOOL_TYPING, TOOL_UNBOOKMARK,
     TOOL_UNPIN, TOOL_UNREACT, TOOL_UNREAD,
 };
-use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, MESSAGES, Member, MessageId};
+use crate::refused::refused;
+use crate::rows::MessageRow;
+use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, Member, MessageId, ONLY_THE_AUTHOR, Role};
 
 /// A holder of MCP tokens who may be someone the chat asks: the application's account behind a token, a person or an
 /// AI agent.
@@ -67,9 +69,9 @@ pub trait ChatHolder: McpHolder {
     /// that".
     fn chat_user(&self) -> Option<&Self::User>;
 
-    /// A tool's description in the holder's language: translate it by its `name`, one of [`MESSAGES`], or keep it in
-    /// `english`.
-    fn translate_tool(&self, name: &'static str, english: &'static str) -> String {
+    /// A tool's description in the holder's language: translate it by its `name`, one of
+    /// [`MESSAGES`](crate::MESSAGES), or keep it in `english`.
+    fn translate_tool(&self, name: &str, english: &'static str) -> String {
         let _ = name;
         english.to_owned()
     }
@@ -481,66 +483,41 @@ impl Action {
         let may = user.may(ChatAbility::Use).await?
             && (self.ability() == ChatAbility::Use || user.may(self.ability()).await?);
         laravel::abort_unless(may, 403)?;
-        let named = self.found(user.member(), &input).await?;
-        self.done(user, named, input).await
-    }
-
-    /// The conversation the tool names, and the message or file of it, once `member` is found to be a member: `404`
-    /// otherwise.
-    async fn found(self, member: Member, input: &Value) -> laravel::Result<Named> {
-        let mut named = Named {
-            member,
-            conversation: ConversationId::new(0),
-            id: 0,
-        };
+        let member = user.member();
         if self.names() == Names::Nothing {
-            return Ok(named);
+            return self.alone(user, input).await;
         }
-        let ConversationKey { conversation } = key(input).await?;
-        named.conversation = conversation;
+        let ConversationKey { conversation } = key(&input).await?;
         // Joining is for who isn't a member yet: the application decides, in the change.
         if self == Self::ChannelJoin {
-            return Ok(named);
+            return answer(&conversations::joined(conversation, member).await?);
         }
-        member_of(conversation, member).await?;
-        named.id = match self.names() {
+        let own = membership(conversation, member).await?;
+        match self.names() {
             Names::Message => {
-                let MessageKey { message } = key(input).await?;
-                message_in(conversation, message).await?;
-                message.get()
+                let MessageKey { message } = key(&input).await?;
+                let author = author_in(conversation, message).await?;
+                let changes_text = matches!(self, Self::MessageAppend | Self::MessageEdit);
+                if changes_text && author != Some(member) {
+                    return Err(refused(ONLY_THE_AUTHOR));
+                }
+                self.on_message(user, message, input).await
             }
             Names::Attachment => {
-                let AttachmentKey { attachment } = key(input).await?;
+                let AttachmentKey { attachment } = key(&input).await?;
                 attachment_in(conversation, attachment).await?;
-                attachment.get()
+                answer(&Download::of(attachment, member).await?)
             }
-            Names::Nothing | Names::Conversation => 0,
-        };
-        Ok(named)
+            Names::Conversation | Names::Nothing => self.in_conversation(user, conversation, own.role, input).await,
+        }
     }
 
-    async fn done(self, user: &impl ChatUser, named: Named, input: Value) -> laravel::Result<Value> {
-        let Named {
-            member,
-            conversation,
-            id,
-        } = named;
-        let message = MessageId::new(id);
+    /// What a tool that names no conversation does.
+    async fn alone(self, user: &impl ChatUser, input: Value) -> laravel::Result<Value> {
+        let member = user.member();
         match self {
             Self::ConversationsList => answer(&Listing {
                 conversations: conversations::listed(member, arguments(input).await?).await?,
-            }),
-            Self::ConversationGet => answer(&conversations::shown(conversation, member).await?),
-            Self::MessagesList => {
-                let asked: PageQuery = arguments(input).await?;
-                answer(&crate::messages(conversation, member, asked.page()).await?)
-            }
-            Self::ThreadGet => {
-                let asked: PageQuery = arguments(input).await?;
-                answer(&crate::thread(message, member, asked.page()).await?)
-            }
-            Self::PinsList => answer(&Pinned {
-                messages: crate::pins_of(conversation, member).await?,
             }),
             Self::BookmarksList => {
                 let OlderQuery { before } = arguments(input).await?;
@@ -551,22 +528,48 @@ impl Action {
             Self::People => answer(&People {
                 people: routes::people_found(member, &arguments(input).await?).await?,
             }),
-            Self::AttachmentGet => answer(&Download::of(AttachmentId::new(id), member).await?),
+            Self::DirectOpen => answer(&conversations::opened_direct(member, arguments(input).await?).await?),
+            Self::GroupCreate => answer(&conversations::created_group(member, arguments(input).await?).await?),
+            Self::ChannelOpen => answer(&conversations::opened_channel(member, arguments(input).await?).await?),
+            _ => unreachable!("{} names a conversation", self.name()),
+        }
+    }
+
+    /// What a tool does in the conversation it names, for a member of it with `role`.
+    async fn in_conversation(
+        self,
+        user: &impl ChatUser,
+        conversation: ConversationId,
+        role: Role,
+        input: Value,
+    ) -> laravel::Result<Value> {
+        let member = user.member();
+        match self {
+            Self::ConversationGet => answer(&conversations::shown(conversation, member).await?),
+            Self::MessagesList => {
+                let asked: PageQuery = arguments(input).await?;
+                answer(&crate::messages(conversation, member, asked.page()).await?)
+            }
+            Self::PinsList => answer(&Pinned {
+                messages: crate::pins_of(conversation, member).await?,
+            }),
             Self::AttachmentUploadUrl => answer(&Upload {
                 url: upload_address(conversation, user).await?,
                 expires_in_seconds: SIGNED_FOR_MINUTES * 60,
             }),
-            Self::DirectOpen => answer(&conversations::opened_direct(member, arguments(input).await?).await?),
-            Self::GroupCreate => answer(&conversations::created_group(member, arguments(input).await?).await?),
-            Self::ChannelOpen => answer(&conversations::opened_channel(member, arguments(input).await?).await?),
-            Self::ChannelJoin => answer(&conversations::joined(conversation, member).await?),
             Self::MembersAdd => {
                 crate::conversations::may_add_members(conversation, member).await?;
                 conversations::added(conversation, member, arguments(input).await?)
                     .await
                     .map(nothing)
             }
-            Self::MemberRemove => remove(user, conversation, input).await.map(nothing),
+            Self::MemberRemove => {
+                let MemberKey { member: removed } = arguments(input).await?;
+                let removed = parsed("member", removed.parse::<Member>())?;
+                conversations::removed(conversation, user, role, removed)
+                    .await
+                    .map(nothing)
+            }
             Self::PreferencesSet => {
                 answer(&conversations::preferred(conversation, member, arguments(input).await?).await?)
             }
@@ -586,6 +589,18 @@ impl Action {
                     is_new: sent.is_new,
                 })
             }
+            _ => unreachable!("{} doesn't name a conversation alone", self.name()),
+        }
+    }
+
+    /// What a tool does with the message `message` it names.
+    async fn on_message(self, user: &impl ChatUser, message: MessageId, input: Value) -> laravel::Result<Value> {
+        let member = user.member();
+        match self {
+            Self::ThreadGet => {
+                let asked: PageQuery = arguments(input).await?;
+                answer(&crate::thread(message, member, asked.page()).await?)
+            }
             Self::MessageAppend => {
                 let Appended { text } = arguments(input).await?;
                 answer(&crate::append(message, member, &text).await?)
@@ -602,30 +617,14 @@ impl Action {
             Self::Unpin => crate::unpin(message, member).await.map(nothing),
             Self::Bookmark => crate::bookmark(message, member).await.map(nothing),
             Self::Unbookmark => crate::unbookmark(message, member).await.map(nothing),
+            _ => unreachable!("{} doesn't name a message", self.name()),
         }
     }
-}
-
-/// Who calls a tool, and what it names once they are found to be a member: the conversation, and a message or a file
-/// of it.
-#[derive(Clone, Copy)]
-struct Named {
-    member: Member,
-    conversation: ConversationId,
-    id: i64,
 }
 
 /// The answer of a tool that changes something and has nothing more to say.
 fn nothing((): ()) -> Value {
     json!({})
-}
-
-/// `user` takes the member the arguments name out of the conversation: themselves, as an owner or as a moderator.
-async fn remove(user: &impl ChatUser, conversation: ConversationId, input: Value) -> laravel::Result<()> {
-    let own = membership(conversation, user.member()).await?;
-    let MemberKey { member } = arguments(input).await?;
-    let member = parsed("member", member.parse::<Member>())?;
-    conversations::removed(conversation, user, own.role, member).await
 }
 
 /// The emoji of a reaction the arguments name.
@@ -654,12 +653,8 @@ impl<H: ChatHolder> Tool<H> for ChatTool<H> {
     }
 
     fn description(&self, user: &H) -> String {
-        let english = self.action.description();
-        let name = MESSAGES
-            .iter()
-            .find(|(_, text)| *text == english)
-            .map_or("", |(name, _)| name);
-        user.translate_tool(name, english)
+        let name = format!("chat_tool_{}", self.action.name().trim_start_matches("chat_"));
+        user.translate_tool(&name, self.action.description())
     }
 
     fn input_schema(&self) -> Map<String, Value> {
@@ -685,14 +680,15 @@ async fn key<K: for<'de> Deserialize<'de> + laravel::validation::Validate + Sync
     arguments(input.clone()).await
 }
 
-/// `404` unless the message `id` is one of `conversation`'s, as for a message that isn't there.
-async fn message_in(conversation: ConversationId, id: MessageId) -> laravel::Result<()> {
-    let is_there = db::table("chat_messages")
+/// The author of the message `id`, which is one of `conversation`'s: `404` otherwise, as for a message that isn't
+/// there.
+async fn author_in(conversation: ConversationId, id: MessageId) -> laravel::Result<Option<Member>> {
+    let message: Option<MessageRow> = db::table("chat_messages")
         .filter(col("id").eq(id))
         .filter(col("conversation_id").eq(conversation))
-        .exists()
+        .first()
         .await?;
-    is_there.then_some(()).or_abort(404)
+    Ok(message.or_abort(404)?.author())
 }
 
 /// `404` unless the file `id` belongs to a message of `conversation`, as for a file that isn't there.

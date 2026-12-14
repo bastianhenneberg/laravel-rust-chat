@@ -43,11 +43,20 @@ pub enum ChatAbility {
 ///     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
 ///         self.has_permission(match ability { ChatAbility::Use => "chat.use", /* … */ }).await
 ///     }
+///
+///     async fn account(id: i64) -> laravel::Result<Option<Self>> {
+///         User::query().find(id).await
+///     }
 /// }
 /// ```
 pub trait ChatUser: Authenticatable<Id = i64> {
     /// Whether the account may do `ability`.
     fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// The account whose [`auth_id`](Authenticatable::auth_id) is `id`, when it is there. The chat asks for it where no
+    /// session names the account: at the signed address of an upload, which asks the account again what it may do
+    /// when it is used.
+    fn account(id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
 
     /// The account as a member of conversations.
     fn member(&self) -> Member {

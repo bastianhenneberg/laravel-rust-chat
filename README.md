@@ -6,8 +6,9 @@ threads, mentions, reactions, pins, bookmarks, drafts and unread counts, in the 
 This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](README.de.md)
 
 **In development.** Nothing is released yet. The crate holds the conversations and their messages as a Rust API and as
-JSON routes with their channels, files, voice messages and search, as MCP tools and as signed webhooks; pages follow. Report vulnerabilities
-as described in [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md).
+JSON routes with their channels, files, voice messages and search, as MCP tools and as signed webhooks; pages follow.
+Report vulnerabilities as described in
+[SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md).
 
 ## Members
 
@@ -81,7 +82,7 @@ The routes ask the application four things, each a trait it implements:
 
 | Trait | Given with | What it answers |
 |---|---|---|
-| `ChatUser` | the account type of `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
+| `ChatUser` | the account type of `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice`; `account(id)`: the account, where no session names it |
 | `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, the people found for a mention, and who a person may bring into a conversation |
 | `ChatContext` | `ChatServiceProvider::contexts` | how a context is shown, who takes part in it, and whether someone may open or join its channel |
 | `ChatEvents` | `ChatServiceProvider::events` | a new message to announce elsewhere, such as a push, to who the settings let hear it, in a queued job |
@@ -144,6 +145,26 @@ impl ChatHolder for User {
 McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(Area::Chat))
 ```
 
+The tools ask `ChatUser::may` of the account, not the token. If your tokens let someone do less than in the browser,
+such as a super admin who holds their super powers only through a token that opens an area for them, answer in `may`
+as the token of the current request lets them act. `laravel_rust_api_tokens::current_token()` gives that token, the
+one of the MCP call, and `None` in a request without one, such as in the browser:
+
+```rust,ignore
+use laravel_rust_api_tokens::current_token;
+
+impl ChatUser for User {
+    async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
+        let permission = /* the permission for `ability` */;
+        // Through a token, the super powers only with the area `super_admin`; `permissions()` holds the roles'.
+        if self.is_super_admin && current_token().await.is_none_or(|token| token.can(SUPER_ADMIN)) {
+            return Ok(true);
+        }
+        Ok(self.permissions().await?.contains(permission))
+    }
+}
+```
+
 Each tool asks, in this order, before it reads the rest of its arguments: whether the holder may `Use` the chat and do
 what the tool does (`CreateGroups`, `CreateChannels`), and whether they are a member of the conversation it names; a
 message or a file is named together with its conversation. Who may not hears "you may not do that", who isn't a member
@@ -157,7 +178,7 @@ it waits for another change of it as the routes do.
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Messages; a `client_ref` makes sending again find the message |
 | `chat_message_append` | Adds text to the end of the holder's own message in the first two minutes after it was sent, for an answer that is streamed: each part reaches the members at once as `MessageAppended`, and counts as one unread message |
 | `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes |
-| `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation, and allows `<@all>` and voice only when the holder may when it is given; posting to it again answers with the message it sent |
+| `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation; when it is used, the holder must still be a member who may `Use` the chat, and `<@all>` and voice need the right both when it was given and when it is used; posting to it again answers with the message it sent |
 
 A file never passes through MCP itself: its addresses are signed for one member and need no session, and a member who
 left since is refused. A tool's description is one of `MESSAGES` (`chat_tool_…`), which `ChatHolder::translate_tool`
@@ -258,9 +279,10 @@ full-text index; SQLite finds each word as part of a word.
   doesn't pass answers with a validation error (`422`) under its field, its message one of `MESSAGES`, under the name
   an application translates it by.
 - Each change tells the application by an event once the transaction commits: `MessageSent`, `MessageEdited`,
-  `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are broadcast on the own
-  channel `chat.members.person.{id}` of each member the change reads after its lock; `ReadUpTo` only on the reader's,
-  and `MembersChanged` also on the channels of who left. A conversation has no channel of its own.
+  `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are
+  broadcast on the own channel `chat.members.person.{id}` of each member the change reads after its lock; `ReadUpTo`
+  only on the reader's, and `MembersChanged` also on the channels of who left. A conversation has no channel of its
+  own.
 
 ## Limitations
 
@@ -268,6 +290,8 @@ full-text index; SQLite finds each word as part of a word.
 - Someone who may no longer `Use` the chat, or whose account is barred, keeps their own channel and `chat.presence` on
   a page still open until it reconnects: Reverb has no way yet to end a subscription from the server. They hear only
   what happens in conversations they are still a member of; remove them from those, too.
+- A webhook asks whether its member is still a member, and whether the message is still there, just before it is
+  sent, not under a lock: a member who leaves in that moment can still hear of it once.
 - Read receipts per person, pages, thumbnails, deleting old messages and calls come later.
 
 ## Developing
