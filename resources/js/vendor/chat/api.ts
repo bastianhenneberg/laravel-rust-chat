@@ -7,7 +7,8 @@ import { type ChatFound, type ChatShownThread } from './answers';
 import { type ToastKey } from './toasts';
 
 // The chat's requests from its page: JSON to and from the chat's routes through Inertia's HTTP client, which sends the
-// session's XSRF token and the socket's id, so the change isn't heard back on the socket that made it.
+// session's XSRF token. A change comes back on the page's own channel too; the page applies each change so that
+// hearing it a second time changes nothing.
 
 /** A request the server refused: its status and, for input that didn't pass, the message under each field. */
 export class ChatRefusal extends Error {
@@ -70,6 +71,8 @@ export function chatApi(base: string) {
         attachmentUrl: (id: number) => `${base}/attachments/${id}`,
         older: (id: number, before: number) =>
             request<ChatShownMessages>('get', `${conversation(id)}/messages?before=${before}`),
+        after: (id: number, after: number) =>
+            request<ChatShownMessages>('get', `${conversation(id)}/messages?after=${after}`),
         send: (id: number, data: FormData | Record<string, unknown>) =>
             request<ChatShownMessage>('post', `${conversation(id)}/messages`, data),
         edit: (id: number, body: string) => request<ChatShownMessage>('put', message(id), { body }),

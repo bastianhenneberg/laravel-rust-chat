@@ -38,8 +38,8 @@ pub struct Sent {
 /// in its thread. `<@all>` mentions every other member: the application lets only who may mention everyone send it.
 /// A message with a client's key that `author` sent before is that message, sent once. A voice message is transcribed
 /// once it is sent, when the application gave the chat a [`Transcriber`](crate::Transcriber). The files of a message
-/// must be stored already; they belong to it once it is sent. A message to the conversation, not to a thread, takes the
-/// place of the author's draft there, which is cleared.
+/// must be stored already; they belong to it once it is sent. A message with text to the conversation, not to a thread,
+/// takes the place of the author's draft there, which is cleared.
 ///
 /// # Errors
 ///
@@ -88,7 +88,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             .filter(col("id").ne(author_row.id))
             .update(unread_change(message.thread_root, 1))
             .await?;
-        if message.thread_root.is_none() && author_row.has_draft() {
+        if message.thread_root.is_none() && message.body.is_some() && author_row.has_draft() {
             db::table("chat_members")
                 .filter(col("id").eq(author_row.id))
                 .update(values! { draft: None::<String> })
@@ -561,6 +561,7 @@ async fn insert_attachments(
                 name: &file.name,
                 media_type: file.media_type.as_str(),
                 size: i64::try_from(file.size).unwrap_or(i64::MAX),
+                duration_ms: file.duration_ms.and_then(|ms| i32::try_from(ms).ok()),
                 created_at: now,
             }
         })

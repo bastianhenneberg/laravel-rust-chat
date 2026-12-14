@@ -60,7 +60,7 @@ export function StatusDot({
     );
 }
 
-const ENDS = ['never', 'hour', 'four_hours', 'today'] as const;
+const ENDS = ['never', 'hour', 'four_hours', 'midnight'] as const;
 type End = (typeof ENDS)[number];
 
 function endOf(end: End, now: Date): string | null {
@@ -71,10 +71,10 @@ function endOf(end: End, now: Date): string | null {
             return new Date(now.getTime() + 3_600_000).toISOString();
         case 'four_hours':
             return new Date(now.getTime() + 4 * 3_600_000).toISOString();
-        case 'today': {
-            const evening = new Date(now);
-            evening.setHours(23, 59, 0, 0);
-            return evening.toISOString();
+        case 'midnight': {
+            const midnight = new Date(now);
+            midnight.setHours(24, 0, 0, 0);
+            return midnight.toISOString();
         }
     }
 }
@@ -108,7 +108,17 @@ export function StatusSetting({ status }: { status: ChatStatused | undefined }) 
 
     return (
         <>
-            <Button type="button" variant="outline" onClick={() => setOpen(true)}>
+            <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                    setAvailability(status?.availability ?? 'available');
+                    setNote(status?.note ?? '');
+                    setEnd('never');
+                    setErrors({});
+                    setOpen(true);
+                }}
+            >
                 <StatusDot availability={status?.availability ?? 'available'} decorative />
                 <span className="truncate">
                     {status?.note ? <bdi>{status.note}</bdi> : t(`chat.status.${status?.availability ?? 'available'}`)}
@@ -155,7 +165,6 @@ export function StatusSetting({ status }: { status: ChatStatused | undefined }) 
                                 <Input
                                     id="chat-status-note"
                                     value={note}
-                                    maxLength={80}
                                     aria-invalid={!!errors.note}
                                     onChange={(event) => setNote(event.target.value)}
                                 />

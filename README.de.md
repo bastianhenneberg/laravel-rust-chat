@@ -251,17 +251,23 @@ aus lässt Reverb Abonnenten flüstern, und auf einem privaten oder Presence-Kan
 in `chat.presence` ist, könnte allen, die online sind, dann alles schicken, ohne Namen und an der Drossel vorbei.
 
 Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
-oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf.
+oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf; die Seiten von `chat:ui`
+lesen neu, was sie zeigen.
+
+Eine Übertragung, die mehr als `BROADCAST_TEXT_BYTES` (4 000 Bytes) einer Nachricht trüge, lässt Text, Dokument und den
+`body` der Nachricht weg und sagt `"abridged": true`: Reverb nimmt in einem Aufruf von Haus aus 10 000 Bytes
+(`REVERB_MAX_REQUEST_SIZE`), und der Text einer Nachricht darf 8 000 Zeichen haben. Eine Seite, die so eine hört, liest
+die Nachricht über die Routen; Listener und Webhooks bekommen das ganze Ereignis.
 
 ## Status
 
 Ein Mitglied sagt, wie erreichbar es ist: `available`, `busy`, `away` oder `do_not_disturb`, mit einer Notiz von einer
 Zeile und höchstens 80 Zeichen und, wenn es mag, dem Zeitpunkt, an dem er endet (`until`, der in der Zukunft liegen
-muss). `PUT /status` setzt ihn, `DELETE /status` nimmt ihn zurück; beide antworten mit dem Status und senden
-`StatusChanged` auf den eigenen Kanal des Mitglieds und die Kanäle derer, die eine Unterhaltung mit ihm teilen. Ein
-Status ist kein Verzeichnis: Nur das Mitglied und wer eine Unterhaltung mit ihm teilt, sehen ihn, auf der Seite und in
-`statuses_for`; sonst erfährt niemand, dass einer gesetzt ist. Für die Notiz gelten die Regeln für den Text einer
-Nachricht: Ein Zeichen, das Text umdreht, oder ein Steuerzeichen ergibt `422`.
+muss). `PUT /status` setzt ihn und antwortet mit ihm, `DELETE /status` nimmt ihn zurück und antwortet mit `204`;
+beide senden `StatusChanged` auf den eigenen Kanal des Mitglieds und die Kanäle derer, die eine Unterhaltung mit ihm
+teilen. Ein Status ist kein Verzeichnis: Nur das Mitglied und wer eine Unterhaltung mit ihm teilt, sehen ihn, auf der
+Seite und in `statuses_for`; sonst erfährt niemand, dass einer gesetzt ist. Für die Notiz gelten die Regeln für den
+Text einer Nachricht: Ein Zeichen, das Text umdreht, oder ein Steuerzeichen ergibt `422`.
 
 ## Dateien und Sprachnachrichten
 
@@ -283,6 +289,9 @@ Eine Sprachnachricht ist eine Aufnahme, ohne Text. Mit einem `Transcriber`, `Cha
 gibt ein Queue-Job sie nach dem Senden an den Spracherkennungsdienst der Anwendung, behält den Text bei der Datei,
 macht ihn durchsuchbar und sendet `MessageTranscribed`; er versucht es fünfmal. Ohne einen haben Sprachnachrichten
 kein Transkript.
+
+Eine Seite, die aufnimmt, sagt, wie lang die Aufnahme ist, `duration_ms` neben `voice=1`, höchstens eine Stunde; eine
+Aufnahme, die ein Browser macht, sagt es nicht selbst. Der Anhang zeigt es als `duration_ms`, nichts, wenn es fehlte.
 
 ## Suche
 
@@ -336,12 +345,12 @@ configureEcho({
     wssPort: Number(import.meta.env.VITE_REVERB_PORT),
     forceTLS: import.meta.env.VITE_REVERB_SCHEME === 'https',
     enabledTransports: ['ws', 'wss'],
-    namespace: false,
 });
 socketId.resolveUsing(() => echo().socketId());
 ```
 
-`namespace: false` ist nötig: Die Ereignisse des Chats heißen wie ihre Rust-Typen, ohne PHP-Namespace. Eine Anwendung
+Die Seiten hören auf die Namen, unter denen der Server sendet, so wie sie sind, welchen Namespace die Anwendung Echo
+auch gibt. Eine Anwendung
 mit laravel-rust-security-headers erlaubt in ihrer Richtlinie die Adresse von Reverb,
 `.allow(Directive::ConnectSrc, Source::host("wss://reverb.example.com"))`, und das Mikrofon für Sprachnachrichten,
 `.permissions_policy(PermissionsPolicy::strict().allow(Feature::Microphone, Allow::SelfOrigin))`: Die strengen

@@ -70,6 +70,9 @@ laravel_rust_support::messages! {
     VOICE_NEEDS_ONE_RECORDING = "A voice message is one recording.";
     /// The error under `body` for a voice message with text.
     VOICE_HAS_NO_TEXT = "A voice message has no text.";
+    /// The error under `duration_ms` for a length of a message that isn't a voice message, or of one that lasts no
+    /// time or longer than an hour.
+    VOICE_DURATION_INVALID = "Only a voice message has a length, of at most an hour.";
     /// The error under `title` for a channel without a context and without a title.
     CHANNEL_NEEDS_TITLE = "Give the channel a title.";
     /// The error under `q` for a search without a word, longer than [`MAX_SEARCH_CHARS`](crate::MAX_SEARCH_CHARS)

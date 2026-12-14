@@ -216,6 +216,7 @@ pub(crate) struct AttachmentRow {
     media_type: String,
     size: i64,
     transcript: Option<String>,
+    duration_ms: Option<i32>,
     created_at: Timestamp,
 }
 
@@ -228,6 +229,7 @@ impl AttachmentRow {
             media_type: self.media_type,
             size: u64::try_from(self.size).unwrap_or_default(),
             transcript: self.transcript,
+            duration_ms: self.duration_ms.and_then(|ms| u32::try_from(ms).ok()),
             created_at: self.created_at,
             disk: self.disk,
             path: self.path,

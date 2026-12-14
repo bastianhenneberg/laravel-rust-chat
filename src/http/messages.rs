@@ -11,8 +11,8 @@ use laravel::validation::Sometimes;
 use super::shown::{Found, ShownMessage, ShownMessages, ShownThread};
 use super::{Actor, Profiled, conversation_seen_by, member_of, parsed};
 use crate::messages::{
-    FILE_TOO_LARGE, MENTION_EVERYONE_NOT_ALLOWED, TOO_MANY_FILES, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING,
-    VOICE_NOT_ALLOWED,
+    FILE_TOO_LARGE, MENTION_EVERYONE_NOT_ALLOWED, TOO_MANY_FILES, VOICE_DURATION_INVALID, VOICE_HAS_NO_TEXT,
+    VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
 };
 use crate::refused::{invalid, refused};
 use crate::rows::MessageRow;
@@ -72,6 +72,8 @@ pub(crate) struct NewMessageInput {
     files: Sometimes<Vec<UploadedFile>>,
     /// Whether the one file is a voice message.
     voice: Option<bool>,
+    /// How long the voice message plays, in milliseconds.
+    duration_ms: Option<u32>,
     /// The message it replies to in a thread.
     thread_root: Option<MessageId>,
     /// The author's own key for it, so that sending it again finds it.
@@ -110,6 +112,7 @@ pub(crate) struct Outgoing {
     pub(crate) body: Option<String>,
     pub(crate) files: Vec<UploadedFile>,
     pub(crate) is_voice: bool,
+    pub(crate) duration_ms: Option<u32>,
     pub(crate) thread_root: Option<MessageId>,
     pub(crate) client_ref: Option<String>,
 }
@@ -120,6 +123,7 @@ impl From<NewMessageInput> for Outgoing {
             body: input.body,
             files: input.files.present().cloned().unwrap_or_default(),
             is_voice: input.voice == Some(true),
+            duration_ms: input.duration_ms,
             thread_root: input.thread_root,
             client_ref: input.client_ref,
         }
@@ -144,6 +148,12 @@ pub(crate) async fn sent(id: ConversationId, actor: &impl Actor, outgoing: Outgo
             return Err(invalid("body", VOICE_HAS_NO_TEXT));
         }
     }
+    if outgoing
+        .duration_ms
+        .is_some_and(|ms| !is_voice || !(1..=MAX_VOICE_MS).contains(&ms))
+    {
+        return Err(invalid("duration_ms", VOICE_DURATION_INVALID));
+    }
     let body = outgoing
         .body
         .as_deref()
@@ -164,7 +174,10 @@ pub(crate) async fn sent(id: ConversationId, actor: &impl Actor, outgoing: Outgo
 
     let files = store_files(&uploaded, names, uploads.disk).await?;
     let mut message = match (is_voice, body) {
-        (true, _) => NewMessage::voice(files[0].clone()),
+        (true, _) => NewMessage::voice(match outgoing.duration_ms {
+            Some(ms) => files[0].clone().lasting(ms),
+            None => files[0].clone(),
+        }),
         (false, Some(body)) => NewMessage::text(body).with_attachments(files.clone()),
         (false, None) => NewMessage::files(files.clone()),
     };
@@ -412,6 +425,9 @@ pub(crate) async fn unread<U: ChatUser>(user: Authenticated<U>) -> laravel::Resu
 }
 
 /// How many people a search for whom to mention or add finds at most.
+/// The longest voice message, in milliseconds: an hour.
+const MAX_VOICE_MS: u32 = 60 * 60 * 1000;
+
 const PEOPLE_FOUND: usize = 20;
 
 /// Whom to find.

@@ -8,7 +8,7 @@ export function Button({
     ...props
 }: ComponentProps<'button'> & {
     variant?: 'default' | 'secondary' | 'outline' | 'destructive' | 'ghost' | 'link';
-    size?: 'default' | 'sm';
+    size?: 'default' | 'sm' | 'icon';
     asChild?: boolean;
 }) {
     return asChild ? children : <button {...props}>{children}</button>;

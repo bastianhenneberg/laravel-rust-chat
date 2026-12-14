@@ -42,6 +42,8 @@ export function History({
     const open = state.open;
     const [loading, setLoading] = useState(false);
     const scroller = useRef<HTMLDivElement>(null);
+    // Measured before a message arrives: a long one would put the bottom out of reach after it.
+    const atBottom = useRef(true);
     const read = useRef(opened.membership.last_read_message_id ?? 0);
     const id = opened.conversation.id;
     const counterpart =
@@ -60,22 +62,27 @@ export function History({
 
     useEffect(() => {
         api.pins(id)
-            .then((pins) => dispatch({ type: 'pins', ids: pins.map((pin) => pin.id) }))
-            .catch(() => dispatch({ type: 'pins', ids: [] }));
+            .then((pins) => dispatch({ type: 'pins', conversation: id, ids: pins.map((pin) => pin.id) }))
+            .catch(() => dispatch({ type: 'pins', conversation: id, ids: [] }));
     }, [id]);
 
     useEffect(() => {
-        if (last > read.current && document.visibilityState === 'visible') {
-            read.current = last;
-            api.read(id, last)
-                .then(() => dispatch({ type: 'read', conversation: id }))
-                .catch(() => undefined);
+        function readUpToLast() {
+            if (last > read.current && document.visibilityState === 'visible') {
+                read.current = last;
+                api.read(id, last)
+                    .then(() => dispatch({ type: 'read', conversation: id }))
+                    .catch(() => undefined);
+            }
         }
+        readUpToLast();
+        document.addEventListener('visibilitychange', readUpToLast);
+        return () => document.removeEventListener('visibilitychange', readUpToLast);
     }, [last]);
 
     useLayoutEffect(() => {
         const list = scroller.current;
-        if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 200) {
+        if (list && atBottom.current) {
             list.scrollTop = list.scrollHeight;
         }
     }, [last]);
@@ -95,7 +102,7 @@ export function History({
         setLoading(true);
         try {
             const page = await api.older(id, first.id);
-            dispatch({ type: 'older', messages: page.messages, hasMore: page.has_more });
+            dispatch({ type: 'older', conversation: id, messages: page.messages, hasMore: page.has_more });
         } catch (error) {
             toast('error', 'chat.toasts.refused', {
                 reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
@@ -144,7 +151,14 @@ export function History({
                     {open?.pins && open.pins.length > 0 ? ` (${open.pins.length})` : ''}
                 </Button>
             </header>
-            <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-2">
+            <div
+                ref={scroller}
+                className="min-h-0 flex-1 overflow-y-auto p-2"
+                onScroll={(event) => {
+                    const list = event.currentTarget;
+                    atBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 200;
+                }}
+            >
                 {open?.hasMore && (
                     <div className="flex justify-center p-2">
                         <Button

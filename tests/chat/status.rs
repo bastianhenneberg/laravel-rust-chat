@@ -5,11 +5,12 @@ use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, ChatUser, Status, StatusChanged, StatusNote, open_direct, set_status, statuses_for,
+    Availability, ChatUser, Status, StatusChanged, StatusNote, open_direct, remove_member, set_status, statuses_for,
 };
 use serde_json::json;
 
 use crate::common::count;
+use crate::routes::group_with;
 use crate::web::{self, User, send};
 
 #[laravel::test(app = web::create_app)]
@@ -98,6 +99,21 @@ async fn only_who_shares_a_conversation_sees_a_status(_app: Application) -> lara
     assert_eq!(seen_by_grace.get(&ada.member()), Some(&busy));
     assert!(seen_by_stranger.is_empty(), "{seen_by_stranger:?}");
     assert_eq!(seen_by_ada.get(&ada.member()), Some(&busy));
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn who_left_the_only_conversation_they_shared_sees_the_status_no_more(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let (group, _) = group_with(&ada, &[&grace]).await?;
+    set_status(ada.member(), Status::new(Availability::Busy)).await?;
+    assert_eq!(statuses_for(grace.member(), &[ada.member()]).await?.len(), 1);
+
+    remove_member(group, grace.member(), grace.member()).await?;
+
+    assert!(statuses_for(grace.member(), &[ada.member()]).await?.is_empty());
     Ok(())
 }
 

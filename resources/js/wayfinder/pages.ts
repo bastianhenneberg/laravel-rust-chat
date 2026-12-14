@@ -36,6 +36,10 @@ size: number,
  */
 transcript: string | null, 
 /**
+ * How long a voice message plays, in milliseconds, as the page that recorded it measured.
+ */
+duration_ms: number | null, 
+/**
  * When it was sent.
  */
 created_at: string, };

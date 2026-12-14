@@ -1,0 +1,54 @@
+import { type SVGProps } from 'react';
+
+// The few symbols of the chat's buttons, drawn here so the pages need no icon package: each is decorative, the button
+// it sits in carries the words.
+
+function Icon(props: SVGProps<SVGSVGElement>) {
+    return (
+        <svg
+            aria-hidden
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="size-4"
+            {...props}
+        />
+    );
+}
+
+export function PaperclipIcon() {
+    return (
+        <Icon>
+            <path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />
+        </Icon>
+    );
+}
+
+export function MicrophoneIcon() {
+    return (
+        <Icon>
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4" />
+        </Icon>
+    );
+}
+
+export function PlayIcon() {
+    return (
+        <Icon fill="currentColor">
+            <path d="M7 4v16l13-8z" />
+        </Icon>
+    );
+}
+
+export function PauseIcon() {
+    return (
+        <Icon fill="currentColor">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
+        </Icon>
+    );
+}

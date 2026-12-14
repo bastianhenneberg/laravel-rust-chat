@@ -13,6 +13,7 @@ use std::fmt;
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::body::Redacted;
 use crate::{
@@ -260,9 +261,6 @@ macro_rules! heard_by_their_recipients {
 }
 
 heard_by_their_recipients!(
-    MessageSent,
-    MessageEdited,
-    MessageAppended,
     MessageDeleted,
     MessageTranscribed,
     Typing,
@@ -271,6 +269,68 @@ heard_by_their_recipients!(
     MembersChanged,
     StatusChanged
 );
+
+/// The most a message's broadcast holds with its text.
+///
+/// Reverb takes 10 000 bytes in one call by default, the names of up to 100 channels among them, and Pusher as much in
+/// one event; a message's text alone may be longer. Above this the broadcast leaves the text out and says
+/// `"abridged": true`, and a page that hears it reads the message from the routes. Listeners get the whole event
+/// either way.
+pub const BROADCAST_TEXT_BYTES: usize = 4_000;
+
+/// The events that carry a message's text: heard by their recipients, without the text when it is too long.
+macro_rules! heard_abridged_when_long {
+    ($($event:ty => $payload:expr),*) => {
+        $(
+            impl Broadcast for $event {
+                fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+                    self.recipients.iter().map(|member| member_channel(*member)).collect()
+                }
+
+                fn broadcast_with(&self) -> laravel::Result<Value> {
+                    let payload: fn(&$event) -> Value = $payload;
+                    Ok(abridged_when_long(payload(self)))
+                }
+            }
+        )*
+    };
+}
+
+heard_abridged_when_long!(
+    MessageSent => |sent| json!({
+        "conversation_id": sent.conversation_id,
+        "message": sent.message,
+        "document": sent.document,
+    }),
+    MessageEdited => |edited| json!({
+        "conversation_id": edited.conversation_id,
+        "message": edited.message,
+        "document": edited.document,
+    }),
+    MessageAppended => |appended| json!({
+        "conversation_id": appended.conversation_id,
+        "message_id": appended.message_id,
+        "body": appended.body,
+        "document": appended.document,
+    })
+);
+
+/// `payload` as it is, or without the text, its document and the message's body, when it is longer than
+/// [`BROADCAST_TEXT_BYTES`].
+fn abridged_when_long(mut payload: Value) -> Value {
+    if payload.to_string().len() <= BROADCAST_TEXT_BYTES {
+        return payload;
+    }
+    if let Some(message) = payload.get_mut("message") {
+        message["body"] = Value::Null;
+    }
+    if payload.get("body").is_some() {
+        payload["body"] = Value::Null;
+    }
+    payload["document"] = Value::Null;
+    payload["abridged"] = Value::Bool(true);
+    payload
+}
 
 /// A member's own channel, such as `chat.members.person.12`.
 pub(crate) fn member_channel(member: Member) -> laravel::Result<Channel> {

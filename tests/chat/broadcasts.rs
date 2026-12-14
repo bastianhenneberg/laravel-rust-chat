@@ -3,8 +3,9 @@
 use laravel::broadcast;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Emoji, MembersChanged, MessageDeleted, MessageEdited, MessageSent, PinChanged, ReactionChanged, ReadUpTo,
-    add_members, delete, edit, mark_read, open_direct, pin, react, remove_member, unpin,
+    BROADCAST_TEXT_BYTES, Emoji, MAX_BODY_CHARS, MembersChanged, MessageAppended, MessageDeleted, MessageEdited,
+    MessageSent, PinChanged, ReactionChanged, ReadUpTo, add_members, append, delete, edit, mark_read, open_direct, pin,
+    react, remove_member, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
@@ -34,6 +35,39 @@ async fn a_message_goes_to_the_own_channel_of_each_member(_app: Application) -> 
     });
     broadcasts.assert_broadcasted_where::<MessageDeleted>(|event| {
         event.channels == both && event.payload["message_id"] == sent.id.get() && event.payload.get("body").is_none()
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_long_text_stays_out_of_the_broadcast_and_the_page_reads_it(_app: Application) -> laravel::Result<()> {
+    let direct = open_direct(ADA, GRACE).await?;
+    let broadcasts = broadcast::fake();
+    let longest = "ü".repeat(MAX_BODY_CHARS);
+
+    let sent = said(direct.id, ADA, &longest).await?;
+    edit(sent.id, ADA, body(&"ö".repeat(MAX_BODY_CHARS))).await?;
+    let short = said(direct.id, ADA, "Short").await?;
+    append(short.id, ADA, &"ä".repeat(3_000)).await?;
+
+    let abridged = |payload: &serde_json::Value| {
+        payload["abridged"] == true
+            && payload["document"].is_null()
+            && payload.to_string().len() <= BROADCAST_TEXT_BYTES
+    };
+    broadcasts.assert_broadcasted_where::<MessageSent>(|event| {
+        abridged(&event.payload)
+            && event.payload["message"]["body"].is_null()
+            && event.payload["message"]["id"] == sent.id.get()
+    });
+    broadcasts.assert_broadcasted_where::<MessageEdited>(|event| {
+        abridged(&event.payload) && event.payload["message"]["body"].is_null()
+    });
+    broadcasts.assert_broadcasted_where::<MessageAppended>(|event| {
+        abridged(&event.payload) && event.payload["body"].is_null() && event.payload["message_id"] == short.id.get()
+    });
+    broadcasts.assert_broadcasted_where::<MessageSent>(|event| {
+        event.payload["message"]["body"] == "Short" && event.payload.get("abridged").is_none()
     });
     Ok(())
 }

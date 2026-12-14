@@ -155,5 +155,6 @@ export function show(locale: string, props: Partial<Props> = {}) {
         base: '/chat',
         ...props,
     };
-    return render(<Index {...all} />);
+    const page = render(<Index {...all} />);
+    return { ...page, visit: (more: Partial<Props>) => page.rerender(<Index {...all} {...more} />) };
 }

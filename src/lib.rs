@@ -90,8 +90,8 @@ pub use draft::Draft;
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
-    Change, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed,
-    PinChanged, ReactionChanged, ReadUpTo, StatusChanged, Typing,
+    BROADCAST_TEXT_BYTES, Change, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent,
+    MessageTranscribed, PinChanged, ReactionChanged, ReadUpTo, StatusChanged, Typing,
 };
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,

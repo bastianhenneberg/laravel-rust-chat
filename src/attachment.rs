@@ -60,6 +60,8 @@ pub struct Attachment {
     pub size: u64,
     /// What a voice message says, once it was transcribed.
     pub transcript: Option<String>,
+    /// How long a voice message plays, in milliseconds, as the page that recorded it measured.
+    pub duration_ms: Option<u32>,
     /// When it was sent.
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub created_at: Timestamp,
@@ -154,6 +156,7 @@ pub struct NewAttachment {
     pub(crate) name: FileName,
     pub(crate) media_type: String,
     pub(crate) size: u64,
+    pub(crate) duration_ms: Option<u32>,
 }
 
 impl NewAttachment {
@@ -166,7 +169,14 @@ impl NewAttachment {
             name,
             media_type: media_type.to_owned(),
             size,
+            duration_ms: None,
         }
+    }
+
+    /// The recording, which plays for `milliseconds`.
+    pub const fn lasting(mut self, milliseconds: u32) -> Self {
+        self.duration_ms = Some(milliseconds);
+        self
     }
 }
 
@@ -287,6 +297,7 @@ mod tests {
             message_id: MessageId::new(2),
             name: FileName::parse("voice.webm")?,
             media_type: "video/webm".to_owned(),
+            duration_ms: None,
             size: 3,
             transcript: Some("Die Rechnungen sind bezahlt".to_owned()),
             created_at: Timestamp::UNIX_EPOCH,

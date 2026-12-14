@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 
 import { useTranslation } from './i18n';
+import { clock } from './player';
 
 /** A recording ends by itself after this long, so a forgotten one doesn't grow without end. */
 const LONGEST_MS = 5 * 60_000;
@@ -17,7 +18,7 @@ export default function VoiceRecorder({
     onCancel,
 }: {
     sending: boolean;
-    onSend: (recording: Blob, type: string) => void;
+    onSend: (recording: Blob, type: string, durationMs: number) => void;
     onCancel: () => void;
 }) {
     const { t } = useTranslation();
@@ -43,9 +44,11 @@ export default function VoiceRecorder({
                 started.onstop = () => {
                     granted.getTracks().forEach((track) => track.stop());
                     if (sendWhenStopped.current) {
-                        onSend(new Blob(chunks.current, { type: started.mimeType }), started.mimeType);
+                        const lasted = Math.min(LONGEST_MS, Math.max(1, Math.round(performance.now() - startedAt)));
+                        onSend(new Blob(chunks.current, { type: started.mimeType }), started.mimeType, lasted);
                     }
                 };
+                const startedAt = performance.now();
                 started.start();
                 recorder.current = started;
             })
@@ -83,14 +86,11 @@ export default function VoiceRecorder({
         );
     }
 
-    const minutes = Math.floor(seconds / 60);
-    const clock = `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
-
     return (
         <div className="flex flex-wrap items-center justify-end gap-2">
             <span role="status" className="flex items-center gap-2 text-sm">
                 <span aria-hidden className="size-2.5 animate-pulse rounded-full bg-red-500" />
-                {t('chat.voice.recording', { time: clock })}
+                {t('chat.voice.recording', { time: clock(seconds * 1000) })}
             </span>
             <Button type="button" variant="outline" onClick={onCancel}>
                 {t('chat.cancel')}

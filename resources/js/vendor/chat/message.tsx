@@ -24,6 +24,7 @@ import { MessageDocument } from './document';
 import { errorText, useTranslation } from './i18n';
 import { MemberAvatar, useNames } from './people';
 import { useChat } from './state';
+import { VoicePlayer } from './player';
 
 /** The emoji a member reacts with in one click; any other they type. */
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '✅'];
@@ -47,7 +48,7 @@ function Attachment({ attachment, voice }: { attachment: ChatAttachment; voice: 
     if (voice) {
         return (
             <figure className="grid gap-1">
-                <audio controls preload="none" src={url} aria-label={t('chat.voice.message')} className="w-full" />
+                <VoicePlayer src={url} durationMs={attachment.duration_ms} />
                 <figcaption className="text-sm text-muted-foreground">
                     {attachment.transcript ? <bdi>{attachment.transcript}</bdi> : t('chat.voice.no_transcript')}
                 </figcaption>

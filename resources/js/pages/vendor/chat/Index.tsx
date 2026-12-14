@@ -9,17 +9,30 @@ import { type PageProps } from '@/wayfinder/pages';
 import { Api, chatApi, memberKey, sameMember } from '../../../vendor/chat/api';
 import { PageHeader } from '../../../vendor/chat/frame';
 import { History } from '../../../vendor/chat/history';
-import { useTranslation } from '../../../vendor/chat/i18n';
+import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
 import { ConversationList } from '../../../vendor/chat/list';
 import { type Panel, SidePanel } from '../../../vendor/chat/panels';
-import { useChatEvents, useOnline } from '../../../vendor/chat/realtime';
+import { useChatEvents, useOnline, useReconnected } from '../../../vendor/chat/realtime';
 import { StartConversation } from '../../../vendor/chat/start';
-import { type ChatEvent, byKey, opening, reduce, Store } from '../../../vendor/chat/state';
+import {
+    type ChatEvent,
+    byKey,
+    completed,
+    isAbridged,
+    nextStatusEnd,
+    opening,
+    reduce,
+    Store,
+} from '../../../vendor/chat/state';
 import { StatusSetting } from '../../../vendor/chat/status';
+
+/** The longest a page waits at once for a status to end; a timer of the browser runs out after about 24 days. */
+const A_DAY_MS = 86_400_000;
 
 export default function Index({ me, conversations, people, statuses, opened, base }: PageProps<'vendor/chat/Index'>) {
     const { t } = useTranslation();
     const api = useMemo(() => chatApi(base), [base]);
+    const refused = useRefusalToast();
     const [state, dispatch] = useReducer(reduce, null, () => ({
         me: me.member,
         rows: conversations,
@@ -36,6 +49,17 @@ export default function Index({ me, conversations, people, statuses, opened, bas
     useEffect(() => dispatch({ type: 'profiles', profiles: people }), [people]);
     useEffect(() => dispatch({ type: 'statuses', statuses }), [statuses]);
     useEffect(() => {
+        const end = nextStatusEnd(state.statuses);
+        if (end === null) {
+            return;
+        }
+        const ending = window.setTimeout(
+            () => dispatch({ type: 'statuses ended', now: Date.now() }),
+            Math.min(Math.max(0, end - Date.now()), A_DAY_MS),
+        );
+        return () => window.clearTimeout(ending);
+    }, [state.statuses]);
+    useEffect(() => {
         dispatch({ type: 'opened', opened });
         if (opened) {
             dispatch({ type: 'profiles', profiles: opened.profiles });
@@ -44,6 +68,16 @@ export default function Index({ me, conversations, people, statuses, opened, bas
     }, [opened]);
 
     function heard(event: ChatEvent) {
+        if (isAbridged(event)) {
+            completed(api, state, event)
+                .then((whole) => whole && apply(whole))
+                .catch(refused);
+        } else {
+            apply(event);
+        }
+    }
+
+    function apply(event: ChatEvent) {
         dispatch({ type: 'event', event, now: Date.now() });
         switch (event.name) {
             case 'MessageSent': {
@@ -51,7 +85,9 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                 if (!state.rows.some((row) => row.conversation.id === conversation_id)) {
                     router.reload({ only: ['conversations', 'people', 'statuses'] });
                 } else if (message.author && !state.people[memberKey(message.author)]) {
-                    void api.shown(conversation_id).then(({ profiles }) => dispatch({ type: 'profiles', profiles }));
+                    api.shown(conversation_id)
+                        .then(({ profiles }) => dispatch({ type: 'profiles', profiles }))
+                        .catch(refused);
                 }
                 break;
             }
@@ -70,6 +106,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
     }
 
     useChatEvents(me.member, heard);
+    useReconnected(() => router.reload({ only: ['conversations', 'people', 'statuses', 'opened'] }));
 
     const store = useMemo(() => ({ state, dispatch, abilities: me.abilities }), [state, me.abilities]);
 
@@ -125,7 +162,12 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                         </div>
                         <div className={`min-h-0 flex-col ${state.open ? 'flex' : 'hidden md:flex'}`}>
                             {opened && state.open ? (
-                                <History opened={opened} online={online} onPanel={setPanel} />
+                                <History
+                                    key={opened.conversation.id}
+                                    opened={opened}
+                                    online={online}
+                                    onPanel={setPanel}
+                                />
                             ) : (
                                 <Empty>
                                     <EmptyHeader>

@@ -1,6 +1,6 @@
 import { usePage } from '@inertiajs/react';
 
-import { ChatRefusal } from './api';
+import { ChatRefusal, toast } from './api';
 import { toasts } from './toasts';
 
 type Translations = { [key: string]: string | Translations };
@@ -37,7 +37,8 @@ const en = {
     'chat.history.empty': 'No messages yet',
     'chat.history.empty_description': 'Write the first message to :name.',
     'chat.composer.label': 'Message',
-    'chat.composer.placeholder': 'Write a message… (Shift+Enter for a new line)',
+    'chat.composer.placeholder': 'Write a message…',
+    'chat.composer.hint': 'Enter sends, Shift+Enter starts a new line.',
     'chat.composer.send': 'Send',
     'chat.composer.attach': 'Attach files',
     'chat.composer.files': 'Files to send',
@@ -56,6 +57,7 @@ const en = {
     'chat.message.pin': 'Pin',
     'chat.message.unpin': 'Unpin',
     'chat.message.bookmark': 'Bookmark',
+    'chat.message.unbookmark': 'Remove bookmark',
     'chat.reactions.label': 'Reactions',
     'chat.reactions.add': 'React with :emoji',
     'chat.reactions.toggle': ':emoji, :count',
@@ -96,17 +98,21 @@ const en = {
     'chat.status.do_not_disturb': 'Do not disturb',
     'chat.status.offline': 'Offline',
     'chat.status.note': 'Note',
-    'chat.status.ends': 'Clear after',
-    'chat.status.end.never': 'Don’t clear',
-    'chat.status.end.hour': 'One hour',
-    'chat.status.end.four_hours': 'Four hours',
-    'chat.status.end.today': 'Today',
+    'chat.status.ends': 'Clear',
+    'chat.status.end.never': 'Never',
+    'chat.status.end.hour': 'In an hour',
+    'chat.status.end.four_hours': 'In four hours',
+    'chat.status.end.midnight': 'At midnight',
     'chat.status.save': 'Set the status',
     'chat.status.clear': 'Clear the status',
     'chat.voice.record': 'Record a voice message',
     'chat.voice.recording': 'Recording :time',
     'chat.voice.send': 'Send the recording',
     'chat.voice.message': 'Voice message',
+    'chat.voice.play': 'Play',
+    'chat.voice.pause': 'Pause',
+    'chat.voice.played': 'Played',
+    'chat.voice.unplayable': 'This browser can’t play the voice message.',
     'chat.voice.no_transcript': 'No transcript yet.',
     'chat.voice.no_microphone': 'The browser may not use the microphone.',
     'chat.errors.network': 'The chat can’t be reached. Check the connection and try again.',
@@ -142,6 +148,7 @@ const en = {
     'chat.errors.nothing_to_send': 'Write a message or attach a file.',
     'chat.errors.voice_needs_one_recording': 'A voice message is one recording.',
     'chat.errors.voice_has_no_text': 'A voice message has no text.',
+    'chat.errors.voice_duration_invalid': 'Only a voice message has a length, of at most an hour.',
     'chat.errors.search_invalid': 'Search for a word, in at most 200 characters, without control characters.',
     'chat.errors.mention_everyone_not_allowed': 'You can’t mention everyone in a conversation.',
     'chat.errors.voice_not_allowed': 'You can’t send voice messages.',
@@ -187,7 +194,8 @@ const de: Record<MessageKey, string> = {
     'chat.history.empty': 'Noch keine Nachrichten',
     'chat.history.empty_description': 'Schreib die erste Nachricht an :name.',
     'chat.composer.label': 'Nachricht',
-    'chat.composer.placeholder': 'Nachricht schreiben … (Umschalt+Enter für eine neue Zeile)',
+    'chat.composer.placeholder': 'Nachricht schreiben …',
+    'chat.composer.hint': 'Enter sendet, Umschalt+Enter beginnt eine neue Zeile.',
     'chat.composer.send': 'Senden',
     'chat.composer.attach': 'Dateien anhängen',
     'chat.composer.files': 'Zu sendende Dateien',
@@ -207,6 +215,7 @@ const de: Record<MessageKey, string> = {
     'chat.message.pin': 'Anheften',
     'chat.message.unpin': 'Lösen',
     'chat.message.bookmark': 'Merken',
+    'chat.message.unbookmark': 'Lesezeichen entfernen',
     'chat.reactions.label': 'Reaktionen',
     'chat.reactions.add': 'Mit :emoji reagieren',
     'chat.reactions.toggle': ':emoji, :count',
@@ -247,17 +256,21 @@ const de: Record<MessageKey, string> = {
     'chat.status.do_not_disturb': 'Nicht stören',
     'chat.status.offline': 'Offline',
     'chat.status.note': 'Notiz',
-    'chat.status.ends': 'Zurücksetzen nach',
-    'chat.status.end.never': 'Nicht zurücksetzen',
-    'chat.status.end.hour': 'Einer Stunde',
-    'chat.status.end.four_hours': 'Vier Stunden',
-    'chat.status.end.today': 'Heute',
+    'chat.status.ends': 'Zurücksetzen',
+    'chat.status.end.never': 'Nie',
+    'chat.status.end.hour': 'Nach einer Stunde',
+    'chat.status.end.four_hours': 'Nach vier Stunden',
+    'chat.status.end.midnight': 'Um Mitternacht',
     'chat.status.save': 'Status setzen',
     'chat.status.clear': 'Status zurücksetzen',
     'chat.voice.record': 'Sprachnachricht aufnehmen',
     'chat.voice.recording': 'Aufnahme :time',
     'chat.voice.send': 'Aufnahme senden',
     'chat.voice.message': 'Sprachnachricht',
+    'chat.voice.play': 'Abspielen',
+    'chat.voice.pause': 'Anhalten',
+    'chat.voice.played': 'Abgespielt',
+    'chat.voice.unplayable': 'Dieser Browser kann die Sprachnachricht nicht abspielen.',
     'chat.voice.no_transcript': 'Noch keine Abschrift.',
     'chat.voice.no_microphone': 'Der Browser darf das Mikrofon nicht verwenden.',
     'chat.errors.network': 'Der Chat ist nicht erreichbar. Prüf die Verbindung und versuch es noch einmal.',
@@ -294,6 +307,7 @@ const de: Record<MessageKey, string> = {
     'chat.errors.nothing_to_send': 'Schreib eine Nachricht oder häng eine Datei an.',
     'chat.errors.voice_needs_one_recording': 'Eine Sprachnachricht ist eine Aufnahme.',
     'chat.errors.voice_has_no_text': 'Eine Sprachnachricht hat keinen Text.',
+    'chat.errors.voice_duration_invalid': 'Nur eine Sprachnachricht hat eine Länge, von höchstens einer Stunde.',
     'chat.errors.search_invalid': 'Such nach einem Wort, mit höchstens 200 Zeichen und ohne Steuerzeichen.',
     'chat.errors.mention_everyone_not_allowed': 'Du darfst nicht alle in einer Unterhaltung erwähnen.',
     'chat.errors.voice_not_allowed': 'Du darfst keine Sprachnachrichten senden.',
@@ -376,4 +390,13 @@ export function errorText(t: Translate, reason: ChatRefusal | string): string {
         default:
             return t('chat.errors.unknown');
     }
+}
+
+/** Says in a toast why a request of the page failed, as every failure of the chat's is told. */
+export function useRefusalToast() {
+    const { t } = useTranslation();
+    return (error: unknown) =>
+        toast('error', 'chat.toasts.refused', {
+            reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
+        });
 }

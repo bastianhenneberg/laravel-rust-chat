@@ -17,7 +17,7 @@ import {
     type ChatConversationKind,
 } from '@/wayfinder/pages';
 
-import { memberKey, sameMember } from './api';
+import { type ChatApi, memberKey, sameMember } from './api';
 import { type ChatShownThread } from './answers';
 
 // What the page holds of the chat, and how each change it hears of, on the reader's own channel or in the answer to
@@ -26,9 +26,15 @@ import { type ChatShownThread } from './answers';
 
 /** The events of the reader's own channel, by the name the server broadcasts them with. */
 export interface ChatEvents {
-    MessageSent: { conversation_id: number; message: ChatMessage; document: ChatDocument | null };
-    MessageEdited: { conversation_id: number; message: ChatMessage; document: ChatDocument | null };
-    MessageAppended: { conversation_id: number; message_id: number; body: string; document: ChatDocument };
+    MessageSent: { conversation_id: number; message: ChatMessage; document: ChatDocument | null; abridged?: true };
+    MessageEdited: { conversation_id: number; message: ChatMessage; document: ChatDocument | null; abridged?: true };
+    MessageAppended: {
+        conversation_id: number;
+        message_id: number;
+        body: string;
+        document: ChatDocument;
+        abridged?: true;
+    };
     MessageDeleted: { conversation_id: number; message_id: number; deleted_by: ChatMember; by_moderator: boolean };
     MessageTranscribed: { conversation_id: number; message_id: number; attachment_id: number; transcript: string };
     ReactionChanged: {
@@ -87,13 +93,14 @@ export type Action =
     | { type: 'event'; event: ChatEvent; now: number }
     | { type: 'sent'; message: ChatShownMessage }
     | { type: 'changed'; message: ChatShownMessage }
-    | { type: 'older'; messages: ChatShownMessage[]; hasMore: boolean }
+    | { type: 'older'; conversation: number; messages: ChatShownMessage[]; hasMore: boolean }
     | { type: 'thread'; thread: ChatShownThread | null }
-    | { type: 'earlier replies'; replies: ChatShownMessages }
-    | { type: 'pins'; ids: number[] }
+    | { type: 'earlier replies'; root: number; replies: ChatShownMessages }
+    | { type: 'pins'; conversation: number; ids: number[] }
     | { type: 'profiles'; profiles: ChatProfiled[] }
     | { type: 'rows'; rows: ChatRow[] }
     | { type: 'statuses'; statuses: ChatStatused[] }
+    | { type: 'statuses ended'; now: number }
     | { type: 'opened'; opened: ChatOpened | null }
     | { type: 'read'; conversation: number }
     | { type: 'draft'; conversation: number; draft: string | null }
@@ -161,11 +168,57 @@ function deleted(message: ChatShownMessage, now: number): ChatShownMessage {
     };
 }
 
-function known(state: ChatState, id: number): boolean {
-    return Boolean(
-        state.open?.messages.some((message) => message.id === id) ||
-        state.thread?.replies.messages.some((message) => message.id === id),
+function shownOn(state: ChatState, id: number): ChatShownMessage | undefined {
+    return (
+        state.open?.messages.find((message) => message.id === id) ??
+        (state.thread?.root.id === id ? state.thread.root : undefined) ??
+        state.thread?.replies.messages.find((message) => message.id === id)
     );
+}
+
+function known(state: ChatState, id: number): boolean {
+    return shownOn(state, id) !== undefined;
+}
+
+/** Whether a status's time ran out: it ends by itself, and no event says so. */
+function hasEnded(status: ChatStatused, now: number): boolean {
+    return status.until !== null && Date.parse(status.until) <= now;
+}
+
+/** When the next of `statuses` ends by itself, if one does. */
+export function nextStatusEnd(statuses: Record<string, ChatStatused>): number | null {
+    const ends = Object.values(statuses).flatMap((status) => (status.until ? [Date.parse(status.until)] : []));
+    return ends.length > 0 ? Math.min(...ends) : null;
+}
+
+type Abridged = Extract<ChatEvent, { name: 'MessageSent' | 'MessageEdited' | 'MessageAppended' }>;
+
+/** Whether the broadcast left the message's text out, as it does for a long one. */
+export function isAbridged(event: ChatEvent): event is Abridged {
+    return 'abridged' in event.payload && event.payload.abridged === true;
+}
+
+/**
+ * The event as if its broadcast had held the message's whole text, which the page reads from the routes. Nothing for
+ * text added to a message the page doesn't show.
+ */
+export async function completed(api: ChatApi, state: ChatState, event: Abridged): Promise<ChatEvent | null> {
+    const conversation = event.payload.conversation_id;
+    const id = 'message' in event.payload ? event.payload.message.id : event.payload.message_id;
+    const root = 'message' in event.payload ? event.payload.message.thread_root_id : shownOn(state, id)?.thread_root_id;
+    if (root === undefined) {
+        return null;
+    }
+    const thread = root === null ? null : await api.thread(root);
+    const read = thread ? [thread.root, ...thread.replies.messages] : (await api.after(conversation, id - 1)).messages;
+    const message = read.find((candidate) => candidate.id === id);
+    if (message?.body == null || message.document === null) {
+        return null;
+    }
+    const { document, ...stored } = message;
+    return event.name === 'MessageAppended'
+        ? { name: event.name, payload: { conversation_id: conversation, message_id: id, body: message.body, document } }
+        : { name: event.name, payload: { conversation_id: conversation, message: stored, document } };
 }
 
 /** A message that arrived: in the open conversation or thread, and as the newest message of its conversation. */
@@ -220,7 +273,7 @@ export function reduce(state: ChatState, action: Action): ChatState {
         case 'changed':
             return each(state, action.message.id, () => action.message);
         case 'older':
-            return state.open
+            return state.open?.id === action.conversation
                 ? {
                       ...state,
                       open: {
@@ -233,7 +286,7 @@ export function reduce(state: ChatState, action: Action): ChatState {
         case 'thread':
             return { ...state, thread: action.thread };
         case 'earlier replies':
-            return state.thread
+            return state.thread?.root.id === action.root
                 ? {
                       ...state,
                       thread: {
@@ -246,13 +299,22 @@ export function reduce(state: ChatState, action: Action): ChatState {
                   }
                 : state;
         case 'pins':
-            return state.open ? { ...state, open: { ...state.open, pins: action.ids } } : state;
+            return state.open?.id === action.conversation
+                ? { ...state, open: { ...state.open, pins: action.ids } }
+                : state;
         case 'profiles':
             return { ...state, people: { ...state.people, ...byKey(action.profiles) } };
         case 'rows':
             return { ...state, rows: action.rows };
         case 'statuses':
             return { ...state, statuses: byKey(action.statuses) };
+        case 'statuses ended':
+            return {
+                ...state,
+                statuses: Object.fromEntries(
+                    Object.entries(state.statuses).filter(([, status]) => !hasEnded(status, action.now)),
+                ),
+            };
         case 'opened':
             // The page's first render already holds what it opened; only a visit brings another.
             return state.open?.messages === action.opened?.messages.messages

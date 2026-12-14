@@ -6,8 +6,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { type ChatShownMessage } from '@/wayfinder/pages';
 
 import { ChatRefusal, toast, useApi } from './api';
-import { errorText, useTranslation } from './i18n';
+import { errorText, useRefusalToast, useTranslation } from './i18n';
 import { useChat } from './state';
+import { MicrophoneIcon, PaperclipIcon } from './icons';
 
 // The recorder loads only when someone records: most messages are typed.
 const VoiceRecorder = lazy(() => import('./voice'));
@@ -15,9 +16,11 @@ const VoiceRecorder = lazy(() => import('./voice'));
 const DRAFT_PAUSE_MS = 800;
 const TYPING_EVERY_MS = 4000;
 
-/** A key of the message, so sending it again after a lost answer doesn't send it twice. */
-function clientRef(): string {
-    return `web:${crypto.randomUUID()}`;
+/** What is about to be sent: sent again unchanged after a lost answer, it keeps its key and is sent once. */
+interface Unsent {
+    text: string;
+    files: File[];
+    ref: string;
 }
 
 /**
@@ -38,6 +41,7 @@ export function Composer({
     const { t } = useTranslation();
     const api = useApi();
     const { dispatch, abilities } = useChat();
+    const refused = useRefusalToast();
     const [text, setText] = useState(draft ?? '');
     const [files, setFiles] = useState<File[]>([]);
     const [error, setError] = useState<string | null>(null);
@@ -46,6 +50,9 @@ export function Composer({
     const saved = useRef(draft ?? '');
     const pending = useRef<string | null>(null);
     const inFlight = useRef(false);
+    const written = useRef(text);
+    const unsent = useRef<Unsent | null>(null);
+    const keeping = useRef<Promise<unknown>>(Promise.resolve());
     const lastTyping = useRef(0);
     const keepsDraft = threadRoot === null;
     const fileInput = useRef<HTMLInputElement>(null);
@@ -57,10 +64,11 @@ export function Composer({
         saved.current = value;
         const kept = value.trim() === '' ? null : value;
         dispatch({ type: 'draft', conversation, draft: kept });
-        api.draft(conversation, kept).catch((refusal: unknown) => {
-            if (refusal instanceof ChatRefusal) {
+        keeping.current = api.draft(conversation, kept).catch((refusal: unknown) => {
+            if (refusal instanceof ChatRefusal && refusal.status === 422) {
                 setError(errorText(t, refusal));
             }
+            refused(refusal);
         });
     }
 
@@ -83,6 +91,7 @@ export function Composer({
     );
 
     function typed(value: string) {
+        written.current = value;
         setText(value);
         setError(null);
         const now = Date.now();
@@ -92,19 +101,19 @@ export function Composer({
         }
     }
 
-    async function send(data: FormData | Record<string, unknown>) {
+    async function send(data: FormData | Record<string, unknown>, written: Unsent | null) {
         setSending(true);
         inFlight.current = true;
         try {
+            // A draft still on its way would otherwise arrive after the message, and stand again as the draft.
+            await keeping.current;
             const message = await api.send(conversation, data);
+            inFlight.current = false;
             onSent(message);
-            setText('');
-            setFiles([]);
             setError(null);
-            pending.current = '';
-            saved.current = '';
-            if (keepsDraft) {
-                dispatch({ type: 'draft', conversation, draft: null });
+            if (written !== null) {
+                unsent.current = null;
+                sentWritten(written);
             }
             return true;
         } catch (refusal) {
@@ -118,13 +127,34 @@ export function Composer({
         }
     }
 
+    /** Takes what was sent out of the field and the files, and keeps what was written meanwhile as the draft. */
+    function sentWritten(sent: Unsent) {
+        setFiles((attached) => attached.filter((file) => !sent.files.includes(file)));
+        const rest = written.current === sent.text ? '' : written.current;
+        written.current = rest;
+        setText(rest);
+        pending.current = rest;
+        if (keepsDraft && sent.text.trim() !== '') {
+            saved.current = '';
+            dispatch({ type: 'draft', conversation, draft: null });
+            keep(rest);
+        }
+    }
+
     function submit() {
         if (sending || (text.trim() === '' && files.length === 0)) {
             return;
         }
-        const ref = clientRef();
+        const before = unsent.current;
+        const same =
+            before?.text === text &&
+            before.files.length === files.length &&
+            before.files.every((file, index) => file === files[index]);
+        const writing: Unsent = same ? before : { text, files, ref: `web:${crypto.randomUUID()}` };
+        unsent.current = writing;
+        const ref = writing.ref;
         if (files.length === 0) {
-            void send({ body: text, thread_root: threadRoot, client_ref: ref });
+            void send({ body: text, thread_root: threadRoot, client_ref: ref }, writing);
             return;
         }
         const data = new FormData();
@@ -136,19 +166,20 @@ export function Composer({
             data.append('thread_root', String(threadRoot));
         }
         data.append('client_ref', ref);
-        void send(data);
+        void send(data, writing);
     }
 
-    async function sendVoice(recording: Blob, type: string) {
+    async function sendVoice(recording: Blob, type: string, durationMs: number) {
         const data = new FormData();
         const extension = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
         data.append('files[]', new File([recording], `voice.${extension}`, { type }));
         data.append('voice', '1');
+        data.append('duration_ms', String(durationMs));
         if (threadRoot !== null) {
             data.append('thread_root', String(threadRoot));
         }
-        data.append('client_ref', clientRef());
-        if (await send(data)) {
+        data.append('client_ref', `web:${crypto.randomUUID()}`);
+        if (await send(data, null)) {
             setRecording(false);
         }
     }
@@ -172,7 +203,7 @@ export function Composer({
                     value={text}
                     rows={2}
                     aria-invalid={error !== null}
-                    aria-describedby={error !== null ? `${id}-error` : undefined}
+                    aria-describedby={error !== null ? `${id}-hint ${id}-error` : `${id}-hint`}
                     onChange={(event) => typed(event.target.value)}
                     onBlur={(event) => {
                         if (!event.currentTarget.form?.contains(event.relatedTarget)) {
@@ -214,7 +245,10 @@ export function Composer({
                     <VoiceRecorder sending={sending} onSend={sendVoice} onCancel={() => setRecording(false)} />
                 </Suspense>
             ) : (
-                <div className="flex flex-wrap items-center justify-end gap-2">
+                <div className="flex items-center justify-end gap-2">
+                    <p id={`${id}-hint`} className="mr-auto hidden text-xs text-muted-foreground sm:block">
+                        {t('chat.composer.hint')}
+                    </p>
                     <input
                         ref={fileInput}
                         type="file"
@@ -223,11 +257,13 @@ export function Composer({
                         onChange={(event) => setFiles([...files, ...Array.from(event.target.files ?? [])])}
                     />
                     <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
-                        {t('chat.composer.attach')}
+                        <PaperclipIcon />
+                        <span className="sr-only lg:not-sr-only">{t('chat.composer.attach')}</span>
                     </Button>
                     {mayRecord && (
                         <Button type="button" variant="outline" onClick={() => setRecording(true)}>
-                            {t('chat.voice.record')}
+                            <MicrophoneIcon />
+                            <span className="sr-only lg:not-sr-only">{t('chat.voice.record')}</span>
                         </Button>
                     )}
                     <Button type="submit" disabled={sending}>

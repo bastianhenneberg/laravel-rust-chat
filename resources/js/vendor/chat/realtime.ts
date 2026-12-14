@@ -1,4 +1,4 @@
-import { useEcho, usePresenceChannel } from '@laravel/echo-react';
+import { useConnectionStatus, useEcho, usePresenceChannel } from '@laravel/echo-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { type ChatMember } from '@/wayfinder/pages';
@@ -39,6 +39,21 @@ export function useChatEvents(me: ChatMember, on: (event: ChatEvent) => void) {
     useEvent(channel, 'MembersChanged', heard);
     useEvent(channel, 'Typing', heard);
     useEvent(channel, 'StatusChanged', heard);
+}
+
+/**
+ * Calls `on` each time the connection to Reverb is back after it was lost: a channel keeps nothing for who wasn't
+ * listening, so the page reads again what it shows.
+ */
+export function useReconnected(on: () => void) {
+    const status = useConnectionStatus();
+    const lost = useRef(false);
+    useEffect(() => {
+        if (status === 'connected' && lost.current) {
+            on();
+        }
+        lost.current = status !== 'connected' && (lost.current || status !== 'connecting');
+    }, [status]);
 }
 
 /** Who is online now, by `memberKey`. */

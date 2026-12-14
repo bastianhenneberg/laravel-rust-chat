@@ -242,16 +242,22 @@ lets subscribers whisper by default, and on a private or presence channel it can
 `chat.presence` could send everyone online anything, in nobody's name and past the throttle.
 
 A channel keeps nothing for who isn't listening: a page that reconnects, after a restart of Reverb or a network that
-dropped, catches up with `GET /conversations/{c}/messages?after={last}`.
+dropped, catches up with `GET /conversations/{c}/messages?after={last}`; the pages of `chat:ui` read again what they
+show.
+
+A broadcast that would carry more than `BROADCAST_TEXT_BYTES` (4 000 bytes) of a message leaves out the text, the
+document and the message's `body` and says `"abridged": true`: Reverb takes 10 000 bytes in one call by default
+(`REVERB_MAX_REQUEST_SIZE`), and a message's text may hold 8 000 characters. A page that hears one reads the message
+from the routes; listeners and webhooks get the whole event.
 
 ## Status
 
 A member says how reachable they are: `available`, `busy`, `away` or `do_not_disturb`, with a note of one line of at
 most 80 characters and, if they like, the time it ends (`until`, which must lie ahead). `PUT /status` sets it and
-`DELETE /status` takes it back; both answer with the status and broadcast `StatusChanged` on the member's own channel
-and the channels of who shares a conversation with them. A status is no directory: only the member and who shares a
-conversation with them see it, on the page and in `statuses_for`; nobody else learns that one is set. The note keeps
-the rules of a message's text: a character that turns text around or a control character answers `422`.
+answers with it, `DELETE /status` takes it back and answers `204`; both broadcast `StatusChanged` on the member's own
+channel and the channels of who shares a conversation with them. A status is no directory: only the member and who
+shares a conversation with them see it, on the page and in `statuses_for`; nobody else learns that one is set. The
+note keeps the rules of a message's text: a character that turns text around or a control character answers `422`.
 
 ## Files and voice messages
 
@@ -272,6 +278,9 @@ A voice message is one recording, without text. With a `Transcriber`, `ChatServi
 queued job hands it to the application's speech-to-text service once the message is sent, keeps the text with the
 file, makes it searchable and broadcasts `MessageTranscribed`; it tries five times. Without one, voice messages have no
 transcript.
+
+A page that records says how long the recording is, `duration_ms` beside `voice=1`, at most an hour; a recording a
+browser makes doesn't say it itself. The attachment shows it as `duration_ms`, nothing when it wasn't given.
 
 ## Search
 
@@ -322,12 +331,11 @@ configureEcho({
     wssPort: Number(import.meta.env.VITE_REVERB_PORT),
     forceTLS: import.meta.env.VITE_REVERB_SCHEME === 'https',
     enabledTransports: ['ws', 'wss'],
-    namespace: false,
 });
 socketId.resolveUsing(() => echo().socketId());
 ```
 
-`namespace: false` is needed: the chat's events are named after their Rust types, without a PHP namespace. An
+The pages listen to the names the server broadcasts, as they are, whatever namespace the application gives Echo. An
 application with laravel-rust-security-headers allows Reverb's address in its policy,
 `.allow(Directive::ConnectSrc, Source::host("wss://reverb.example.com"))`, and the microphone for voice messages,
 `.permissions_policy(PermissionsPolicy::strict().allow(Feature::Microphone, Allow::SelfOrigin))`: the strict defaults

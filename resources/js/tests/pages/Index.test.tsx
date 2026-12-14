@@ -145,6 +145,72 @@ describe.each(['de', 'en'])('the chat (%s)', (locale) => {
         expect(urls.filter((url) => url.endsWith('/draft'))).toEqual([]);
     });
 
+    it('keeps what is written while a message is sent, and sends it again under the same key after a lost answer', async () => {
+        let answer: (value: void) => void = () => undefined;
+        let attempts = 0;
+        const requests = server(({ method }) =>
+            method === 'post' ? { status: 201, body: message(9, ada, 'First') } : undefined,
+        );
+        requests.mockImplementation(async (config) => {
+            if (!config.url.endsWith('/messages')) {
+                return { status: 204, data: '', headers: {} };
+            }
+            attempts += 1;
+            if (attempts === 1) {
+                throw Object.assign(new Error('lost'), { response: undefined });
+            }
+            await new Promise((resolve) => (answer = resolve));
+            return { status: 201, data: JSON.stringify(message(9, ada, 'First')), headers: {} };
+        });
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) });
+        const composer = screen.getByRole('textbox', { name: t('chat.composer.label') });
+
+        await userEvent.type(composer, 'First{Enter}');
+        await waitFor(() => expect(attempts).toBe(1));
+        await userEvent.type(composer, '{Enter}');
+        await userEvent.type(composer, ' and second');
+        await act(async () => answer());
+
+        await waitFor(() => expect((composer as HTMLTextAreaElement).value).toBe('First and second'));
+        const sent = requests.mock.calls.map(([config]) => config).filter((config) => config.url.endsWith('/messages'));
+        expect(sent).toHaveLength(2);
+        expect((sent[0].data as { client_ref: string }).client_ref).toBe(
+            (sent[1].data as { client_ref: string }).client_ref,
+        );
+    });
+
+    it('marks the next conversation as read, and drops what a slow answer brings for the one before', async () => {
+        let older: (value: unknown) => void = () => undefined;
+        const requests = server();
+        requests.mockImplementation(async (config) => {
+            if (config.url.includes('?before=')) {
+                await new Promise((resolve) => (older = resolve));
+                return {
+                    status: 200,
+                    data: JSON.stringify({ messages: [message(1, grace, 'From before')], has_more: false }),
+                    headers: {},
+                };
+            }
+            return { status: 204, data: '', headers: {} };
+        });
+        const first = direct(10, grace, message(900, grace, 'Late in A'));
+        const next = direct(11, alan, message(850, alan, 'Earlier in B', 11), 1);
+        const page = show(locale, {
+            conversations: [first, next],
+            opened: opened(first, [message(900, grace, 'Late in A')], true),
+        });
+
+        await userEvent.click(screen.getByRole('button', { name: t('chat.history.older') }));
+        page.visit({ opened: opened(next, [message(850, alan, 'Earlier in B', 11)]) });
+        await act(async () => older(undefined));
+
+        await waitFor(() =>
+            expect(requests.mock.calls.map(([config]) => config.url)).toContain('/chat/conversations/11/read'),
+        );
+        expect(screen.queryByText('From before')).toBeNull();
+    });
+
     it('keeps what was written as the draft after a pause and when the conversation is left', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         const requests = server();
@@ -232,6 +298,65 @@ describe.each(['de', 'en'])('the chat (%s)', (locale) => {
         await userEvent.clear(search);
         await userEvent.type(search, 'nothing{Enter}');
         expect(await screen.findByText(t('chat.search.nothing'))).toBeTruthy();
+    });
+
+    it('takes a bookmark away with a toast, and the message out of the list', async () => {
+        const requests = server(({ url }) =>
+            url === '/chat/bookmarks'
+                ? { body: { messages: [message(5, grace, 'Keep this')], has_more: false, authors: [] } }
+                : undefined,
+        );
+        show(locale, { conversations: [direct(10, grace, null)] });
+
+        await userEvent.click(screen.getByRole('button', { name: t('chat.panels.bookmarks') }));
+        const panel = await screen.findByRole('dialog', { name: t('chat.panels.bookmarks') });
+        await userEvent.click(await within(panel).findByRole('button', { name: t('chat.message.unbookmark') }));
+
+        await waitFor(() =>
+            expect(flash).toHaveBeenLastCalledWith('toast', {
+                type: 'success',
+                message: 'chat.toasts.unbookmarked',
+                replace: {},
+            }),
+        );
+        expect(within(panel).queryByText('Keep this')).toBeNull();
+        expect(requests).toHaveBeenCalledWith(
+            expect.objectContaining({ method: 'delete', url: '/chat/messages/5/bookmark' }),
+        );
+    });
+
+    it('says in a toast when looking for people fails', async () => {
+        server(({ url }) =>
+            url.startsWith('/chat/people') ? { status: 429, body: { message: 'Too Many Attempts.' } } : undefined,
+        );
+        show(locale);
+
+        await userEvent.click(screen.getByRole('button', { name: t('chat.start.open') }));
+        await userEvent.type(await screen.findByLabelText(t('chat.start.search')), 'Gra');
+
+        await waitFor(() =>
+            expect(flash).toHaveBeenLastCalledWith(
+                'toast',
+                expect.objectContaining({ type: 'error', message: 'chat.toasts.refused' }),
+            ),
+        );
+    });
+
+    it('stops showing a status once its time is up', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        server();
+        const row = direct(10, grace, null);
+        const until = new Date(Date.now() + 60_000).toISOString();
+        show(locale, {
+            conversations: [row],
+            opened: opened(row, []),
+            statuses: [{ member: grace, availability: 'busy', note: 'In a meeting', until }],
+        });
+        expect(screen.getByText('In a meeting')).toBeTruthy();
+
+        await act(() => vi.advanceTimersByTimeAsync(61_000));
+
+        expect(screen.queryByText('In a meeting')).toBeNull();
     });
 
     it('sets a status with a toast, and names a note that turns around', async () => {

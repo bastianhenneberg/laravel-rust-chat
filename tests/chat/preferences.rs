@@ -2,8 +2,8 @@
 
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Body, DRAFT_TOO_LONG, Draft, MAX_BODY_CHARS, NewMessage, Notify, ParseError, Preferences, Shelf, conversations_of,
-    membership_of, open_direct, save_draft, send, set_preferences,
+    Body, DRAFT_TOO_LONG, Draft, FileName, MAX_BODY_CHARS, NewAttachment, NewMessage, Notify, ParseError, Preferences,
+    Shelf, conversations_of, membership_of, open_direct, save_draft, send, set_preferences,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE};
@@ -81,6 +81,10 @@ async fn a_message_to_the_conversation_takes_the_place_of_the_draft(_app: Applic
         NewMessage::text(Body::parse("In the thread")?).in_thread_of(root.id),
     )
     .await?;
+    let draft = membership_of(direct.id, GRACE).await?.draft;
+    assert_eq!(draft.as_ref().map(Draft::as_str), Some("Agreed"));
+    let recording = NewAttachment::stored("local", "chat/note.ogg", FileName::parse("note.ogg")?, "audio/ogg", 3);
+    send(direct.id, GRACE, NewMessage::voice(recording)).await?;
     let draft = membership_of(direct.id, GRACE).await?.draft;
     assert_eq!(draft.as_ref().map(Draft::as_str), Some("Agreed"));
 

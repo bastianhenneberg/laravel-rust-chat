@@ -9,7 +9,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     ChatUser, ConversationId, FILE_TOO_LARGE, MessageTranscribed, TEXT_TURNED_AROUND, TOO_MANY_FILES,
-    VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
+    VOICE_DURATION_INVALID, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
 };
 use serde_json::json;
 
@@ -296,5 +296,38 @@ async fn a_voice_message_is_one_recording_written_down_after_it_is_sent(app: App
         let found = send(&app, "GET", "/chat/search?q=bezahlt", Some(&grace), None).await;
         assert_eq!(found.json()["messages"][0]["id"], from_safari.json()["id"]);
     }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_voice_message_keeps_how_long_it_is_of_at_most_an_hour(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _disk = storage::fake("local")?;
+    let ada = User::admin("Ada").await?;
+    let (c, _) = group_with(&ada, &[]).await?;
+    let chrome = || Attachment::from_data(WEBM.to_vec(), "voice.webm");
+    let voice = |ms: &'static str| [("voice", "1"), ("duration_ms", ms)];
+
+    let no_time = upload(&app, c, &ada, vec![chrome()], &voice("0")).await;
+    let too_long = upload(&app, c, &ada, vec![chrome()], &voice("3600001")).await;
+    let not_voice = upload(&app, c, &ada, vec![chrome()], &[("duration_ms", "7250")]).await;
+    assert_eq!(count("chat_attachments").await?, 0);
+    let unmeasured = upload(&app, c, &ada, vec![chrome()], &[("voice", "1")]).await;
+    let measured = upload(&app, c, &ada, vec![chrome()], &voice("3600000")).await;
+
+    for wrong in [no_time, too_long, not_voice] {
+        wrong.assert_invalid_messages(&[("duration_ms", VOICE_DURATION_INVALID)]);
+    }
+    unmeasured
+        .assert_created()
+        .assert_json_path("attachments.0.duration_ms", json!(null));
+    measured
+        .assert_created()
+        .assert_json_path("attachments.0.duration_ms", json!(3_600_000));
+    let kept: Option<i64> = db::table("chat_attachments")
+        .filter(col("message_id").eq(measured.json()["id"].as_i64()))
+        .value("duration_ms")
+        .await?;
+    assert_eq!(kept, Some(3_600_000));
     Ok(())
 }

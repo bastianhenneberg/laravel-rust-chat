@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { type ChatProfiled } from '@/wayfinder/pages';
 
 import { ChatRefusal, memberKey, toast, useApi } from './api';
-import { errorText, useTranslation } from './i18n';
+import { errorText, useRefusalToast, useTranslation } from './i18n';
 import { MemberAvatar } from './people';
 import { useChat } from './state';
 
@@ -28,6 +28,7 @@ const SEARCH_PAUSE_MS = 250;
  */
 export function StartConversation() {
     const { t } = useTranslation();
+    const refused = useRefusalToast();
     const api = useApi();
     const { abilities } = useChat();
     const [open, setOpen] = useState(false);
@@ -44,12 +45,21 @@ export function StartConversation() {
             setFound([]);
             return;
         }
+        let current = true;
         const pause = window.setTimeout(() => {
             api.people(q)
-                .then(setFound)
-                .catch(() => setFound([]));
+                .then((people) => current && setFound(people))
+                .catch((error: unknown) => {
+                    if (current) {
+                        setFound([]);
+                        refused(error);
+                    }
+                });
         }, SEARCH_PAUSE_MS);
-        return () => window.clearTimeout(pause);
+        return () => {
+            current = false;
+            window.clearTimeout(pause);
+        };
     }, [q]);
 
     function choose(person: ChatProfiled, on: boolean) {

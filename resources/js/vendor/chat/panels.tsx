@@ -7,10 +7,10 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { type ChatShownMessage } from '@/wayfinder/pages';
 
 import { type ChatFound } from './answers';
-import { ChatRefusal, toast, useApi } from './api';
+import { toast, useApi } from './api';
 import { Composer } from './composer';
 import { MessageDocument } from './document';
-import { errorText, useTranslation } from './i18n';
+import { useRefusalToast, useTranslation } from './i18n';
 import { MessageItem } from './message';
 import { useNames } from './people';
 import { useChat } from './state';
@@ -22,15 +22,19 @@ export type Panel =
     | { kind: 'bookmarks' }
     | { kind: 'search'; q: string };
 
-function useRefusalToast() {
-    const { t } = useTranslation();
-    return (error: unknown) =>
-        toast('error', 'chat.toasts.refused', {
-            reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
-        });
-}
+type Listing = 'pins' | 'bookmarks' | 'search';
 
-function Found({ messages, empty }: { messages: ChatShownMessage[] | null; empty: string }) {
+function Found({
+    listing,
+    messages,
+    empty,
+    onTakenOut,
+}: {
+    listing: Listing;
+    messages: ChatShownMessage[] | null;
+    empty: string;
+    onTakenOut: (id: number) => void;
+}) {
     const { t, tc } = useTranslation();
     const api = useApi();
     const { state, dispatch } = useChat();
@@ -82,11 +86,33 @@ function Found({ messages, empty }: { messages: ChatShownMessage[] | null; empty
                                         .then(() => {
                                             dispatch({ type: 'pinned', message: message.id, on: false });
                                             toast('success', 'chat.toasts.unpinned');
+                                            if (listing === 'pins') {
+                                                onTakenOut(message.id);
+                                            }
                                         })
                                         .catch(refused)
                                 }
                             >
                                 {t('chat.message.unpin')}
+                            </Button>
+                        )}
+                        {listing === 'bookmarks' && (
+                            <Button
+                                type="button"
+                                variant="link"
+                                size="sm"
+                                className="h-auto px-0"
+                                onClick={() =>
+                                    api
+                                        .bookmark(message.id, false)
+                                        .then(() => {
+                                            toast('success', 'chat.toasts.unbookmarked');
+                                            onTakenOut(message.id);
+                                        })
+                                        .catch(refused)
+                                }
+                            >
+                                {t('chat.message.unbookmark')}
                             </Button>
                         )}
                     </div>
@@ -103,10 +129,14 @@ function Thread({ root }: { root: ChatShownMessage }) {
     const refused = useRefusalToast();
 
     useEffect(() => {
+        let shown = true;
         api.thread(root.id)
-            .then((thread) => dispatch({ type: 'thread', thread }))
+            .then((thread) => shown && dispatch({ type: 'thread', thread }))
             .catch(refused);
-        return () => dispatch({ type: 'thread', thread: null });
+        return () => {
+            shown = false;
+            dispatch({ type: 'thread', thread: null });
+        };
     }, [root.id]);
 
     const thread = state.thread?.root.id === root.id ? state.thread : null;
@@ -115,7 +145,7 @@ function Thread({ root }: { root: ChatShownMessage }) {
     function earlier(before: number) {
         setLoading(true);
         api.thread(root.id, before)
-            .then(({ replies }) => dispatch({ type: 'earlier replies', replies }))
+            .then(({ replies }) => dispatch({ type: 'earlier replies', root: root.id, replies }))
             .catch(refused)
             .finally(() => setLoading(false));
     }
@@ -150,7 +180,15 @@ function Thread({ root }: { root: ChatShownMessage }) {
     );
 }
 
-function Listed({ load, empty }: { load: () => Promise<ChatShownMessage[]>; empty: string }) {
+function Listed({
+    listing,
+    load,
+    empty,
+}: {
+    listing: Listing;
+    load: () => Promise<ChatShownMessage[]>;
+    empty: string;
+}) {
     const [messages, setMessages] = useState<ChatShownMessage[] | null>(null);
     const refused = useRefusalToast();
 
@@ -164,7 +202,14 @@ function Listed({ load, empty }: { load: () => Promise<ChatShownMessage[]>; empt
             });
     }, [load]);
 
-    return <Found messages={messages} empty={empty} />;
+    return (
+        <Found
+            listing={listing}
+            messages={messages}
+            empty={empty}
+            onTakenOut={(id) => setMessages((listed) => listed?.filter((message) => message.id !== id) ?? null)}
+        />
+    );
 }
 
 export function SidePanel({ panel, onClose }: { panel: Panel | null; onClose: () => void }) {
@@ -203,16 +248,16 @@ export function SidePanel({ panel, onClose }: { panel: Panel | null; onClose: ()
             break;
         case 'pins':
             title = t('chat.panels.pins');
-            body = load && <Listed load={load} empty={t('chat.panels.no_pins')} />;
+            body = load && <Listed listing="pins" load={load} empty={t('chat.panels.no_pins')} />;
             break;
         case 'bookmarks':
             title = t('chat.panels.bookmarks');
-            body = load && <Listed load={load} empty={t('chat.panels.no_bookmarks')} />;
+            body = load && <Listed listing="bookmarks" load={load} empty={t('chat.panels.no_bookmarks')} />;
             break;
         case 'search':
             title = t('chat.search.title');
             description = t('chat.search.for', { q: panel.q });
-            body = load && <Listed load={load} empty={t('chat.search.nothing')} />;
+            body = load && <Listed listing="search" load={load} empty={t('chat.search.nothing')} />;
             break;
         case undefined:
             break;
