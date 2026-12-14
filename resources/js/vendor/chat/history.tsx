@@ -1,0 +1,191 @@
+import { Link } from '@inertiajs/react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { type ChatOpened, type ChatShownMessage } from '@/wayfinder/pages';
+
+import { ChatRefusal, memberKey, sameMember, toast, useApi } from './api';
+import { Composer } from './composer';
+import { errorText, useTranslation } from './i18n';
+import { useTitle } from './list';
+import { MessageItem } from './message';
+import { useChat } from './state';
+import { StatusDot, shownAvailability } from './status';
+
+function useNow(running: boolean): number {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!running) {
+            return;
+        }
+        const tick = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(tick);
+    }, [running]);
+    return now;
+}
+
+/** The conversation open on the page: its messages, the older ones on request, and where to write. */
+export function History({
+    opened,
+    online,
+    onPanel,
+}: {
+    opened: ChatOpened;
+    online: Set<string>;
+    onPanel: (panel: { kind: 'thread'; root: ChatShownMessage } | { kind: 'pins' }) => void;
+}) {
+    const { t, tc } = useTranslation();
+    const api = useApi();
+    const { state, dispatch } = useChat();
+    const titleOf = useTitle(state.people);
+    const open = state.open;
+    const [loading, setLoading] = useState(false);
+    const scroller = useRef<HTMLDivElement>(null);
+    const read = useRef(opened.membership.last_read_message_id ?? 0);
+    const id = opened.conversation.id;
+    const counterpart =
+        opened.conversation.kind === 'direct'
+            ? (opened.members.find((member) => !sameMember(member, state.me)) ?? null)
+            : null;
+    const row = state.rows.find((known) => known.conversation.id === id);
+    const title = titleOf({ conversation: opened.conversation, counterpart });
+    const messages = open?.messages ?? [];
+    const last = messages.at(-1)?.id ?? 0;
+    const typing = Object.entries(open?.typing ?? {});
+    const now = useNow(typing.length > 0);
+    const typingNow = typing
+        .filter(([, until]) => until > now)
+        .map(([key]) => state.people[key]?.name ?? t('chat.someone'));
+
+    useEffect(() => {
+        api.pins(id)
+            .then((pins) => dispatch({ type: 'pins', ids: pins.map((pin) => pin.id) }))
+            .catch(() => dispatch({ type: 'pins', ids: [] }));
+    }, [id]);
+
+    useEffect(() => {
+        if (last > read.current && document.visibilityState === 'visible') {
+            read.current = last;
+            api.read(id, last)
+                .then(() => dispatch({ type: 'read', conversation: id }))
+                .catch(() => undefined);
+        }
+    }, [last]);
+
+    useLayoutEffect(() => {
+        const list = scroller.current;
+        if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 200) {
+            list.scrollTop = list.scrollHeight;
+        }
+    }, [last]);
+
+    useLayoutEffect(() => {
+        const list = scroller.current;
+        if (list) {
+            list.scrollTop = list.scrollHeight;
+        }
+    }, [id]);
+
+    async function older() {
+        const first = messages[0];
+        if (!first) {
+            return;
+        }
+        setLoading(true);
+        try {
+            const page = await api.older(id, first.id);
+            dispatch({ type: 'older', messages: page.messages, hasMore: page.has_more });
+        } catch (error) {
+            toast('error', 'chat.toasts.refused', {
+                reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
+            });
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    const counterpartKey = counterpart ? memberKey(counterpart) : null;
+
+    return (
+        <section aria-label={title} className="flex min-h-0 flex-1 flex-col">
+            <header className="flex items-center gap-2 border-b p-3">
+                <Button asChild variant="ghost" size="sm" className="md:hidden">
+                    <Link href={api.base}>{t('chat.back')}</Link>
+                </Button>
+                {counterpartKey && (
+                    <StatusDot
+                        availability={shownAvailability(state.statuses[counterpartKey], online.has(counterpartKey))}
+                    />
+                )}
+                <div className="grid min-w-0 flex-1">
+                    <h2 className="truncate font-semibold">
+                        <bdi>{title}</bdi>
+                    </h2>
+                    {counterpartKey && state.statuses[counterpartKey]?.note ? (
+                        <span className="truncate text-sm text-muted-foreground">
+                            <bdi>{state.statuses[counterpartKey].note}</bdi>
+                        </span>
+                    ) : opened.context_link ? (
+                        <a
+                            href={opened.context_link.href}
+                            className="truncate text-sm text-muted-foreground underline underline-offset-4"
+                        >
+                            <bdi>{opened.context_link.title}</bdi>
+                        </a>
+                    ) : opened.conversation.kind !== 'direct' ? (
+                        <span className="text-sm text-muted-foreground">
+                            {tc('chat.members', opened.members.length)}
+                        </span>
+                    ) : null}
+                </div>
+                <Button type="button" variant="outline" size="sm" onClick={() => onPanel({ kind: 'pins' })}>
+                    {t('chat.panels.pins')}
+                    {open?.pins && open.pins.length > 0 ? ` (${open.pins.length})` : ''}
+                </Button>
+            </header>
+            <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-2">
+                {open?.hasMore && (
+                    <div className="flex justify-center p-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={loading}
+                            onClick={() => void older()}
+                        >
+                            {t('chat.history.older')}
+                        </Button>
+                    </div>
+                )}
+                {messages.length === 0 ? (
+                    <Empty>
+                        <EmptyHeader>
+                            <EmptyTitle>{t('chat.history.empty')}</EmptyTitle>
+                            <EmptyDescription>{t('chat.history.empty_description', { name: title })}</EmptyDescription>
+                        </EmptyHeader>
+                    </Empty>
+                ) : (
+                    <ol aria-label={t('chat.history.label')} className="grid gap-1">
+                        {messages.map((message) => (
+                            <MessageItem
+                                key={message.id}
+                                message={message}
+                                onThread={(root) => onPanel({ kind: 'thread', root })}
+                            />
+                        ))}
+                    </ol>
+                )}
+            </div>
+            <p aria-live="polite" className="min-h-6 px-4 text-sm text-muted-foreground">
+                {typingNow.length > 0 && t('chat.typing', { names: typingNow.join(', ') })}
+            </p>
+            <Composer
+                key={id}
+                conversation={id}
+                draft={row?.membership.draft ?? opened.membership.draft}
+                onSent={(message) => dispatch({ type: 'sent', message })}
+            />
+        </section>
+    );
+}

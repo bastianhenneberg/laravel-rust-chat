@@ -83,6 +83,7 @@ async fn counted(query: db::Builder) -> laravel::Result<u32> {
 /// What a member hasn't read across their conversations, as a bell shows it: see [`unread_of`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatUnread"))]
 pub struct Unread {
     /// The conversations with something unread for the bell.
     pub conversations: u32,

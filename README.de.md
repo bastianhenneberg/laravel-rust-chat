@@ -7,8 +7,8 @@ Dies ist ein Community-Paket. Es wird nicht von Laravel erstellt, gepflegt oder 
 English: [README.md](README.md)
 
 **In Entwicklung.** Noch ist nichts veröffentlicht. Das Crate enthält die Unterhaltungen und ihre Nachrichten als
-Rust-API und als JSON-Routen mit ihren Kanälen, Dateien, Sprachnachrichten und Suche, als MCP-Werkzeuge und als
-signierte Webhooks; Seiten folgen.
+Rust-API und als JSON-Routen mit ihren Kanälen, Dateien, Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`,
+als MCP-Werkzeuge und als signierte Webhooks.
 Sicherheitslücken bitte wie in
 [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md) beschrieben melden.
 
@@ -131,6 +131,7 @@ darf. Eine Eingabe, die nicht passt, antwortet mit `422` unter ihrem Feld.
 | `GET /unread` | Was die Glocke zählt: Unterhaltungen, Nachrichten und Erwähnungen |
 | `GET /people?q` | Personen zum Erwähnen oder Hinzufügen, aus `ChatDirectory` |
 | `GET /attachments/{a}` | Führt zur signierten Adresse einer Datei; siehe [Dateien](#dateien-und-sprachnachrichten) |
+| `PUT`, `DELETE /status` | Der Status des Kontos; siehe [Status](#status) |
 
 ## MCP-Werkzeuge
 
@@ -185,6 +186,7 @@ der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änd
 | `chat_conversations_list`, `chat_conversation_get`, `chat_messages_list`, `chat_thread_get`, `chat_pins_list`, `chat_bookmarks_list`, `chat_search`, `chat_unread`, `chat_people` | Lesen wie die Routen |
 | `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Unterhaltungen und der eigene Platz darin |
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Nachrichten; ein `client_ref` lässt erneutes Senden die Nachricht finden |
+| `chat_status_set`, `chat_status_clear` | Der Status des Inhabers, wie `PUT` und `DELETE /status` |
 | `chat_message_append` | Hängt Text an die eigene Nachricht in den ersten zwei Minuten nach dem Senden, für eine Antwort, die gestreamt wird: Jeder Teil erreicht die Mitglieder sofort als `MessageAppended` und zählt als eine ungelesene Nachricht |
 | `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt, solange der Inhaber den Chat noch nutzen darf (`Use`) und Mitglied ist |
 | `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert; beim Senden muss er noch Mitglied sein und den Chat nutzen dürfen (`Use`), und `<@all>` und Sprache brauchen das Recht beim Ausstellen und beim Senden; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
@@ -251,6 +253,16 @@ in `chat.presence` ist, könnte allen, die online sind, dann alles schicken, ohn
 Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
 oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf.
 
+## Status
+
+Ein Mitglied sagt, wie erreichbar es ist: `available`, `busy`, `away` oder `do_not_disturb`, mit einer Notiz von einer
+Zeile und höchstens 80 Zeichen und, wenn es mag, dem Zeitpunkt, an dem er endet (`until`, der in der Zukunft liegen
+muss). `PUT /status` setzt ihn, `DELETE /status` nimmt ihn zurück; beide antworten mit dem Status und senden
+`StatusChanged` auf den eigenen Kanal des Mitglieds und die Kanäle derer, die eine Unterhaltung mit ihm teilen. Ein
+Status ist kein Verzeichnis: Nur das Mitglied und wer eine Unterhaltung mit ihm teilt, sehen ihn, auf der Seite und in
+`statuses_for`; sonst erfährt niemand, dass einer gesetzt ist. Für die Notiz gelten die Regeln für den Text einer
+Nachricht: Ein Zeichen, das Text umdreht, oder ein Steuerzeichen ergibt `422`.
+
 ## Dateien und Sprachnachrichten
 
 Eine Nachricht hat bis zu 10 Dateien zu je höchstens 25 MB; `Uploads` ändert beides und die Disk, `local`, wenn die
@@ -280,6 +292,68 @@ die neuesten zuerst, die nächste Seite mit `.before(last)`. Filter: `.in_conver
 `.sent_before`, `.with_files()`. Auf PostgreSQL werden die Wörter auf Deutsch gefunden, mit ihren Formen (`Rechnungen`
 findet `Rechnung`) und wie eine Suchmaschine sie liest (`"…"`, `or`, `-`), über einen GIN-Index; MySQL und MariaDB
 finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Teil eines Wortes.
+
+## Seiten
+
+Mit dem Feature `ui` antworten `GET /` unter dem Präfix des Chats und `GET /conversations/{c}` einem Browser mit der
+Seite des Chats, mit Inertia gerendert: die Liste der Unterhaltungen mit Status und Ungelesen-Zählern, die offene
+Unterhaltung mit ihrem Verlauf, Fäden in einem Seitenfeld, Suche, Pins, Lesezeichen, Entwürfe, der eigene Status und
+Sprachnachrichten. Ein Client, der JSON verlangt, bekommt weiter JSON. Auf dem Handy nehmen Liste und offene
+Unterhaltung abwechselnd den Bildschirm ein.
+
+`laravel chat:ui` nach der Installation und nach jedem Update ausführen: Es schreibt die Seiten nach
+`resources/js/pages/vendor/chat` und `resources/js/vendor/chat`, ersetzt, was eine frühere Version schrieb, und Vite
+baut sie mit den eigenen Seiten. Die Dateien einchecken. Der Befehl ersetzt und entfernt nur Dateien, die mit seiner
+Zeile `// Generated by laravel-rust-chat …` beginnen, und nennt eine shadcn/ui-Komponente, die die Seiten brauchen und
+der Anwendung fehlt, bevor er etwas schreibt: `avatar`, `badge`, `button`, `checkbox`, `dialog`, `dropdown-menu`,
+`empty`, `field`, `input`, `select`, `sheet` und `textarea`. `assert_ui_current` in einem Test der Anwendung schlägt
+fehl, wenn die Dateien älter als das Crate sind. Die Seiten lesen ihre Props aus `@/wayfinder/pages`, das
+`laravel wayfinder:generate` aus den Rust-Typen des Crates schreibt, deren Namen mit `Chat` beginnen; es nach
+`laravel chat:ui` ausführen. Was die Routen neben den Props als JSON antworten, steht in `vendor/chat/answers.ts`, das
+ein Test des Crates bei den Rust-Typen hält.
+
+Neue Nachrichten, Änderungen, Reaktionen, Abschriften, Tippen, Status und wer online ist, kommen über den eigenen Kanal
+und `chat.presence` an (siehe [Echtzeit](#echtzeit)), mit
+[`@laravel/echo-react`](https://www.npmjs.com/package/@laravel/echo-react), das `laravel-echo` mitbringt, und
+[`pusher-js`](https://www.npmjs.com/package/pusher-js) für Reverbs Protokoll. Beide stehen unter MIT, werden von
+Laravel und Pusher gepflegt und sind, was die Broadcasting-Anleitung des Frameworks verwendet; die Seiten brauchen sie,
+weil sonst nichts in einer Inertia-Anwendung Reverb zuhört. In die Anwendung aufnehmen und Echo einmal einrichten, wo
+die Anwendung startet:
+
+```shell
+npm install @laravel/echo-react pusher-js
+```
+
+```ts
+import { socketId } from '@inertiajs/react';
+import { configureEcho, echo } from '@laravel/echo-react';
+
+configureEcho({
+    broadcaster: 'reverb',
+    key: import.meta.env.VITE_REVERB_APP_KEY,
+    wsHost: import.meta.env.VITE_REVERB_HOST,
+    wsPort: Number(import.meta.env.VITE_REVERB_PORT),
+    wssPort: Number(import.meta.env.VITE_REVERB_PORT),
+    forceTLS: import.meta.env.VITE_REVERB_SCHEME === 'https',
+    enabledTransports: ['ws', 'wss'],
+    namespace: false,
+});
+socketId.resolveUsing(() => echo().socketId());
+```
+
+`namespace: false` ist nötig: Die Ereignisse des Chats heißen wie ihre Rust-Typen, ohne PHP-Namespace. Eine Anwendung
+mit laravel-rust-security-headers erlaubt in ihrer Richtlinie die Adresse von Reverb,
+`.allow(Directive::ConnectSrc, Source::host("wss://reverb.example.com"))`, und das Mikrofon für Sprachnachrichten,
+`.permissions_policy(PermissionsPolicy::strict().allow(Feature::Microphone, Allow::SelfOrigin))`: Die strengen
+Vorgaben verweigern beides, und die Seite hört dann nichts oder bietet keine Aufnahme an.
+
+Jede Änderung antwortet mit einem Toast, ein Fehler immer, bis auf vier, deren Ergebnis sofort im Verlauf zu sehen ist:
+Senden, eine Reaktion, Lesen und das Speichern eines Entwurfs. `vendor/chat/toasts.ts` enthält die Texte der Toasts,
+für die Stelle, an der die Anwendung ihre Toasts zeigt. Der Wortlaut der Seiten kommt auf Deutsch und Englisch
+(`vendor/chat/i18n`); jeder Text lässt sich unter demselben Schlüssel in den gemeinsamen Übersetzungen der Seiten
+überschreiben. Eine Ablehnung des Servers erscheint in der Sprache des Lesers, über den Namen ihrer Meldung in
+`MESSAGES`. Ohne das Feature bringt das Crate kein Inertia und kein TypeScript mit; das Feature `typescript` allein
+gibt den Typen `ts_rs::TS`.
 
 ## Regeln, die jede Änderung einhält
 
@@ -317,7 +391,7 @@ finden ganze Wörter über ihren Volltext-Index; SQLite findet jedes Wort als Te
   wartete jede höchstens 0,9 bis 1,5 s (PostgreSQL, MySQL, MariaDB); mit 50 ms mehr in `may` 3,3 bis 4,1 s; mit 1,1 s
   mehr endet ein Aufruf nach 30 s mit `503`. Über die Routen fragt der Chat die Anwendung vor der Sperre, und eine
   Öffnung wartete höchstens 0,3 bis 0,6 s. Halte diese Antworten schnell.
-- Lesebestätigungen je Person, Seiten, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen später.
+- Lesebestätigungen je Person, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen später.
 
 ## Entwickeln
 

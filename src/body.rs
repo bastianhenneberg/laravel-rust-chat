@@ -27,6 +27,7 @@ use crate::{Member, ParseError};
 /// # Ok::<(), laravel_rust_chat::ParseError>(())
 /// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatBody", type = "string"))]
 pub struct Body(String);
 
 /// The most characters a message has.
@@ -136,6 +137,7 @@ impl<'de> Deserialize<'de> for Body {
 /// `type`, such as `{"type": "paragraph", "content": [{"type": "text", "text": "Hi"}]}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatDocument"))]
 pub struct Document {
     /// The blocks, top to bottom.
     pub blocks: Vec<Block>,
@@ -217,6 +219,7 @@ enum Part<'a> {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatBlock"))]
 pub enum Block {
     /// A paragraph; a heading is one in strong type, a chat having no headings.
     Paragraph {
@@ -238,6 +241,7 @@ pub enum Block {
     /// A list, numbered from `start` or with bullets.
     List {
         /// The first number of a numbered list.
+        #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
         start: Option<u64>,
         /// The items, each its blocks.
         items: Vec<Vec<Block>>,
@@ -250,6 +254,7 @@ pub enum Block {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatInline"))]
 pub enum Inline {
     /// Text, shown as written, what looks like HTML included.
     Text {

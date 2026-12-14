@@ -8,6 +8,7 @@ use laravel::storage;
 use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 
+use super::shown::{Found, ShownMessage, ShownMessages, ShownThread};
 use super::{Actor, Profiled, conversation_seen_by, member_of, parsed};
 use crate::messages::{
     FILE_TOO_LARGE, MENTION_EVERYONE_NOT_ALLOWED, TOO_MANY_FILES, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING,
@@ -45,7 +46,10 @@ pub(crate) async fn index<U: ChatUser>(
     Params(id): Params<ConversationId>,
     Query(asked): Query<PageQuery>,
 ) -> laravel::Result<Response> {
-    Ok(Json(crate::messages(id, user.member(), asked.page()).await?).into_response())
+    Ok(Json(ShownMessages::from(
+        crate::messages(id, user.member(), asked.page()).await?,
+    ))
+    .into_response())
 }
 
 /// `GET /messages/{message}/thread`: the message and a page of its replies.
@@ -54,7 +58,7 @@ pub(crate) async fn thread<U: ChatUser>(
     Params(id): Params<MessageId>,
     Query(asked): Query<PageQuery>,
 ) -> laravel::Result<Response> {
-    Ok(Json(crate::thread(id, user.member(), asked.page()).await?).into_response())
+    Ok(Json(ShownThread::from(crate::thread(id, user.member(), asked.page()).await?)).into_response())
 }
 
 /// A message to send: its text, its files, or one recording as a voice message. Who sends it the route decides: the
@@ -92,10 +96,11 @@ pub(crate) async fn store<U: ChatUser>(
 
 /// `201` with a message just sent, `200` with one sent before under the same `client_ref`.
 pub(crate) fn answered(sent: Sent) -> Response {
+    let message = ShownMessage::from(sent.message);
     if sent.is_new {
-        Created(sent.message).into_response()
+        Created(message).into_response()
     } else {
-        Json(sent.message).into_response()
+        Json(message).into_response()
     }
 }
 
@@ -235,7 +240,7 @@ pub(crate) async fn update<U: ChatUser>(
     request: Request,
 ) -> laravel::Result<Response> {
     conversation_seen_by(id, user.member()).await?;
-    Ok(Json(edited(id, &*user, request.parse()?).await?).into_response())
+    Ok(Json(ShownMessage::from(edited(id, &*user, request.parse()?).await?)).into_response())
 }
 
 /// `actor` changes the text of their message `id` into the one `input` holds.
@@ -345,7 +350,7 @@ pub(crate) async fn bookmarks<U: ChatUser>(
     user: Authenticated<U>,
     Query(asked): Query<OlderQuery>,
 ) -> laravel::Result<Response> {
-    Ok(Json(crate::bookmarks_of(user.member(), asked.before).await?).into_response())
+    Ok(Json(Found::of(crate::bookmarks_of(user.member(), asked.before).await?).await?).into_response())
 }
 
 /// What to search for, and where.
@@ -374,7 +379,7 @@ pub(crate) async fn search<U: ChatUser>(
     user: Authenticated<U>,
     Query(asked): Query<SearchQuery>,
 ) -> laravel::Result<Response> {
-    Ok(Json(found(user.member(), asked).await?).into_response())
+    Ok(Json(Found::of(found(user.member(), asked).await?).await?).into_response())
 }
 
 /// The messages `asked` searches for, among the conversations `member` is a member of.

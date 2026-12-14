@@ -43,6 +43,7 @@ impl fmt::Display for MessageId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatMessageKind"))]
 pub enum MessageKind {
     /// Written by its author.
     Text,
@@ -57,10 +58,13 @@ pub enum MessageKind {
 /// A message, with the reactions to it and the files sent with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatMessage"))]
 pub struct Message {
     /// The message's key.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub id: MessageId,
     /// Its conversation.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub conversation_id: ConversationId,
     /// Who wrote it; nothing for a system message.
     pub author: Option<Member>,
@@ -69,19 +73,25 @@ pub struct Message {
     /// Its text; nothing for a message of only files, and once it was deleted.
     pub body: Option<Body>,
     /// The message whose thread it replies in.
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub thread_root_id: Option<MessageId>,
     /// How many replies its thread has.
     pub thread_reply_count: u32,
     /// When the newest reply in its thread was sent.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub thread_last_reply_at: Option<Timestamp>,
     /// When its text last changed.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub edited_at: Option<Timestamp>,
     /// When it was deleted: it stays as a tombstone, without its text, so its thread keeps its place.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub deleted_at: Option<Timestamp>,
     /// The key its author gave it, under which sending it again finds it. It goes out with the message, so that the
     /// author's page can replace what it showed while sending; it finds only the author's own messages.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub client_ref: Option<ClientRef>,
     /// When it was sent.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub created_at: Timestamp,
     /// The reactions, by emoji in the order they were first given.
     pub reactions: Vec<Reactions>,
@@ -92,6 +102,7 @@ pub struct Message {
 /// The members who reacted to a message with one emoji, in the order they did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatReactions"))]
 pub struct Reactions {
     /// The emoji.
     pub emoji: Emoji,

@@ -4,9 +4,9 @@
 use laravel_rust_chat::{
     APPEND_NEW_MENTION, APPEND_TOO_LATE, CHANNEL_NEEDS_TITLE, DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, Draft,
     FILE_TOO_LARGE, MEMBER_UNREACHABLE, MENTION_EVERYONE_NOT_ALLOWED, MENTIONED_NOT_A_MEMBER, MESSAGES,
-    NOTHING_TO_SEND, ONLY_OWNERS, ONLY_THE_AUTHOR, ParseError, SEARCH_INVALID, THREAD_ROOT_INVALID, TOO_MANY_BOOKMARKS,
-    TOO_MANY_FILES, TOO_MANY_MEMBERS, TOO_MANY_PINS, TOO_MANY_REACTIONS, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING,
-    VOICE_NOT_ALLOWED,
+    NOTHING_TO_SEND, ONLY_OWNERS, ONLY_THE_AUTHOR, ParseError, SEARCH_INVALID, STATUS_UNTIL_PAST, THREAD_ROOT_INVALID,
+    TOO_MANY_BOOKMARKS, TOO_MANY_FILES, TOO_MANY_MEMBERS, TOO_MANY_PINS, TOO_MANY_REACTIONS, VOICE_HAS_NO_TEXT,
+    VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
 };
 
 #[test]
@@ -26,11 +26,12 @@ fn every_error_of_a_value_has_its_message_in_the_list() {
         (ParseError::ContextKind, "chat_context_kind_invalid"),
         (ParseError::ClientRef, "chat_client_ref_invalid"),
         (ParseError::FileName, "chat_file_name_invalid"),
+        (ParseError::StatusNote, "chat_status_note_invalid"),
     ] {
         assert!(MESSAGES.contains(&(name, error.message())), "{error:?}");
         assert_eq!(error.to_string(), error.message());
     }
-    assert_eq!(MESSAGES.len(), 67);
+    assert_eq!(MESSAGES.len(), 71);
 }
 
 #[test]
@@ -58,6 +59,7 @@ fn the_checks_of_a_change_have_their_messages_in_the_list() {
         (MEMBER_UNREACHABLE, "chat_member_unreachable"),
         (APPEND_TOO_LATE, "chat_append_too_late"),
         (APPEND_NEW_MENTION, "chat_append_new_mention"),
+        (STATUS_UNTIL_PAST, "chat_status_until_past"),
     ] {
         assert!(MESSAGES.contains(&(name, message)), "{name}");
     }

@@ -1,0 +1,115 @@
+import { Link } from '@inertiajs/react';
+
+import { Badge } from '@/components/ui/badge';
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { type ChatProfiled, type ChatRow, type ChatStatused } from '@/wayfinder/pages';
+
+import { memberKey, useApi } from './api';
+import { useTranslation } from './i18n';
+import { MemberAvatar, useNames } from './people';
+import { StatusDot, shownAvailability } from './status';
+
+/** The name of a conversation: its title, or the other member of a direct one. */
+export function useTitle(people: Record<string, ChatProfiled>) {
+    const { t } = useTranslation();
+    const nameOf = useNames(people);
+    return (row: Pick<ChatRow, 'conversation' | 'counterpart'>) =>
+        row.conversation.title ??
+        (row.counterpart ? nameOf(row.counterpart) : t(`chat.kinds.${row.conversation.kind}`));
+}
+
+function preview(row: ChatRow, { t, tc }: ReturnType<typeof useTranslation>): string {
+    if (row.membership.draft) {
+        return t('chat.list.draft', { text: row.membership.draft });
+    }
+    const message = row.last_message;
+    if (!message) {
+        return t('chat.list.no_messages');
+    }
+    if (message.deleted_at) {
+        return t('chat.message.deleted');
+    }
+    if (message.kind === 'voice') {
+        return t('chat.voice.message');
+    }
+    return message.body ?? tc('chat.list.files', message.attachments.length);
+}
+
+export function ConversationList({
+    rows,
+    people,
+    statuses,
+    online,
+    opened,
+}: {
+    rows: ChatRow[];
+    people: Record<string, ChatProfiled>;
+    statuses: Record<string, ChatStatused>;
+    online: Set<string>;
+    opened: number | null;
+}) {
+    const translation = useTranslation();
+    const { t } = translation;
+    const api = useApi();
+    const titleOf = useTitle(people);
+
+    if (rows.length === 0) {
+        return (
+            <Empty>
+                <EmptyHeader>
+                    <EmptyTitle>{t('chat.list.empty')}</EmptyTitle>
+                    <EmptyDescription>{t('chat.list.empty_description')}</EmptyDescription>
+                </EmptyHeader>
+            </Empty>
+        );
+    }
+
+    return (
+        <nav aria-label={t('chat.list.label')} className="min-h-0 overflow-y-auto">
+            <ul className="grid gap-1 p-1">
+                {rows.map((row) => {
+                    const title = titleOf(row);
+                    const counterpart = row.counterpart ? memberKey(row.counterpart) : null;
+                    const unread = row.membership.unread_count;
+                    const current = row.conversation.id === opened;
+                    return (
+                        <li key={row.conversation.id}>
+                            <Link
+                                href={api.conversationUrl(row.conversation.id)}
+                                aria-current={current ? 'page' : undefined}
+                                className={`flex items-center gap-3 rounded-md p-2 hover:bg-accent focus-visible:outline-2 ${current ? 'bg-accent' : ''}`}
+                            >
+                                <span className="relative">
+                                    <MemberAvatar
+                                        profile={counterpart ? people[counterpart] : undefined}
+                                        name={title}
+                                    />
+                                    {counterpart && (
+                                        <StatusDot
+                                            availability={shownAvailability(
+                                                statuses[counterpart],
+                                                online.has(counterpart),
+                                            )}
+                                            className="absolute -right-0.5 -bottom-0.5"
+                                        />
+                                    )}
+                                </span>
+                                <span className="grid min-w-0 flex-1">
+                                    <span className={`truncate ${unread > 0 ? 'font-semibold' : 'font-medium'}`}>
+                                        <bdi>{title}</bdi>
+                                    </span>
+                                    <span className="truncate text-sm text-muted-foreground">
+                                        <bdi>{preview(row, translation)}</bdi>
+                                    </span>
+                                </span>
+                                {unread > 0 && (
+                                    <Badge aria-label={t('chat.list.unread', { count: unread })}>{unread}</Badge>
+                                )}
+                            </Link>
+                        </li>
+                    );
+                })}
+            </ul>
+        </nav>
+    );
+}

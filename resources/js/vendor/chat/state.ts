@@ -1,0 +1,398 @@
+import { createContext, useContext } from 'react';
+
+import {
+    type ChatAbility,
+    type ChatDocument,
+    type ChatEmoji,
+    type ChatMember,
+    type ChatMessage,
+    type ChatOpened,
+    type ChatProfiled,
+    type ChatRow,
+    type ChatShownMessage,
+    type ChatShownMessages,
+    type ChatStatused,
+    type ChatStatusNote,
+    type ChatAvailability,
+    type ChatConversationKind,
+} from '@/wayfinder/pages';
+
+import { memberKey, sameMember } from './api';
+import { type ChatShownThread } from './answers';
+
+// What the page holds of the chat, and how each change it hears of, on the reader's own channel or in the answer to
+// its own request, changes it. A change may arrive twice, once in the answer and once on the channel: each is applied
+// so the second changes nothing.
+
+/** The events of the reader's own channel, by the name the server broadcasts them with. */
+export interface ChatEvents {
+    MessageSent: { conversation_id: number; message: ChatMessage; document: ChatDocument | null };
+    MessageEdited: { conversation_id: number; message: ChatMessage; document: ChatDocument | null };
+    MessageAppended: { conversation_id: number; message_id: number; body: string; document: ChatDocument };
+    MessageDeleted: { conversation_id: number; message_id: number; deleted_by: ChatMember; by_moderator: boolean };
+    MessageTranscribed: { conversation_id: number; message_id: number; attachment_id: number; transcript: string };
+    ReactionChanged: {
+        conversation_id: number;
+        message_id: number;
+        member: ChatMember;
+        emoji: ChatEmoji;
+        change: 'added' | 'removed';
+    };
+    PinChanged: { conversation_id: number; message_id: number; by: ChatMember; change: 'added' | 'removed' };
+    ReadUpTo: {
+        member: ChatMember;
+        conversation_id: number;
+        up_to: number;
+        unread_count: number;
+        unread_replies: number;
+        unread_mentions: number;
+    };
+    MembersChanged: {
+        conversation_id: number;
+        kind: ChatConversationKind;
+        added: ChatMember[];
+        removed: ChatMember[];
+        by: ChatMember | null;
+    };
+    Typing: { conversation_id: number; member: ChatMember };
+    StatusChanged: {
+        member: ChatMember;
+        status: { availability: ChatAvailability; note: ChatStatusNote | null; until: string | null } | null;
+    };
+}
+
+export type ChatEvent = { [Name in keyof ChatEvents]: { name: Name; payload: ChatEvents[Name] } }[keyof ChatEvents];
+
+/** The conversation open on the page. */
+export interface Open {
+    id: number;
+    messages: ChatShownMessage[];
+    hasMore: boolean;
+    /** The ids of its pinned messages, once they are loaded. */
+    pins: number[] | null;
+    /** Who is typing, until when, by `memberKey`. */
+    typing: Record<string, number>;
+}
+
+export interface ChatState {
+    me: ChatMember;
+    rows: ChatRow[];
+    people: Record<string, ChatProfiled>;
+    statuses: Record<string, ChatStatused>;
+    open: Open | null;
+    thread: ChatShownThread | null;
+}
+
+export type Action =
+    | { type: 'event'; event: ChatEvent; now: number }
+    | { type: 'sent'; message: ChatShownMessage }
+    | { type: 'changed'; message: ChatShownMessage }
+    | { type: 'older'; messages: ChatShownMessage[]; hasMore: boolean }
+    | { type: 'thread'; thread: ChatShownThread | null }
+    | { type: 'earlier replies'; replies: ChatShownMessages }
+    | { type: 'pins'; ids: number[] }
+    | { type: 'profiles'; profiles: ChatProfiled[] }
+    | { type: 'rows'; rows: ChatRow[] }
+    | { type: 'statuses'; statuses: ChatStatused[] }
+    | { type: 'opened'; opened: ChatOpened | null }
+    | { type: 'read'; conversation: number }
+    | { type: 'draft'; conversation: number; draft: string | null }
+    | { type: 'reacted'; message: number; emoji: string; on: boolean }
+    | { type: 'pinned'; message: number; on: boolean }
+    | { type: 'deleted'; message: number; now: number };
+
+export function byKey<T extends { member: ChatMember }>(list: T[]): Record<string, T> {
+    return Object.fromEntries(list.map((item) => [memberKey(item.member), item]));
+}
+
+/** The message, with its parsed text when it has one: `document` is what the server parsed `body` into. */
+export function shown(message: ChatMessage, document: ChatDocument | null): ChatShownMessage {
+    return { ...message, document };
+}
+
+function upsert(messages: ChatShownMessage[], message: ChatShownMessage): ChatShownMessage[] {
+    return messages.some((known) => known.id === message.id)
+        ? messages.map((known) => (known.id === message.id ? message : known))
+        : [...messages, message].sort((one, other) => one.id - other.id);
+}
+
+function each(state: ChatState, id: number, change: (message: ChatShownMessage) => ChatShownMessage): ChatState {
+    const changed = (messages: ChatShownMessage[]) =>
+        messages.map((message) => (message.id === id ? change(message) : message));
+    return {
+        ...state,
+        open: state.open && { ...state.open, messages: changed(state.open.messages) },
+        thread: state.thread && {
+            root: state.thread.root.id === id ? change(state.thread.root) : state.thread.root,
+            replies: { ...state.thread.replies, messages: changed(state.thread.replies.messages) },
+        },
+        rows: state.rows.map((row) =>
+            row.last_message?.id === id
+                ? { ...row, last_message: change({ ...row.last_message, document: null }) }
+                : row,
+        ),
+    };
+}
+
+function reacted(message: ChatShownMessage, member: ChatMember, emoji: string, on: boolean): ChatShownMessage {
+    const others = message.reactions.map((reaction) =>
+        reaction.emoji === emoji
+            ? { ...reaction, members: reaction.members.filter((known) => !sameMember(known, member)) }
+            : reaction,
+    );
+    const reactions = on
+        ? others.some((reaction) => reaction.emoji === emoji)
+            ? others.map((reaction) =>
+                  reaction.emoji === emoji ? { ...reaction, members: [...reaction.members, member] } : reaction,
+              )
+            : [...others, { emoji, members: [member] }]
+        : others;
+    return { ...message, reactions: reactions.filter((reaction) => reaction.members.length > 0) };
+}
+
+function deleted(message: ChatShownMessage, now: number): ChatShownMessage {
+    return {
+        ...message,
+        body: null,
+        document: null,
+        attachments: [],
+        reactions: [],
+        deleted_at: message.deleted_at ?? new Date(now).toISOString(),
+    };
+}
+
+function known(state: ChatState, id: number): boolean {
+    return Boolean(
+        state.open?.messages.some((message) => message.id === id) ||
+        state.thread?.replies.messages.some((message) => message.id === id),
+    );
+}
+
+/** A message that arrived: in the open conversation or thread, and as the newest message of its conversation. */
+function arrived(state: ChatState, message: ChatShownMessage): ChatState {
+    const isOpen = state.open?.id === message.conversation_id;
+    const isReply = message.thread_root_id !== null;
+    const isNew = !known(state, message.id);
+    const fromOthers = !sameMember(message.author, state.me);
+    let next = state;
+
+    if (isReply) {
+        if (state.thread && state.thread.root.id === message.thread_root_id) {
+            const replies = { ...state.thread.replies, messages: upsert(state.thread.replies.messages, message) };
+            next = { ...next, thread: { ...state.thread, replies } };
+        }
+        if (isNew) {
+            next = each(next, message.thread_root_id!, (root) => ({
+                ...root,
+                thread_reply_count: root.thread_reply_count + 1,
+                thread_last_reply_at: message.created_at,
+            }));
+        }
+        return next;
+    }
+
+    if (isOpen && next.open) {
+        const typing = { ...next.open.typing };
+        if (message.author) {
+            delete typing[memberKey(message.author)];
+        }
+        next = { ...next, open: { ...next.open, messages: upsert(next.open.messages, message), typing } };
+    }
+    const row = next.rows.find((known) => known.conversation.id === message.conversation_id);
+    if (row) {
+        const counted = isNew && fromOthers && !isOpen;
+        const updated: ChatRow = {
+            ...row,
+            last_message: message,
+            conversation: { ...row.conversation, last_message_id: message.id, last_activity_at: message.created_at },
+            membership: counted ? { ...row.membership, unread_count: row.membership.unread_count + 1 } : row.membership,
+        };
+        next = { ...next, rows: [updated, ...next.rows.filter((known) => known !== row)] };
+    }
+    return next;
+}
+
+export function reduce(state: ChatState, action: Action): ChatState {
+    switch (action.type) {
+        case 'sent':
+            // The socket may have brought the message, and what happened to it since, before the answer to sending.
+            return known(state, action.message.id) ? state : arrived(state, action.message);
+        case 'changed':
+            return each(state, action.message.id, () => action.message);
+        case 'older':
+            return state.open
+                ? {
+                      ...state,
+                      open: {
+                          ...state.open,
+                          messages: [...action.messages, ...state.open.messages],
+                          hasMore: action.hasMore,
+                      },
+                  }
+                : state;
+        case 'thread':
+            return { ...state, thread: action.thread };
+        case 'earlier replies':
+            return state.thread
+                ? {
+                      ...state,
+                      thread: {
+                          ...state.thread,
+                          replies: {
+                              messages: [...action.replies.messages, ...state.thread.replies.messages],
+                              has_more: action.replies.has_more,
+                          },
+                      },
+                  }
+                : state;
+        case 'pins':
+            return state.open ? { ...state, open: { ...state.open, pins: action.ids } } : state;
+        case 'profiles':
+            return { ...state, people: { ...state.people, ...byKey(action.profiles) } };
+        case 'rows':
+            return { ...state, rows: action.rows };
+        case 'statuses':
+            return { ...state, statuses: byKey(action.statuses) };
+        case 'opened':
+            // The page's first render already holds what it opened; only a visit brings another.
+            return state.open?.messages === action.opened?.messages.messages
+                ? state
+                : { ...state, open: opening(action.opened), thread: null };
+        case 'read':
+            return {
+                ...state,
+                rows: state.rows.map((row) =>
+                    row.conversation.id === action.conversation
+                        ? { ...row, membership: { ...row.membership, unread_count: 0, unread_mentions: 0 } }
+                        : row,
+                ),
+            };
+        case 'draft':
+            return {
+                ...state,
+                rows: state.rows.map((row) =>
+                    row.conversation.id === action.conversation
+                        ? { ...row, membership: { ...row.membership, draft: action.draft } }
+                        : row,
+                ),
+            };
+        case 'reacted':
+            return each(state, action.message, (message) => reacted(message, state.me, action.emoji, action.on));
+        case 'pinned':
+            return pinned(state, action.message, action.on);
+        case 'deleted':
+            return each(state, action.message, (message) => deleted(message, action.now));
+        case 'event':
+            return heard(state, action.event, action.now);
+    }
+}
+
+/** The conversation a page opened, as the page holds it. */
+export function opening(opened: ChatOpened | null): Open | null {
+    return (
+        opened && {
+            id: opened.conversation.id,
+            messages: opened.messages.messages,
+            hasMore: opened.messages.has_more,
+            pins: null,
+            typing: {},
+        }
+    );
+}
+
+function pinned(state: ChatState, message: number, on: boolean): ChatState {
+    if (!state.open?.pins) {
+        return state;
+    }
+    const pins = state.open.pins.filter((id) => id !== message);
+    return { ...state, open: { ...state.open, pins: on ? [message, ...pins] : pins } };
+}
+
+function heard(state: ChatState, event: ChatEvent, now: number): ChatState {
+    switch (event.name) {
+        case 'MessageSent':
+            return arrived(state, shown(event.payload.message, event.payload.document));
+        case 'MessageEdited':
+            return each(state, event.payload.message.id, () => shown(event.payload.message, event.payload.document));
+        case 'MessageAppended':
+            return each(state, event.payload.message_id, (message) => ({
+                ...message,
+                body: event.payload.body,
+                document: event.payload.document,
+            }));
+        case 'MessageDeleted':
+            return each(state, event.payload.message_id, (message) => deleted(message, now));
+        case 'MessageTranscribed': {
+            const { message_id, attachment_id, transcript } = event.payload;
+            return each(state, message_id, (message) => ({
+                ...message,
+                attachments: message.attachments.map((attachment) =>
+                    attachment.id === attachment_id ? { ...attachment, transcript } : attachment,
+                ),
+            }));
+        }
+        case 'ReactionChanged': {
+            const { message_id, member, emoji, change } = event.payload;
+            return each(state, message_id, (message) => reacted(message, member, emoji, change === 'added'));
+        }
+        case 'PinChanged':
+            return state.open?.id === event.payload.conversation_id
+                ? pinned(state, event.payload.message_id, event.payload.change === 'added')
+                : state;
+        case 'ReadUpTo': {
+            const { conversation_id, unread_count, unread_replies, unread_mentions } = event.payload;
+            return {
+                ...state,
+                rows: state.rows.map((row) =>
+                    row.conversation.id === conversation_id
+                        ? { ...row, membership: { ...row.membership, unread_count, unread_replies, unread_mentions } }
+                        : row,
+                ),
+            };
+        }
+        case 'Typing': {
+            const { conversation_id, member } = event.payload;
+            if (state.open?.id !== conversation_id || sameMember(member, state.me)) {
+                return state;
+            }
+            return {
+                ...state,
+                open: { ...state.open, typing: { ...state.open.typing, [memberKey(member)]: now + TYPING_SHOWN_MS } },
+            };
+        }
+        case 'StatusChanged': {
+            const key = memberKey(event.payload.member);
+            const statuses = { ...state.statuses };
+            if (event.payload.status) {
+                statuses[key] = { member: event.payload.member, ...event.payload.status };
+            } else {
+                delete statuses[key];
+            }
+            return { ...state, statuses };
+        }
+        case 'MembersChanged':
+            return event.payload.removed.some((member) => sameMember(member, state.me))
+                ? { ...state, rows: state.rows.filter((row) => row.conversation.id !== event.payload.conversation_id) }
+                : state;
+    }
+}
+
+/** How long someone shows as typing after they last said so; the server is told at most every few seconds. */
+export const TYPING_SHOWN_MS = 6000;
+
+/** The chat's state on the page, with what changes it and what the reader may do. */
+export interface ChatStore {
+    state: ChatState;
+    dispatch: (action: Action) => void;
+    abilities: ChatAbility[];
+}
+
+export const Store = createContext<ChatStore | null>(null);
+
+export function useChat(): ChatStore {
+    const store = useContext(Store);
+    if (!store) {
+        throw new Error('laravel-rust-chat: the chat’s parts render inside its page.');
+    }
+    return store;
+}

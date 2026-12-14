@@ -21,6 +21,11 @@ use crate::ParseError;
 /// # Ok::<(), laravel_rust_chat::ParseError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "ChatContext", type = "{ kind: string, id: number }")
+)]
 pub struct Context {
     kind: String,
     id: i64,

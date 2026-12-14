@@ -18,6 +18,7 @@ use crate::{MAX_BODY_CHARS, ParseError};
 /// # Ok::<(), laravel_rust_chat::ParseError>(())
 /// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatDraft", type = "string"))]
 pub struct Draft(String);
 
 impl Draft {

@@ -27,11 +27,12 @@ use crate::ParseError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatMember"))]
 pub enum Member {
     /// A person: an account of the application, by its key.
-    Person(i64),
+    Person(#[cfg_attr(feature = "typescript", ts(type = "number"))] i64),
     /// An AI agent of the application, by its key.
-    Agent(i64),
+    Agent(#[cfg_attr(feature = "typescript", ts(type = "number"))] i64),
 }
 
 impl Member {

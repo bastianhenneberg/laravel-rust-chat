@@ -1,0 +1,234 @@
+import { Link } from '@inertiajs/react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { type ChatShownMessage } from '@/wayfinder/pages';
+
+import { type ChatFound } from './answers';
+import { ChatRefusal, toast, useApi } from './api';
+import { Composer } from './composer';
+import { MessageDocument } from './document';
+import { errorText, useTranslation } from './i18n';
+import { MessageItem } from './message';
+import { useNames } from './people';
+import { useChat } from './state';
+
+/** What the side panel shows. */
+export type Panel =
+    | { kind: 'thread'; root: ChatShownMessage }
+    | { kind: 'pins' }
+    | { kind: 'bookmarks' }
+    | { kind: 'search'; q: string };
+
+function useRefusalToast() {
+    const { t } = useTranslation();
+    return (error: unknown) =>
+        toast('error', 'chat.toasts.refused', {
+            reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
+        });
+}
+
+function Found({ messages, empty }: { messages: ChatShownMessage[] | null; empty: string }) {
+    const { t, tc } = useTranslation();
+    const api = useApi();
+    const { state, dispatch } = useChat();
+    const nameOf = useNames(state.people);
+    const refused = useRefusalToast();
+
+    if (messages === null) {
+        return <p className="p-4 text-sm text-muted-foreground">{t('chat.loading')}</p>;
+    }
+    if (messages.length === 0) {
+        return (
+            <Empty>
+                <EmptyHeader>
+                    <EmptyTitle>{empty}</EmptyTitle>
+                </EmptyHeader>
+            </Empty>
+        );
+    }
+    return (
+        <ul className="grid gap-3 p-4">
+            {messages.map((message) => (
+                <li key={message.id} className="grid gap-1 rounded-md border p-3">
+                    <span className="text-sm font-medium">
+                        <bdi>{nameOf(message.author)}</bdi>
+                    </span>
+                    {message.document ? (
+                        <MessageDocument document={message.document} nameOf={nameOf} />
+                    ) : (
+                        <p className="text-sm text-muted-foreground">
+                            {tc('chat.list.files', message.attachments.length)}
+                        </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                        <Link
+                            href={api.conversationUrl(message.conversation_id)}
+                            className="text-sm text-primary underline underline-offset-4"
+                        >
+                            {t('chat.panels.open')}
+                        </Link>
+                        {state.open?.pins?.includes(message.id) && (
+                            <Button
+                                type="button"
+                                variant="link"
+                                size="sm"
+                                className="h-auto px-0"
+                                onClick={() =>
+                                    api
+                                        .pin(message.id, false)
+                                        .then(() => {
+                                            dispatch({ type: 'pinned', message: message.id, on: false });
+                                            toast('success', 'chat.toasts.unpinned');
+                                        })
+                                        .catch(refused)
+                                }
+                            >
+                                {t('chat.message.unpin')}
+                            </Button>
+                        )}
+                    </div>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+function Thread({ root }: { root: ChatShownMessage }) {
+    const { t } = useTranslation();
+    const api = useApi();
+    const { state, dispatch } = useChat();
+    const refused = useRefusalToast();
+
+    useEffect(() => {
+        api.thread(root.id)
+            .then((thread) => dispatch({ type: 'thread', thread }))
+            .catch(refused);
+        return () => dispatch({ type: 'thread', thread: null });
+    }, [root.id]);
+
+    const thread = state.thread?.root.id === root.id ? state.thread : null;
+    const [loading, setLoading] = useState(false);
+
+    function earlier(before: number) {
+        setLoading(true);
+        api.thread(root.id, before)
+            .then(({ replies }) => dispatch({ type: 'earlier replies', replies }))
+            .catch(refused)
+            .finally(() => setLoading(false));
+    }
+
+    return (
+        <div className="flex min-h-0 flex-1 flex-col">
+            <ol className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={t('chat.thread.label')}>
+                <MessageItem message={thread?.root ?? root} inThread />
+                {thread?.replies.has_more && thread.replies.messages[0] && (
+                    <li className="flex justify-center p-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={loading}
+                            onClick={() => earlier(thread.replies.messages[0]!.id)}
+                        >
+                            {t('chat.thread.earlier')}
+                        </Button>
+                    </li>
+                )}
+                {thread?.replies.messages.map((reply) => (
+                    <MessageItem key={reply.id} message={reply} inThread />
+                ))}
+            </ol>
+            <Composer
+                conversation={root.conversation_id}
+                threadRoot={root.id}
+                onSent={(message) => dispatch({ type: 'sent', message })}
+            />
+        </div>
+    );
+}
+
+function Listed({ load, empty }: { load: () => Promise<ChatShownMessage[]>; empty: string }) {
+    const [messages, setMessages] = useState<ChatShownMessage[] | null>(null);
+    const refused = useRefusalToast();
+
+    useEffect(() => {
+        setMessages(null);
+        load()
+            .then(setMessages)
+            .catch((error: unknown) => {
+                setMessages([]);
+                refused(error);
+            });
+    }, [load]);
+
+    return <Found messages={messages} empty={empty} />;
+}
+
+export function SidePanel({ panel, onClose }: { panel: Panel | null; onClose: () => void }) {
+    const { t } = useTranslation();
+    const api = useApi();
+    const { state, dispatch } = useChat();
+    const open = state.open?.id ?? null;
+
+    const load = useMemo(() => {
+        const withAuthors = (found: Promise<ChatFound>) =>
+            found.then(({ authors, messages }) => {
+                dispatch({ type: 'profiles', profiles: authors });
+                return messages;
+            });
+        switch (panel?.kind) {
+            case 'pins':
+                return open === null ? null : () => api.pins(open);
+            case 'bookmarks':
+                return () => withAuthors(api.bookmarks());
+            case 'search': {
+                const q = panel.q;
+                return () => withAuthors(api.search(q));
+            }
+            default:
+                return null;
+        }
+    }, [panel, open]);
+
+    let title = '';
+    let description: string | undefined;
+    let body: ReactNode = null;
+    switch (panel?.kind) {
+        case 'thread':
+            title = t('chat.thread.title');
+            body = <Thread root={panel.root} />;
+            break;
+        case 'pins':
+            title = t('chat.panels.pins');
+            body = load && <Listed load={load} empty={t('chat.panels.no_pins')} />;
+            break;
+        case 'bookmarks':
+            title = t('chat.panels.bookmarks');
+            body = load && <Listed load={load} empty={t('chat.panels.no_bookmarks')} />;
+            break;
+        case 'search':
+            title = t('chat.search.title');
+            description = t('chat.search.for', { q: panel.q });
+            body = load && <Listed load={load} empty={t('chat.search.nothing')} />;
+            break;
+        case undefined:
+            break;
+    }
+
+    return (
+        <Sheet open={panel !== null} onOpenChange={(isOpen) => !isOpen && onClose()}>
+            <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:w-[28rem]">
+                <SheetHeader className="border-b">
+                    <SheetTitle>{title}</SheetTitle>
+                    <SheetDescription className={description ? undefined : 'sr-only'}>
+                        {description ?? title}
+                    </SheetDescription>
+                </SheetHeader>
+                {body}
+            </SheetContent>
+        </Sheet>
+    );
+}

@@ -70,6 +70,10 @@ pub(crate) struct MemberRow {
 }
 
 impl MemberRow {
+    pub(crate) const fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
     pub(crate) const fn member(&self) -> Member {
         Member::from_columns(self.member_kind, self.member_id)
     }

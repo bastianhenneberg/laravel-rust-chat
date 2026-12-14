@@ -66,8 +66,11 @@ mod refused;
 mod rows;
 mod search;
 mod sending;
+mod status;
 mod title;
 mod transcription;
+#[cfg(feature = "ui")]
+mod ui;
 mod visible;
 #[cfg(feature = "webhooks")]
 mod webhooks;
@@ -88,7 +91,7 @@ pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
     Change, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent, MessageTranscribed,
-    PinChanged, ReactionChanged, ReadUpTo, Typing,
+    PinChanged, ReactionChanged, ReadUpTo, StatusChanged, Typing,
 };
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
@@ -104,8 +107,11 @@ pub use reading::{Unread, mark_read, unread_of};
 pub use refused::Refused;
 pub use search::{MAX_SEARCH_CHARS, Search, search};
 pub use sending::{APPEND_WINDOW_SECONDS, Sent, append, delete, delete_as_moderator, edit, send};
+pub use status::{Availability, MAX_STATUS_NOTE_CHARS, Status, StatusNote, clear_status, set_status, statuses_for};
 pub use title::Title;
 pub use transcription::{Recording, Transcriber};
+#[cfg(feature = "ui")]
+pub use ui::assert_ui_current;
 #[cfg(feature = "webhooks")]
 pub use webhooks::{
     Endpoint, EndpointId, InvalidSecret, SignedWebhooks, WebhookDelivery, WebhookSecret, WebhookSubscribers,
@@ -132,13 +138,15 @@ const TYPING_PER_MINUTE: u32 = 30;
 /// message with files.
 pub fn routes<U: ChatUser>(route: &mut Router) {
     use ChatAbility::{CreateChannels, CreateGroups, Use};
-    use http::{Allows, attachments, conversations, messages};
+    use http::{Allows, attachments, conversations, messages, status};
 
     route
         .middleware(Authenticate)
         .middleware(Allows::<U>::to(Use))
         .group(|route| {
             route.middleware(LimitBody::bytes(http::BODY_LIMIT)).group(|route| {
+                #[cfg(feature = "ui")]
+                route.get("", http::pages::index::<U>);
                 route.get("/conversations", conversations::index::<U>);
                 route.post("/directs", conversations::store_direct::<U>);
                 route
@@ -147,6 +155,9 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
                 route
                     .post("/channels", conversations::store_channel::<U>)
                     .middleware(Allows::<U>::to(CreateChannels));
+                #[cfg(feature = "ui")]
+                route.get("/conversations/{conversation}", http::pages::show::<U>);
+                #[cfg(not(feature = "ui"))]
                 route.get("/conversations/{conversation}", conversations::show::<U>);
                 route.post("/conversations/{conversation}/join", conversations::join::<U>);
                 route.put(
@@ -181,6 +192,8 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
                 route.get("/search", messages::search::<U>);
                 route.get("/unread", messages::unread::<U>);
                 route.get("/people", messages::people::<U>);
+                route.put("/status", status::update::<U>);
+                route.delete("/status", status::destroy::<U>);
                 route.get("/attachments/{attachment}", attachments::show::<U>);
                 route
                     .get("/attachments/{attachment}/file/{viewer}", attachments::file::<U>)

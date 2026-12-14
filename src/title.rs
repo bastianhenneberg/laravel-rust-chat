@@ -16,6 +16,7 @@ use crate::ParseError;
 /// # Ok::<(), laravel_rust_chat::ParseError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatTitle", type = "string"))]
 pub struct Title(String);
 
 const MAX_CHARS: usize = 120;

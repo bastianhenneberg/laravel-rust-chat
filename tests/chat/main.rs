@@ -14,6 +14,8 @@ mod measuring;
 mod members;
 mod opening;
 mod order;
+#[cfg(feature = "ui")]
+mod pages;
 mod pins;
 mod preferences;
 mod reactions;
@@ -23,6 +25,7 @@ mod routes;
 mod schema;
 mod searching;
 mod sending;
+mod status;
 mod web;
 #[cfg(feature = "webhooks")]
 mod webhooks;

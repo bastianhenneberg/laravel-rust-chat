@@ -90,10 +90,10 @@ impl Chat {
                 "chat_preferences_set",
                 json!({ "conversation": c, "notify": "mentions" }),
             ),
-            ("chat_draft_save", json!({ "conversation": c, "draft": "Later" })),
             ("chat_read_mark", json!({ "conversation": c, "up_to": m })),
             ("chat_typing", json!({ "conversation": c })),
             ("chat_message_send", json!({ "conversation": c, "body": "Hello" })),
+            ("chat_draft_save", json!({ "conversation": c, "draft": "Later" })),
             (
                 "chat_message_append",
                 json!({ "conversation": c, "message": m, "text": " v2" }),
@@ -112,6 +112,8 @@ impl Chat {
             ("chat_bookmark", json!({ "conversation": c, "message": m })),
             ("chat_unbookmark", json!({ "conversation": c, "message": m })),
             ("chat_message_delete", json!({ "conversation": c, "message": m })),
+            ("chat_status_clear", json!({})),
+            ("chat_status_set", json!({ "availability": "busy", "note": "Workshop" })),
         ]
     }
 
@@ -165,6 +167,17 @@ impl Chat {
                 json!({ "conversation": c, "message": m, "emoji": "not one" }),
                 "emoji",
             ),
+            ("chat_status_set", json!({ "availability": "asleep" }), "availability"),
+            (
+                "chat_status_set",
+                json!({ "availability": "away", "note": "back \u{202e}yadnom" }),
+                "note",
+            ),
+            (
+                "chat_status_set",
+                json!({ "availability": "away", "until": "2001-01-01T00:00:00Z" }),
+                "until",
+            ),
         ]
     }
 }
@@ -180,6 +193,7 @@ async fn rows() -> laravel::Result<Vec<u64>> {
         "chat_pins",
         "chat_bookmarks",
         "chat_attachments",
+        "chat_statuses",
     ] {
         rows.push(count(table).await?);
     }
@@ -232,7 +246,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 31);
+    assert_eq!(names(&all).len(), 33);
     assert_eq!(
         names(&read),
         [
@@ -465,6 +479,17 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
         .exists()
         .await?;
     assert!(grace_joined);
+    let status: (String, Option<String>) = db::table("chat_statuses")
+        .filter(col("member_id").eq(ada.id))
+        .select(["availability", "note"])
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(
+        status,
+        ("busy".to_owned(), Some("Workshop".to_owned())),
+        "taken away, then set"
+    );
     Ok(())
 }
 

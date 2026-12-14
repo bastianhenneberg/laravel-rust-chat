@@ -42,20 +42,26 @@ impl fmt::Display for AttachmentId {
 /// through a short-lived signed address.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatAttachment"))]
 pub struct Attachment {
     /// The attachment.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub id: AttachmentId,
     /// The message it was sent with.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub message_id: MessageId,
     /// The file's name as it was sent.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub name: FileName,
     /// The type read from the file's first bytes, such as `image/png`; `application/octet-stream` when they name none.
     pub media_type: String,
     /// The file's size in bytes.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub size: u64,
     /// What a voice message says, once it was transcribed.
     pub transcript: Option<String>,
     /// When it was sent.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub created_at: Timestamp,
     #[serde(skip)]
     pub(crate) disk: String,

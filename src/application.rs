@@ -18,7 +18,9 @@ use crate::rows::MemberRow;
 use crate::{Context, ConversationId, Member, Message, MessageId, Notify};
 
 /// What someone may do in the chat; the application answers it in [`ChatUser::may`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatAbility"))]
 #[non_exhaustive]
 pub enum ChatAbility {
     /// Use the chat at all: read and write in their conversations, open direct conversations.
@@ -70,6 +72,7 @@ pub trait ChatUser: Authenticatable<Id = i64> {
 /// How the application shows a member: their name and, if they have one, the address of their picture.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatProfile"))]
 pub struct Profile {
     /// The name shown for them.
     pub name: String,
@@ -121,6 +124,7 @@ pub trait ChatDirectory: Send + Sync + 'static {
 /// How the application shows a context: its title and where it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatContextLink"))]
 pub struct ContextLink {
     /// The context's title, such as the project's name.
     pub title: String,

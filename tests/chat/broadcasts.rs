@@ -23,9 +23,14 @@ async fn a_message_goes_to_the_own_channel_of_each_member(_app: Application) -> 
         event.channels == both
             && event.payload["message"]["body"] == "Hello <@p:2>"
             && event.payload["message"]["author"] == serde_json::json!({ "kind": "person", "id": 1 })
+            && event.payload["document"]["blocks"][0]["content"][1]
+                == serde_json::json!({ "type": "mention", "member": { "kind": "person", "id": 2 } })
     });
     broadcasts.assert_broadcasted_where::<MessageEdited>(|event| {
-        event.channels == both && event.payload["message"]["body"] == "Hello again"
+        event.channels == both
+            && event.payload["message"]["body"] == "Hello again"
+            && event.payload["document"]["blocks"][0]["content"][0]
+                == serde_json::json!({ "type": "text", "text": "Hello again" })
     });
     broadcasts.assert_broadcasted_where::<MessageDeleted>(|event| {
         event.channels == both && event.payload["message_id"] == sent.id.get() && event.payload.get("body").is_none()

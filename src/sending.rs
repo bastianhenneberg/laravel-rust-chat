@@ -38,7 +38,8 @@ pub struct Sent {
 /// in its thread. `<@all>` mentions every other member: the application lets only who may mention everyone send it.
 /// A message with a client's key that `author` sent before is that message, sent once. A voice message is transcribed
 /// once it is sent, when the application gave the chat a [`Transcriber`](crate::Transcriber). The files of a message
-/// must be stored already; they belong to it once it is sent.
+/// must be stored already; they belong to it once it is sent. A message to the conversation, not to a thread, takes the
+/// place of the author's draft there, which is cleared.
 ///
 /// # Errors
 ///
@@ -87,6 +88,12 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             .filter(col("id").ne(author_row.id))
             .update(unread_change(message.thread_root, 1))
             .await?;
+        if message.thread_root.is_none() && author_row.has_draft() {
+            db::table("chat_members")
+                .filter(col("id").eq(author_row.id))
+                .update(values! { draft: None::<String> })
+                .await?;
+        }
         change_mentions(&mentioned, 1).await?;
         if let Some(root) = message.thread_root {
             db::table("chat_messages")
@@ -119,16 +126,19 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             reactions: Vec::new(),
             attachments,
         };
-        if sent.kind == MessageKind::Voice {
-            transcription::queue(&sent).await?;
-        }
         MessageSent {
             conversation_id: conversation.id,
+            document: sent.body.as_ref().map(Body::document),
             message: sent.clone(),
             recipients: std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect(),
         }
         .dispatch()
         .await?;
+        // Both wait for the commit and then go in this order: a transcript heard before its message would be lost
+        // on a page, as it would be with a queue that runs the job at once.
+        if sent.kind == MessageKind::Voice {
+            transcription::queue(&sent).await?;
+        }
         application::announce(&sent, &others, &mentioned, now).await?;
         Ok(Sent {
             message: sent,
@@ -204,6 +214,7 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         let message = loaded(vec![own_message(id, editor).await?]).await?.remove(0);
         MessageEdited {
             conversation_id: conversation.id,
+            document: message.body.as_ref().map(Body::document),
             message: message.clone(),
             recipients: recipients(conversation.id).await?,
         }
@@ -273,6 +284,7 @@ pub async fn append(id: MessageId, author: Member, text: &str) -> laravel::Resul
         MessageAppended {
             conversation_id: conversation.id,
             message_id: id,
+            document: body.document(),
             body: body.clone(),
             recipients: recipients(conversation.id).await?,
         }

@@ -23,6 +23,7 @@ use crate::ParseError;
 /// # Ok::<(), laravel_rust_chat::ParseError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatEmoji", type = "string"))]
 pub struct Emoji(String);
 
 /// The most bytes an emoji takes; a subdivision's flag, the longest in use, takes 28.

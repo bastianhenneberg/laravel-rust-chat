@@ -128,7 +128,7 @@ pub async fn set_preferences(
     .await
 }
 
-/// Keeps `draft` as what `member` started to write in the conversation; nothing clears it.
+/// Keeps `draft` as what `member` started to write in the conversation, until they send a message to it.
 ///
 /// # Errors
 ///

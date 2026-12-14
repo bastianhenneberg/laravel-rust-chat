@@ -1,0 +1,192 @@
+//! The chat's page for a browser: the member's conversations beside the one they opened, with its newest messages.
+//! What the page does from there, such as sending or opening a thread, it asks the routes for as JSON.
+
+use std::collections::HashMap;
+
+use laravel::db::{self, FromRow, col};
+use laravel::inertia::Page;
+use laravel::prelude::*;
+use serde::Serialize;
+
+use super::Profiled;
+use super::conversations::{Shown, shown};
+use super::shown::{ShownMessages, profiled};
+use crate::member::MemberKind;
+use crate::{ChatAbility, ChatUser, ConversationId, ConversationKind, Listed, Member, Shelf, Status};
+
+/// `GET /`: the user's conversations, none of them opened.
+pub(crate) async fn index<U: ChatUser>(user: Authenticated<U>) -> laravel::Result<Page> {
+    page(&*user, None).await
+}
+
+/// `GET /conversations/{conversation}`: the page with the conversation opened; as JSON, the conversation with its
+/// members' profiles and its context, as without the feature `ui`.
+pub(crate) async fn show<U: ChatUser>(
+    user: Authenticated<U>,
+    Params(id): Params<ConversationId>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if request.wants_json() {
+        return Ok(Json(shown(id, user.member()).await?).into_response());
+    }
+    Ok(page(&*user, Some(id)).await?.into_response())
+}
+
+/// The page with the conversation `opened`, when there is one, which `user` is a member of.
+pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) -> laravel::Result<Page> {
+    let me = user.member();
+    let conversations = crate::conversations_of(me, Shelf::inbox()).await?;
+    let counterparts = counterparts(me, &conversations).await?;
+    let opened = match opened {
+        Some(id) => {
+            let shown = shown(id, me).await?;
+            Some(Opened {
+                shown,
+                messages: crate::history::messages_of_member(id, crate::Page::Latest)
+                    .await?
+                    .into(),
+            })
+        }
+        None => None,
+    };
+
+    let mut people: Vec<Member> = std::iter::once(me)
+        .chain(counterparts.values().copied())
+        .chain(conversations.iter().filter_map(|row| row.last_message.as_ref()?.author))
+        .collect();
+    people.sort_unstable();
+    people.dedup();
+    let mut shown_people = people.clone();
+    if let Some(opened) = &opened {
+        shown_people.extend_from_slice(opened.shown.members());
+    }
+    let statuses = crate::statuses_for(me, &shown_people)
+        .await?
+        .into_iter()
+        .map(|(member, status)| Statused { member, status })
+        .collect();
+
+    let page = IndexPage {
+        me: Me {
+            member: me,
+            abilities: abilities_of(user).await?,
+        },
+        conversations: conversations
+            .into_iter()
+            .map(|listed| Row {
+                counterpart: counterparts.get(&listed.conversation.id).copied(),
+                listed,
+            })
+            .collect(),
+        people: profiled(&people).await?,
+        statuses,
+        opened,
+        base: route!(index::<U>)?,
+    };
+    Ok(page.render())
+}
+
+/// What `user` may do besides using the chat, as the page offers it.
+async fn abilities_of<U: ChatUser>(user: &U) -> laravel::Result<Vec<ChatAbility>> {
+    use ChatAbility::{CreateChannels, CreateGroups, MentionEveryone, Moderate, UseVoice};
+
+    let mut abilities = Vec::new();
+    for ability in [CreateGroups, CreateChannels, MentionEveryone, Moderate, UseVoice] {
+        if user.may(ability).await? {
+            abilities.push(ability);
+        }
+    }
+    Ok(abilities)
+}
+
+/// The other member of each direct conversation among `conversations`, in one query.
+async fn counterparts(me: Member, conversations: &[Listed]) -> laravel::Result<HashMap<ConversationId, Member>> {
+    let directs: Vec<ConversationId> = conversations
+        .iter()
+        .filter(|row| row.conversation.kind == ConversationKind::Direct)
+        .map(|row| row.conversation.id)
+        .collect();
+    if directs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<Counterpart> = db::table("chat_members")
+        .filter(col("conversation_id").is_in(&directs))
+        .filter(!me.is_in_columns("member"))
+        .select(["conversation_id", "member_kind", "member_id"])
+        .get()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.conversation_id,
+                Member::from_columns(row.member_kind, row.member_id),
+            )
+        })
+        .collect())
+}
+
+#[derive(Debug, FromRow)]
+struct Counterpart {
+    conversation_id: ConversationId,
+    member_kind: MemberKind,
+    member_id: i64,
+}
+
+/// The chat: the member's conversations, and the one they opened.
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/chat/Index")]
+struct IndexPage {
+    /// Who reads, and what they may do.
+    me: Me,
+    /// Their conversations, the most recently active first.
+    conversations: Vec<Row>,
+    /// How the application shows the members the page names: the reader, the other member of each direct
+    /// conversation and the authors of the newest messages.
+    people: Vec<Profiled>,
+    /// The statuses of the people the page shows who share a conversation with the reader, the reader's own included.
+    statuses: Vec<Statused>,
+    /// The conversation opened, with its newest messages.
+    opened: Option<Opened>,
+    /// Where the chat's routes are, which the page's requests start with.
+    base: String,
+}
+
+/// Who reads the page, and what the application lets them do besides using the chat.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(rename = "ChatMe")]
+struct Me {
+    member: Member,
+    /// What they may do besides reading and writing in their conversations.
+    abilities: Vec<ChatAbility>,
+}
+
+/// A conversation in the list, with the other member of a direct one, after whom it is named.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(rename = "ChatRow")]
+struct Row {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    listed: Listed,
+    counterpart: Option<Member>,
+}
+
+/// A member's status.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(rename = "ChatStatused")]
+struct Statused {
+    member: Member,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    status: Status,
+}
+
+/// The conversation opened: as [`Shown`], with its newest messages.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(rename = "ChatOpened")]
+struct Opened {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    shown: Shown,
+    messages: ShownMessages,
+}

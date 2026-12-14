@@ -556,6 +556,7 @@ pub(crate) async fn touch(conversation: ConversationId) -> laravel::Result<()> {
 /// A conversation as one of its members sees it: with their place in it and who else belongs to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatPresent"))]
 pub struct Present {
     /// The conversation.
     pub conversation: Conversation,

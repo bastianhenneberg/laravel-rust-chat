@@ -2,8 +2,8 @@
 
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    DRAFT_TOO_LONG, Draft, MAX_BODY_CHARS, Notify, ParseError, Preferences, Shelf, conversations_of, membership_of,
-    open_direct, save_draft, set_preferences,
+    Body, DRAFT_TOO_LONG, Draft, MAX_BODY_CHARS, NewMessage, Notify, ParseError, Preferences, Shelf, conversations_of,
+    membership_of, open_direct, save_draft, send, set_preferences,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE};
@@ -63,6 +63,31 @@ async fn a_draft_is_kept_for_its_member_alone(_app: Application) -> laravel::Res
     assert_eq!(membership_of(direct.id, ADA).await?.draft, None);
     save_draft(direct.id, GRACE, Some(Draft::parse("  \n ")?)).await?;
     assert_eq!(membership_of(direct.id, GRACE).await?.draft, None);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_message_to_the_conversation_takes_the_place_of_the_draft(_app: Application) -> laravel::Result<()> {
+    let direct = open_direct(ADA, GRACE).await?;
+    let root = send(direct.id, ADA, NewMessage::text(Body::parse("Monday?")?))
+        .await?
+        .message;
+    save_draft(direct.id, GRACE, Some(Draft::parse("Agreed")?)).await?;
+    save_draft(direct.id, ADA, Some(Draft::parse("Still writing")?)).await?;
+
+    send(
+        direct.id,
+        GRACE,
+        NewMessage::text(Body::parse("In the thread")?).in_thread_of(root.id),
+    )
+    .await?;
+    let draft = membership_of(direct.id, GRACE).await?.draft;
+    assert_eq!(draft.as_ref().map(Draft::as_str), Some("Agreed"));
+
+    send(direct.id, GRACE, NewMessage::text(Body::parse("Agreed")?)).await?;
+    assert_eq!(membership_of(direct.id, GRACE).await?.draft, None);
+    let draft = membership_of(direct.id, ADA).await?.draft;
+    assert_eq!(draft.as_ref().map(Draft::as_str), Some("Still writing"));
     Ok(())
 }
 

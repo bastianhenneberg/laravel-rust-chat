@@ -43,6 +43,7 @@ impl fmt::Display for ConversationId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatConversationKind"))]
 pub enum ConversationKind {
     /// Two members, one conversation per pair.
     Direct,
@@ -55,8 +56,10 @@ pub enum ConversationKind {
 /// A conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatConversation"))]
 pub struct Conversation {
     /// The conversation's key.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub id: ConversationId,
     /// What kind of conversation it is.
     pub kind: ConversationKind,
@@ -65,10 +68,13 @@ pub struct Conversation {
     /// The record of the application a channel belongs to.
     pub context: Option<Context>,
     /// The newest message, a reply in a thread included.
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub last_message_id: Option<MessageId>,
     /// When the conversation was opened or its newest message was sent.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub last_activity_at: Timestamp,
     /// When the conversation was opened.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub created_at: Timestamp,
 }
 
@@ -76,6 +82,7 @@ pub struct Conversation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatRole"))]
 pub enum Role {
     /// Adds and removes members. Whoever opens a group or a channel owns it, and when the last owner leaves, the
     /// member who joined first takes over.
@@ -87,6 +94,7 @@ pub enum Role {
 /// What a member is notified of in a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatNotify"))]
 pub enum Notify {
     /// Every message.
     #[serde(rename = "all")]
@@ -102,8 +110,10 @@ pub enum Notify {
 /// A member's place in a conversation: their role, what they read and what they chose for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatMembership"))]
 pub struct Membership {
     /// The conversation.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub conversation_id: ConversationId,
     /// The member.
     pub member: Member,
@@ -112,8 +122,10 @@ pub struct Membership {
     /// What they are notified of.
     pub notify: Notify,
     /// Until when they hear nothing of the conversation, whatever `notify` says.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub muted_until: Option<Timestamp>,
     /// The newest message they read.
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub last_read_message_id: Option<MessageId>,
     /// The messages of others they haven't read: those after `last_read_message_id` that weren't deleted, without the
     /// replies in threads.
@@ -126,9 +138,11 @@ pub struct Membership {
     /// Whether they keep the conversation at the top of their list.
     pub is_pinned: bool,
     /// When they put the conversation away; a new message doesn't bring it back.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub archived_at: Option<Timestamp>,
     /// What they started to write.
     pub draft: Option<Draft>,
     /// When they joined.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub joined_at: Timestamp,
 }

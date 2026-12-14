@@ -24,16 +24,16 @@ use serde_json::{Map, Value, json};
 use crate::http::attachments::SIGNED_FOR_MINUTES;
 use crate::http::conversations::{self, ReadInput};
 use crate::http::messages::{self as routes, OlderQuery, Outgoing, PageQuery, reaction_of};
-use crate::http::parsed;
 use crate::http::signed::{address_for, upload_address};
+use crate::http::{parsed, status};
 use crate::locking::{Opening, direct_key, lock_ahead, lock_on_sqlite, locked_for_opening, membership};
 use crate::messages::{
     TOOL_ATTACHMENT_GET, TOOL_ATTACHMENT_UPLOAD_URL, TOOL_BOOKMARK, TOOL_BOOKMARKS_LIST, TOOL_CHANNEL_JOIN,
     TOOL_CHANNEL_OPEN, TOOL_CONVERSATION_GET, TOOL_CONVERSATIONS_LIST, TOOL_DIRECT_OPEN, TOOL_DRAFT_SAVE,
     TOOL_GROUP_CREATE, TOOL_MEMBER_REMOVE, TOOL_MEMBERS_ADD, TOOL_MESSAGE_APPEND, TOOL_MESSAGE_DELETE,
     TOOL_MESSAGE_EDIT, TOOL_MESSAGE_SEND, TOOL_MESSAGES_LIST, TOOL_PEOPLE, TOOL_PIN, TOOL_PINS_LIST,
-    TOOL_PREFERENCES_SET, TOOL_REACT, TOOL_READ_MARK, TOOL_SEARCH, TOOL_THREAD_GET, TOOL_TYPING, TOOL_UNBOOKMARK,
-    TOOL_UNPIN, TOOL_UNREACT, TOOL_UNREAD,
+    TOOL_PREFERENCES_SET, TOOL_REACT, TOOL_READ_MARK, TOOL_SEARCH, TOOL_STATUS_CLEAR, TOOL_STATUS_SET, TOOL_THREAD_GET,
+    TOOL_TYPING, TOOL_UNBOOKMARK, TOOL_UNPIN, TOOL_UNREACT, TOOL_UNREAD,
 };
 use crate::refused::refused;
 use crate::rows::MessageRow;
@@ -110,6 +110,8 @@ pub trait ChatHolder: McpHolder {
 /// | `chat_react`, `chat_unreact` | | reacts to a message, or takes it back |
 /// | `chat_pin`, `chat_unpin` | | pins a message, or unpins it |
 /// | `chat_bookmark`, `chat_unbookmark` | | bookmarks a message, or takes it out |
+/// | `chat_status_set` | | sets the holder's status |
+/// | `chat_status_clear` | | takes the holder's status away |
 ///
 /// Their descriptions come in the holder's language through [`ChatHolder::translate_tool`].
 ///
@@ -163,6 +165,8 @@ enum Action {
     Unpin,
     Bookmark,
     Unbookmark,
+    StatusSet,
+    StatusClear,
 }
 
 /// What a tool names first: the conversation, or a message or a file of it.
@@ -175,7 +179,7 @@ enum Names {
 }
 
 impl Action {
-    const ALL: [Self; 31] = [
+    const ALL: [Self; 33] = [
         Self::ConversationsList,
         Self::ConversationGet,
         Self::MessagesList,
@@ -207,6 +211,8 @@ impl Action {
         Self::Unpin,
         Self::Bookmark,
         Self::Unbookmark,
+        Self::StatusSet,
+        Self::StatusClear,
     ];
 
     const fn name(self) -> &'static str {
@@ -242,6 +248,8 @@ impl Action {
             Self::Unpin => "chat_unpin",
             Self::Bookmark => "chat_bookmark",
             Self::Unbookmark => "chat_unbookmark",
+            Self::StatusSet => "chat_status_set",
+            Self::StatusClear => "chat_status_clear",
         }
     }
 
@@ -278,6 +286,8 @@ impl Action {
             Self::Unpin => TOOL_UNPIN,
             Self::Bookmark => TOOL_BOOKMARK,
             Self::Unbookmark => TOOL_UNBOOKMARK,
+            Self::StatusSet => TOOL_STATUS_SET,
+            Self::StatusClear => TOOL_STATUS_CLEAR,
         }
     }
 
@@ -318,10 +328,14 @@ impl Action {
             | Self::MessageEdit
             | Self::React
             | Self::Pin
-            | Self::Bookmark => Effect::Updates,
-            Self::MemberRemove | Self::MessageDelete | Self::Unreact | Self::Unpin | Self::Unbookmark => {
-                Effect::Deletes
-            }
+            | Self::Bookmark
+            | Self::StatusSet => Effect::Updates,
+            Self::MemberRemove
+            | Self::MessageDelete
+            | Self::Unreact
+            | Self::Unpin
+            | Self::Unbookmark
+            | Self::StatusClear => Effect::Deletes,
         }
     }
 
@@ -334,7 +348,9 @@ impl Action {
             | Self::People
             | Self::DirectOpen
             | Self::GroupCreate
-            | Self::ChannelOpen => Names::Nothing,
+            | Self::ChannelOpen
+            | Self::StatusSet
+            | Self::StatusClear => Names::Nothing,
             Self::ConversationGet
             | Self::MessagesList
             | Self::PinsList
@@ -377,7 +393,8 @@ impl Action {
                 &["q", "conversation", "author", "from", "until", "attachments", "before"],
                 &["q"],
             ),
-            Self::Unread => (&[], &[]),
+            Self::Unread | Self::StatusClear => (&[], &[]),
+            Self::StatusSet => (&["availability", "note", "until"], &["availability"]),
             Self::People => (&["q"], &["q"]),
             Self::AttachmentGet => (&["conversation", "attachment"], &["conversation", "attachment"]),
             Self::DirectOpen => (&["member"], &["member"]),
@@ -467,6 +484,8 @@ impl Action {
             "client_ref" => json!({ "type": "string", "maxLength": 64, "description": "your own key for it" }),
             "text" => json!({ "type": "string", "description": "the text to add, starting with what separates it" }),
             "emoji" => json!({ "type": "string", "description": "one emoji" }),
+            "availability" => json!({ "type": "string", "enum": ["available", "busy", "away", "do_not_disturb"] }),
+            "note" => text(crate::MAX_STATUS_NOTE_CHARS),
             _ => json!({}),
         }
     }
@@ -552,6 +571,8 @@ impl Action {
             Self::DirectOpen => answer(&conversations::opened_direct(member, arguments(input).await?).await?),
             Self::GroupCreate => answer(&conversations::created_group(member, arguments(input).await?).await?),
             Self::ChannelOpen => answer(&conversations::opened_channel(member, arguments(input).await?).await?),
+            Self::StatusSet => answer(&status::set(member, arguments(input).await?).await?),
+            Self::StatusClear => crate::clear_status(member).await.map(nothing),
             _ => unreachable!("{} names a conversation", self.name()),
         }
     }

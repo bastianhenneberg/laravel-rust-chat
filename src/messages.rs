@@ -31,6 +31,11 @@ laravel_rust_support::messages! {
     TOO_MANY_REACTIONS = "React with at most 20 emoji to one message.";
     /// The error under `title` for a title that shows nothing, is too long or has control characters.
     TITLE_INVALID = "Enter a title of at most 120 characters.";
+    /// The error under `note` for a status note that shows nothing, is longer than
+    /// [`MAX_STATUS_NOTE_CHARS`](crate::MAX_STATUS_NOTE_CHARS) or has a control character.
+    STATUS_NOTE_INVALID = "Enter a note of at most 80 characters on one line.";
+    /// The error under `until` for a status that would end before it starts.
+    STATUS_UNTIL_PAST = "Choose a moment in the future.";
     /// The error under `draft` for a draft longer than [`MAX_BODY_CHARS`](crate::MAX_BODY_CHARS), or with a control
     /// character.
     DRAFT_TOO_LONG = "A draft has at most 8000 characters and no control characters.";
@@ -145,4 +150,8 @@ laravel_rust_support::messages! {
     TOOL_BOOKMARK = "Keeps a message among your bookmarks.";
     /// The description of the MCP tool `chat_unbookmark`.
     TOOL_UNBOOKMARK = "Takes a message out of your bookmarks.";
+    /// The description of the MCP tool `chat_status_set`.
+    TOOL_STATUS_SET = "Sets your status: available, busy, away or do_not_disturb, with a short note and when it ends. Only who shares a conversation with you sees it.";
+    /// The description of the MCP tool `chat_status_clear`.
+    TOOL_STATUS_CLEAR = "Takes your status away.";
 }

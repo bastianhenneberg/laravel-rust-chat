@@ -2,8 +2,8 @@ use std::fmt;
 
 use crate::messages::{
     BODY_CONTROL_CHARACTER, BODY_EMPTY, BODY_TOO_LONG, CLIENT_REF_INVALID, CONTEXT_KIND_INVALID, DRAFT_TOO_LONG,
-    EMOJI_INVALID, FILE_NAME_INVALID, LINK_SCHEME, MEMBER_INVALID, NESTED_TOO_DEEPLY, TEXT_TURNED_AROUND,
-    TITLE_INVALID, TOO_MANY_MENTIONS,
+    EMOJI_INVALID, FILE_NAME_INVALID, LINK_SCHEME, MEMBER_INVALID, NESTED_TOO_DEEPLY, STATUS_NOTE_INVALID,
+    TEXT_TURNED_AROUND, TITLE_INVALID, TOO_MANY_MENTIONS,
 };
 
 /// Why a text isn't one of the package's values. It displays as its message, one of [`MESSAGES`](crate::MESSAGES).
@@ -48,6 +48,8 @@ pub enum ParseError {
     ClientRef,
     /// Not a [`FileName`](crate::FileName).
     FileName,
+    /// Not a [`StatusNote`](crate::StatusNote).
+    StatusNote,
 }
 
 impl ParseError {
@@ -70,6 +72,7 @@ impl ParseError {
             Self::ContextKind => CONTEXT_KIND_INVALID,
             Self::ClientRef => CLIENT_REF_INVALID,
             Self::FileName => FILE_NAME_INVALID,
+            Self::StatusNote => STATUS_NOTE_INVALID,
         }
     }
 }

@@ -41,6 +41,13 @@ pub fn configure_chat(chat: ChatServiceProvider) -> ApplicationBuilder {
         })
         .with_providers(move |providers| {
             providers.add(chat);
+            // Only the page types, as an application generates them: the routes' functions are the application's to
+            // write, under the prefix it mounts the routes at.
+            #[cfg(feature = "ui")]
+            providers.add(
+                laravel_rust_wayfinder::WayfinderServiceProvider::new()
+                    .except([env!("CARGO_CRATE_NAME"), "laravel_rust_chat"]),
+            );
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
@@ -48,6 +55,14 @@ pub fn configure_chat(chat: ChatServiceProvider) -> ApplicationBuilder {
                 route.prefix("/chat").group(laravel_rust_chat::routes::<User>);
             });
             routing.channels(laravel_rust_chat::channels::<User>);
+        })
+        .with_middleware(|middleware, _| {
+            #[cfg(feature = "ui")]
+            middleware.web(|web| {
+                web.append(laravel::inertia::middleware(Pages));
+            });
+            #[cfg(not(feature = "ui"))]
+            let _ = middleware;
         })
         .with_envs([
             ("SESSION_DRIVER", "memory"),
@@ -59,6 +74,21 @@ pub fn configure_chat(chat: ChatServiceProvider) -> ApplicationBuilder {
             ("REVERB_HOST", "127.0.0.1"),
             ("REVERB_PORT", "9"),
         ])
+}
+
+/// The page around the chat's page, as small as Inertia lets it be.
+#[cfg(feature = "ui")]
+pub struct Pages;
+
+#[cfg(feature = "ui")]
+impl laravel::inertia::Middleware for Pages {
+    fn root_view(&self, page: &laravel::inertia::RootPage<'_>) -> laravel::Result<laravel::view::Html> {
+        Ok(laravel::view::Html::raw(format!(
+            "<html><head>{}</head><body>{}</body></html>",
+            page.head(),
+            page.body()
+        )))
+    }
 }
 
 pub fn create_app() -> Application {

@@ -8,6 +8,20 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- Pages with the feature `ui`: `GET /` and `GET /conversations/{c}` answer a browser with the chat's page, rendered
+  with Inertia, and `laravel chat:ui` writes it into the application, with `assert_ui_current` for its tests. The page
+  hears new messages and every change on the reader's own channel and who is online on `chat.presence`, through
+  `@laravel/echo-react` and `pusher-js` in the application. Changes answer with a toast, except sending, reactions,
+  reading and drafts, whose result shows in the history; errors always do.
+- A member's status, `PUT` and `DELETE /status`, `chat_status_set` and `chat_status_clear`: available, busy, away or
+  do not disturb, with a note of one line and an end, seen only by the member and who shares a conversation with
+  them, and heard as `StatusChanged`.
+- `MessageSent` and `MessageEdited` carry the text's `document`, as the routes show it, so a page draws a message it
+  hears without parsing its text.
+- The feature `typescript`: `ts_rs::TS` for the types the routes and pages show, named with a `Chat` prefix.
+- A message to a conversation, not to a thread, takes the place of the author's draft there, which it clears in the
+  same transaction; a voice message's transcription is queued after `MessageSent`, so a page hears the message before
+  its transcript even with a queue that runs at once.
 - MCP tools with the feature `mcp`: `mcp::tools` gives laravel-rust-mcp-access one tool for each route, which asks for
   the rights, then for the membership, then reads its arguments, and locks its conversation first when it changes
   something. `chat_attachment_get` and `chat_attachment_upload_url` hand out addresses signed for one member and five

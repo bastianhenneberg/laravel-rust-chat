@@ -6,7 +6,8 @@ threads, mentions, reactions, pins, bookmarks, drafts and unread counts, in the 
 This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](README.de.md)
 
 **In development.** Nothing is released yet. The crate holds the conversations and their messages as a Rust API and as
-JSON routes with their channels, files, voice messages and search, as MCP tools and as signed webhooks; pages follow.
+JSON routes with their channels, files, voice messages and search, as pages with the feature `ui`, as MCP tools and as
+signed webhooks.
 Report vulnerabilities as described in
 [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md).
 
@@ -125,6 +126,7 @@ field.
 | `GET /unread` | What the bell counts: conversations, messages and mentions |
 | `GET /people?q` | People to mention or add, from `ChatDirectory` |
 | `GET /attachments/{a}` | Leads to a file's signed address; see [Files](#files-and-voice-messages) |
+| `PUT`, `DELETE /status` | The account's status; see [Status](#status) |
 
 ## MCP tools
 
@@ -178,6 +180,7 @@ conversation or a context's channel first takes its turn as every opening does, 
 | `chat_conversations_list`, `chat_conversation_get`, `chat_messages_list`, `chat_thread_get`, `chat_pins_list`, `chat_bookmarks_list`, `chat_search`, `chat_unread`, `chat_people` | Read as the routes do |
 | `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Conversations and the holder's place in them |
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Messages; a `client_ref` makes sending again find the message |
+| `chat_status_set`, `chat_status_clear` | The holder's status, as `PUT` and `DELETE /status` |
 | `chat_message_append` | Adds text to the end of the holder's own message in the first two minutes after it was sent, for an answer that is streamed: each part reaches the members at once as `MessageAppended`, and counts as one unread message |
 | `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes, while the holder may still `Use` the chat and is a member |
 | `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation; when it is used, the holder must still be a member who may `Use` the chat, and `<@all>` and voice need the right both when it was given and when it is used; posting to it again answers with the message it sent |
@@ -241,6 +244,15 @@ lets subscribers whisper by default, and on a private or presence channel it can
 A channel keeps nothing for who isn't listening: a page that reconnects, after a restart of Reverb or a network that
 dropped, catches up with `GET /conversations/{c}/messages?after={last}`.
 
+## Status
+
+A member says how reachable they are: `available`, `busy`, `away` or `do_not_disturb`, with a note of one line of at
+most 80 characters and, if they like, the time it ends (`until`, which must lie ahead). `PUT /status` sets it and
+`DELETE /status` takes it back; both answer with the status and broadcast `StatusChanged` on the member's own channel
+and the channels of who shares a conversation with them. A status is no directory: only the member and who shares a
+conversation with them see it, on the page and in `statuses_for`; nobody else learns that one is set. The note keeps
+the rules of a message's text: a character that turns text around or a control character answers `422`.
+
 ## Files and voice messages
 
 A message holds up to 10 files of up to 25 MB each, `Uploads` changes both and the disk, `local` unless the
@@ -269,6 +281,64 @@ first, the next page `.before(last)`. Filters: `.in_conversation`, `.by(author)`
 `.with_files()`. On PostgreSQL the words are found in German, with their forms (`Rechnungen` finds `Rechnung`) and as
 a search engine reads them (`"…"`, `or`, `-`), through a GIN index; MySQL and MariaDB find whole words with their
 full-text index; SQLite finds each word as part of a word.
+
+## Pages
+
+With the feature `ui`, `GET /` under the chat's prefix and `GET /conversations/{c}` answer a browser with the chat's
+page, rendered with Inertia: the list of conversations with their status and unread counts, the open conversation with
+its history, threads in a side panel, search, pins, bookmarks, drafts, the reader's status and voice messages. A client
+that asks for JSON still gets JSON. On a phone the list and the open conversation take the screen in turn.
+
+Run `laravel chat:ui` after installing and after every update: it writes the pages to `resources/js/pages/vendor/chat`
+and `resources/js/vendor/chat`, replacing what an earlier version wrote, and Vite builds them with your own pages.
+Check the files in. The command replaces and removes only files that start with its line
+`// Generated by laravel-rust-chat …`, and names a shadcn/ui component the pages need that your application lacks,
+before it writes anything: `avatar`, `badge`, `button`, `checkbox`, `dialog`, `dropdown-menu`, `empty`, `field`,
+`input`, `select`, `sheet` and `textarea`. `assert_ui_current` in a test of your application fails when the files are
+older than the crate. The pages read their props from `@/wayfinder/pages`, which `laravel wayfinder:generate` writes
+from the crate's Rust types, whose names begin with `Chat`; run it after `laravel chat:ui`. What the routes answer as
+JSON beside the props is in `vendor/chat/answers.ts`, which a test of the crate keeps to the Rust types.
+
+New messages, edits, reactions, transcripts, typing, statuses and who is online arrive over the reader's own channel
+and `chat.presence` (see [Real time](#real-time)), through
+[`@laravel/echo-react`](https://www.npmjs.com/package/@laravel/echo-react), which brings `laravel-echo`, and
+[`pusher-js`](https://www.npmjs.com/package/pusher-js) for Reverb's protocol. Both are MIT, maintained by Laravel and
+Pusher, and what the framework's broadcasting guide uses; the pages need them because nothing else in an Inertia
+application listens to Reverb. Add them to your application and configure Echo once, where the application starts:
+
+```shell
+npm install @laravel/echo-react pusher-js
+```
+
+```ts
+import { socketId } from '@inertiajs/react';
+import { configureEcho, echo } from '@laravel/echo-react';
+
+configureEcho({
+    broadcaster: 'reverb',
+    key: import.meta.env.VITE_REVERB_APP_KEY,
+    wsHost: import.meta.env.VITE_REVERB_HOST,
+    wsPort: Number(import.meta.env.VITE_REVERB_PORT),
+    wssPort: Number(import.meta.env.VITE_REVERB_PORT),
+    forceTLS: import.meta.env.VITE_REVERB_SCHEME === 'https',
+    enabledTransports: ['ws', 'wss'],
+    namespace: false,
+});
+socketId.resolveUsing(() => echo().socketId());
+```
+
+`namespace: false` is needed: the chat's events are named after their Rust types, without a PHP namespace. An
+application with laravel-rust-security-headers allows Reverb's address in its policy,
+`.allow(Directive::ConnectSrc, Source::host("wss://reverb.example.com"))`, and the microphone for voice messages,
+`.permissions_policy(PermissionsPolicy::strict().allow(Feature::Microphone, Allow::SelfOrigin))`: the strict defaults
+refuse both, and the page then hears nothing, or offers no recording.
+
+Every change answers with a toast, an error always, except for four whose result shows at once in the history: sending,
+a reaction, reading and saving a draft. `vendor/chat/toasts.ts` holds the toasts' texts, for the place your application
+shows its toasts. The pages' wording comes in German and English (`vendor/chat/i18n`); any text can be overridden under
+the same key in the translations your pages share. A refusal from the server is shown in the reader's language by the
+name of its message in `MESSAGES`. Without the feature the crate brings no Inertia and no TypeScript; the
+`typescript` feature alone gives the types `ts_rs::TS`.
 
 ## Rules every change keeps
 
@@ -305,7 +375,7 @@ full-text index; SQLite finds each word as part of a word.
   (PostgreSQL, MySQL, MariaDB); with 50 ms more in `may`, 3.3 to 4.1 s; with 1.1 s more, a call ends after 30 s with
   `503`. Over the routes the application is asked before the lock, and an opening waited at most 0.3 to 0.6 s. Keep
   these answers fast.
-- Read receipts per person, pages, thumbnails, deleting old messages and calls come later.
+- Read receipts per person, thumbnails, deleting old messages and calls come later.
 
 ## Developing
 

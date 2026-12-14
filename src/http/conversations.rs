@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 use serde::Serialize;
 
+use super::shown::{ShownMessage, profiled};
 use super::{Actor, Profiled, application, member_of, parsed};
 use crate::events::Typing;
 use crate::locking::{membership, recipients};
@@ -152,15 +153,26 @@ pub(crate) async fn opened_channel(owner: Member, input: NewConversationInput) -
 /// A conversation with its members' profiles, in the order they joined, and its context, as the application shows
 /// them.
 #[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatShown"))]
 pub(crate) struct Shown {
     #[serde(flatten)]
+    #[cfg_attr(feature = "typescript", ts(flatten))]
     present: Present,
     profiles: Vec<Profiled>,
     context_link: Option<ContextLink>,
 }
 
+impl Shown {
+    /// The conversation's active members.
+    #[cfg(feature = "ui")]
+    pub(crate) fn members(&self) -> &[Member] {
+        &self.present.members
+    }
+}
+
 /// `GET /conversations/{conversation}`: the conversation, the user's place in it, its members with their profiles,
-/// and its context.
+/// and its context. With the feature `ui`, [`pages::show`](super::pages::show) answers instead, with this for JSON.
+#[cfg(not(feature = "ui"))]
 pub(crate) async fn show<U: ChatUser>(
     user: Authenticated<U>,
     Params(id): Params<ConversationId>,
@@ -171,15 +183,10 @@ pub(crate) async fn show<U: ChatUser>(
 /// The conversation `id` as `viewer` sees it, with its members' profiles and its context.
 pub(crate) async fn shown(id: ConversationId, viewer: Member) -> laravel::Result<Shown> {
     let present = crate::conversation(id, viewer).await?;
-    let application = application().await?;
-    let mut profiles = application.profiles(&present.members).await?;
-    let profiles = present
-        .members
-        .iter()
-        .filter_map(|member| Some(Profiled::new(*member, profiles.remove(member)?)))
-        .collect();
+    let profiles = profiled(&present.members).await?;
     let context_link = match &present.conversation.context {
-        Some(context) => application
+        Some(context) => application()
+            .await?
             .describe(std::slice::from_ref(context))
             .await?
             .remove(context),
@@ -384,7 +391,8 @@ pub(crate) async fn pins<U: ChatUser>(
     user: Authenticated<U>,
     Params(id): Params<ConversationId>,
 ) -> laravel::Result<Response> {
-    Ok(Json(crate::pins_of(id, user.member()).await?).into_response())
+    let pins = crate::pins_of(id, user.member()).await?;
+    Ok(Json(pins.into_iter().map(ShownMessage::from).collect::<Vec<_>>()).into_response())
 }
 
 /// The members `texts` name, or `422` under `members` for one that names none.

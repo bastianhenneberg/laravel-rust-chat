@@ -15,7 +15,9 @@ use laravel::event::Event;
 use serde::Serialize;
 
 use crate::body::Redacted;
-use crate::{AttachmentId, Body, ConversationId, ConversationKind, Emoji, Member, Message, MessageId};
+use crate::{
+    AttachmentId, Body, ConversationId, ConversationKind, Document, Emoji, Member, Message, MessageId, Status,
+};
 
 /// A message was sent: the message as stored.
 #[derive(Clone, Debug, Event)]
@@ -26,6 +28,8 @@ pub struct MessageSent {
     pub conversation_id: ConversationId,
     /// The message.
     pub message: Message,
+    /// Its text as blocks and inlines, as a page renders it; nothing for a message without text.
+    pub document: Option<Document>,
     /// Who hears of it, each on their own channel: the conversation's members when it happened.
     #[event(skip)]
     pub recipients: Vec<Member>,
@@ -40,6 +44,8 @@ pub struct MessageEdited {
     pub conversation_id: ConversationId,
     /// The message after the change.
     pub message: Message,
+    /// Its text as blocks and inlines, as a page renders it; nothing for a message without text.
+    pub document: Option<Document>,
     /// Who hears of it, each on their own channel: the conversation's members when it happened.
     #[event(skip)]
     pub recipients: Vec<Member>,
@@ -57,6 +63,8 @@ pub struct MessageAppended {
     pub message_id: MessageId,
     /// Its whole text after the addition.
     pub body: Body,
+    /// Its whole text as blocks and inlines, as a page renders it.
+    pub document: Document,
     /// Who hears of it, each on their own channel: the conversation's members when it happened.
     #[event(skip)]
     pub recipients: Vec<Member>,
@@ -223,6 +231,21 @@ pub struct MembersChanged {
     pub recipients: Vec<Member>,
 }
 
+/// A member's status changed, or they took it away: it goes to them and to everyone who shares a conversation with
+/// them, each on their own channel.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct StatusChanged {
+    /// Whose status it is.
+    pub member: Member,
+    /// The status now; nothing once they took it away.
+    pub status: Option<Status>,
+    /// Who hears of it: the member and who shares a conversation with them when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
 /// The events of a conversation go to the own channels of their recipients.
 macro_rules! heard_by_their_recipients {
     ($($event:ty),*) => {
@@ -245,7 +268,8 @@ heard_by_their_recipients!(
     Typing,
     ReactionChanged,
     PinChanged,
-    MembersChanged
+    MembersChanged,
+    StatusChanged
 );
 
 /// A member's own channel, such as `chat.members.person.12`.

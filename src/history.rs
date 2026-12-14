@@ -29,6 +29,7 @@ pub enum Page {
 /// A page of messages, oldest first.
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatMessages"))]
 pub struct Messages {
     /// The messages, the oldest first.
     pub messages: Vec<Message>,
@@ -39,6 +40,7 @@ pub struct Messages {
 /// A thread: the message it replies to, and a page of its replies, oldest first.
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatThread"))]
 pub struct Thread {
     /// The message the thread replies to.
     pub root: Message,
@@ -49,6 +51,7 @@ pub struct Thread {
 /// A conversation as a member's list shows it.
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatListed"))]
 pub struct Listed {
     /// The conversation.
     pub conversation: Conversation,
@@ -180,6 +183,11 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
 /// - The database's error.
 pub async fn messages(conversation: ConversationId, viewer: Member, page: Page) -> laravel::Result<Messages> {
     membership(conversation, viewer).await?;
+    messages_of_member(conversation, page).await
+}
+
+/// A page of the conversation's messages, for a reader the caller already found to be a member of it.
+pub(crate) async fn messages_of_member(conversation: ConversationId, page: Page) -> laravel::Result<Messages> {
     let query = db::table("chat_messages")
         .filter(col("conversation_id").eq(conversation))
         .filter(col("thread_root_id").is_null());

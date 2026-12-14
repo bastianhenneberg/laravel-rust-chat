@@ -8,8 +8,12 @@ pub(crate) mod attachments;
 pub(crate) mod channels;
 pub(crate) mod conversations;
 pub(crate) mod messages;
+#[cfg(feature = "ui")]
+pub(crate) mod pages;
+pub(crate) mod shown;
 #[cfg(feature = "mcp")]
 pub(crate) mod signed;
+pub(crate) mod status;
 
 use std::marker::PhantomData;
 
@@ -91,9 +95,11 @@ pub(crate) fn parsed<T>(field: &str, value: Result<T, ParseError>) -> laravel::R
 
 /// A member with how the application shows them.
 #[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatProfiled"))]
 pub(crate) struct Profiled {
     member: Member,
     #[serde(flatten)]
+    #[cfg_attr(feature = "typescript", ts(flatten))]
     profile: Profile,
 }
 
