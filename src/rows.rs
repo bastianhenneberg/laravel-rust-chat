@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use crate::member::MemberKind;
 use crate::{
     Attachment, AttachmentId, Body, ClientRef, Context, Conversation, ConversationId, ConversationKind, Draft, Emoji,
-    FileName, Member, Membership, Message, MessageId, MessageKind, Notify, Reactions, Role, Title,
+    FileName, Member, Membership, Message, MessageId, MessageKind, Notify, Reactions, ReadUpTo, Role, Title,
 };
 
 #[derive(Debug, FromRow)]
@@ -70,6 +70,15 @@ pub(crate) struct MemberRow {
 }
 
 impl MemberRow {
+    /// The row as `read` left it, without reading it again.
+    pub(crate) const fn having_read(mut self, read: &ReadUpTo) -> Self {
+        self.last_read_message_id = Some(read.up_to);
+        self.unread_count = read.unread_count;
+        self.unread_replies = read.unread_replies;
+        self.unread_mentions = read.unread_mentions;
+        self
+    }
+
     pub(crate) const fn has_draft(&self) -> bool {
         self.draft.is_some()
     }

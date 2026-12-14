@@ -61,17 +61,17 @@ pub async fn mark_read(conversation: ConversationId, member: Member, up_to: Mess
             })
             .await?;
 
-        ReadUpTo {
+        let read = ReadUpTo {
             member,
             conversation_id: conversation.id,
             up_to,
             unread_count,
             unread_replies,
             unread_mentions,
-        }
-        .dispatch()
-        .await?;
-        Ok(membership(conversation.id, member).await?.into_membership())
+        };
+        let membership = row.having_read(&read).into_membership();
+        read.dispatch().await?;
+        Ok(membership)
     })
     .await
 }

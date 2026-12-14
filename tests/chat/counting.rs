@@ -3,7 +3,7 @@
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{NewMessage, delete, edit, mark_read, open_direct, send};
 
-use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said, unread, unread_replies};
+use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said, unread, unread_replies};
 
 #[laravel::test(app = common::create_app)]
 async fn a_message_is_unread_for_everyone_but_its_author(_app: Application) -> laravel::Result<()> {
@@ -46,6 +46,23 @@ async fn reading_up_to_a_message_counts_what_came_after(_app: Application) -> la
     assert_eq!((read.unread_count, read.unread_mentions), (1, 1));
     assert_eq!(read.last_read_message_id, Some(first.id));
     assert_eq!(unread(group.id, GRACE).await?, (1, 1));
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn reading_takes_a_fixed_number_of_statements(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let first = said(group.id, ADA, "One").await?;
+    said(group.id, ADA, "Two").await?;
+    let statements = recording();
+
+    mark_read(group.id, GRACE, first.id).await?;
+
+    let queries = crate::common::queries(&statements);
+    // The lock, the membership, the message, the three counts and the change: the answer is the membership as the
+    // change left it, not read again. SQLite takes its lock with a write first.
+    let lock_on_sqlite = usize::from(statements.lock().unwrap()[0].0 == laravel::db::Driver::Sqlite);
+    assert_eq!(queries.len(), 7 + lock_on_sqlite, "{queries:#?}");
     Ok(())
 }
 
