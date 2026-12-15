@@ -3,8 +3,9 @@
 use laravel::db::{self, Values, col, values};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::application::Application;
 use crate::events::MembersChanged;
 use crate::locking::{
     ATTEMPTS, Opening, direct_key, lock_on_sqlite, locked, locked_for_opening, membership, now, recipients,
@@ -249,10 +250,37 @@ pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result
 /// - `404` when the conversation isn't there or isn't the channel of a context.
 /// - The database's error.
 pub async fn join_channel(conversation: ConversationId, member: Member) -> laravel::Result<Conversation> {
+    join_channel_of_context(conversation, member, Ask::Nobody).await
+}
+
+/// Whom joining a channel asks first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ask {
+    /// The caller asked the application itself.
+    Nobody,
+    /// The application, under the channel's lock: a sync that takes the member out after the change of the context
+    /// either waits for the join and takes them out again, or came first, and the application says no.
+    Application,
+}
+
+/// [`join_channel`], when `ask` lets them: `404` when the application doesn't.
+pub(crate) async fn join_channel_of_context(
+    conversation: ConversationId,
+    member: Member,
+    ask: Ask,
+) -> laravel::Result<Conversation> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
-        if conversation.kind != ConversationKind::Channel || !conversation.has_context() {
+        let context = match conversation.kind {
+            ConversationKind::Channel => conversation.context()?,
+            _ => None,
+        };
+        let Some(context) = context else {
             return Err(laravel::abort(404));
+        };
+        if ask == Ask::Application {
+            let application = laravel::resolve::<Application>().await?;
+            laravel::abort_unless(application.may_open(member, &context).await?, 404)?;
         }
         admit(&conversation, member, now()?).await?;
         conversation.into_conversation()
@@ -270,20 +298,7 @@ async fn admit(conversation: &ConversationRow, member: Member, now: Timestamp) -
         .await?;
     match known {
         Some(row) if row.left_at.is_none() => return Ok(()),
-        Some(row) => {
-            db::table("chat_members")
-                .filter(col("id").eq(row.id))
-                .update(values! {
-                    role: Role::Member,
-                    last_read_message_id: conversation.last_message_id,
-                    unread_count: 0,
-                    unread_replies: 0,
-                    unread_mentions: 0,
-                    joined_at: now,
-                    left_at: None::<Timestamp>,
-                })
-                .await?;
-        }
+        Some(row) => rejoin(&[row.id], conversation.last_message_id, now).await?,
         None => {
             join(
                 conversation.id,
@@ -345,20 +360,7 @@ pub async fn add_members(
             .map(|member| (*member, Role::Member))
             .collect();
         let now = now()?;
-        if !returning.is_empty() {
-            db::table("chat_members")
-                .filter(col("id").is_in(&returning))
-                .update(values! {
-                    role: Role::Member,
-                    last_read_message_id: conversation.last_message_id,
-                    unread_count: 0,
-                    unread_replies: 0,
-                    unread_mentions: 0,
-                    joined_at: now,
-                    left_at: None::<Timestamp>,
-                })
-                .await?;
-        }
+        rejoin(&returning, conversation.last_message_id, now).await?;
         join(conversation.id, &new, conversation.last_message_id, now).await?;
 
         let added: Vec<Member> = known
@@ -433,7 +435,12 @@ async fn take_out(conversation: ConversationId, by: Member, member: Member, remo
             return Err(refused(ONLY_OWNERS));
         }
         let leaving = membership(conversation.id, member).await?;
-        leave(conversation.id, &leaving).await?;
+        let left_how = match remover {
+            Remover::Moderator => LeftHow::ByModerator,
+            Remover::Member if by == member => LeftHow::Themselves,
+            Remover::Member => LeftHow::ByOwner,
+        };
+        leave(conversation.id, &leaving, left_how).await?;
         touch(conversation.id).await?;
         let how = match remover {
             Remover::Member => How::Changed,
@@ -454,7 +461,7 @@ async fn take_out(conversation: ConversationId, by: Member, member: Member, remo
 
 /// Takes the member of `leaving` out of the conversation, locked: their messages stay; their draft, their settings and
 /// their bookmarks of its messages go, and when they owned it, the member who joined first owns it.
-pub(crate) async fn leave(conversation: ConversationId, leaving: &MemberRow) -> laravel::Result<()> {
+pub(crate) async fn leave(conversation: ConversationId, leaving: &MemberRow, how: LeftHow) -> laravel::Result<()> {
     db::table("chat_members")
         .filter(col("id").eq(leaving.id))
         .update(values! {
@@ -465,6 +472,7 @@ pub(crate) async fn leave(conversation: ConversationId, leaving: &MemberRow) -> 
             is_pinned: false,
             draft: None::<String>,
             left_at: now()?,
+            left_how: how,
         })
         .await?;
     let messages_here = db::table("chat_messages")
@@ -544,6 +552,27 @@ async fn opened(
     )
     .await?;
     conversation.into_conversation()
+}
+
+/// Lets the members of the rows `ids`, who left, join again as members, having read up to `read_up_to`.
+pub(crate) async fn rejoin(ids: &[i64], read_up_to: Option<MessageId>, now: Timestamp) -> laravel::Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    db::table("chat_members")
+        .filter(col("id").is_in(ids))
+        .update(values! {
+            role: Role::Member,
+            last_read_message_id: read_up_to,
+            unread_count: 0,
+            unread_replies: 0,
+            unread_mentions: 0,
+            joined_at: now,
+            left_at: None::<Timestamp>,
+            left_how: None::<LeftHow>,
+        })
+        .await?;
+    Ok(())
 }
 
 /// Lets `members` join the conversation, having read up to `read_up_to`.
@@ -640,6 +669,23 @@ pub async fn context_of(id: ConversationId) -> laravel::Result<Option<Context>> 
         .await?
         .or_abort(404)?;
     Ok(conversation.into_conversation()?.context)
+}
+
+/// How a member left a conversation, kept with their membership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+pub(crate) enum LeftHow {
+    /// They left themselves.
+    #[serde(rename = "self")]
+    Themselves,
+    /// An owner took them out.
+    #[serde(rename = "owner")]
+    ByOwner,
+    /// A moderator took them out.
+    #[serde(rename = "moderator")]
+    ByModerator,
+    /// The channel followed its context, which they no longer take part in: the only ones it brings back.
+    #[serde(rename = "sync")]
+    BySync,
 }
 
 /// How the members of a conversation changed, as [`MembersChanged`] tells it.

@@ -152,15 +152,20 @@ pub trait ChatContext: Send + Sync + 'static {
         contexts: &[Context],
     ) -> impl Future<Output = laravel::Result<HashMap<Context, ContextLink>>> + Send;
 
-    /// Who takes part in `context`: they become members of its channel when it is opened.
+    /// Who takes part in `context`: they become members of its channel when it is opened, and when
+    /// [`sync_channel`](crate::sync_channel) runs. Name only who [`may_open`](Self::may_open) lets open it: the
+    /// chat doesn't ask again. Agents in it join only when the channel is opened.
     ///
-    /// It runs under the lock all openings share when the MCP tool `chat_channel_open` calls it: keep it fast.
+    /// It runs under the lock all openings share when the MCP tool `chat_channel_open` or
+    /// [`sync_channel`](crate::sync_channel) calls it: keep it fast.
     fn members(&self, context: &Context) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
 
     /// Whether `member` may open or join the channel of `context`. Someone an owner or a moderator removed from the
     /// channel joins it again while this says yes: who takes part in the context decides.
     ///
-    /// It runs under the lock all openings share when the MCP tool `chat_channel_open` calls it: keep it fast.
+    /// It runs under a lock when the MCP tool `chat_channel_open` calls it, when someone joins through the routes, and
+    /// for every member [`members`](Self::members) doesn't name when [`sync_channel`](crate::sync_channel) runs: keep
+    /// it fast.
     fn may_open(&self, member: Member, context: &Context) -> impl Future<Output = laravel::Result<bool>> + Send;
 }
 

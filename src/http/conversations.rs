@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::shown::{ShownMessage, profiled};
 use super::{Actor, Profiled, application, member_of, parsed};
+use crate::conversations::Ask;
 use crate::events::Typing;
 use crate::locking::{membership, recipients};
 use crate::messages::{CHANNEL_NEEDS_TITLE, CONTEXT_KIND_INVALID};
@@ -211,9 +212,7 @@ pub(crate) async fn join<U: ChatUser>(
 /// `member` joins the channel of a context `id`, when the application lets them take part in the context; `404` for
 /// any other conversation.
 pub(crate) async fn joined(id: ConversationId, member: Member) -> laravel::Result<Conversation> {
-    let context = crate::context_of(id).await?.or_abort(404)?;
-    laravel::abort_unless(application().await?.may_open(member, &context).await?, 404)?;
-    crate::join_channel(id, member).await
+    crate::conversations::join_channel_of_context(id, member, Ask::Application).await
 }
 
 /// The user's settings for a conversation; what the request leaves out stays as it is.

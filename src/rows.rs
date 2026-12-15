@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use laravel::db::{self, FromRow, col};
 use laravel::time::Timestamp;
 
+use crate::conversations::LeftHow;
 use crate::member::MemberKind;
 use crate::{
     Attachment, AttachmentId, Body, ClientRef, Context, Conversation, ConversationId, ConversationKind, Draft, Emoji,
@@ -24,19 +25,18 @@ pub(crate) struct ConversationRow {
 }
 
 impl ConversationRow {
-    /// Whether the conversation belongs to a context.
-    pub(crate) const fn has_context(&self) -> bool {
-        self.context_kind.is_some() && self.context_id.is_some()
+    /// The context the conversation belongs to, when it does.
+    pub(crate) fn context(&self) -> laravel::Result<Option<Context>> {
+        match (&self.context_kind, self.context_id) {
+            (Some(kind), Some(id)) => Context::new(kind, id)
+                .map(Some)
+                .map_err(|error| laravel::Error::msg(format!("a stored context no longer reads: {error}"))),
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn into_conversation(self) -> laravel::Result<Conversation> {
-        let context = match (self.context_kind, self.context_id) {
-            (Some(kind), Some(id)) => Some(
-                Context::new(&kind, id)
-                    .map_err(|error| laravel::Error::msg(format!("a stored context no longer reads: {error}")))?,
-            ),
-            _ => None,
-        };
+        let context = self.context()?;
         Ok(Conversation {
             id: self.id,
             kind: self.kind,
@@ -67,6 +67,7 @@ pub(crate) struct MemberRow {
     draft: Option<Draft>,
     joined_at: Timestamp,
     pub(crate) left_at: Option<Timestamp>,
+    pub(crate) left_how: Option<LeftHow>,
 }
 
 impl MemberRow {

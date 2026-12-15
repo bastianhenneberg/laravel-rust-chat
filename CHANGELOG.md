@@ -11,9 +11,13 @@ All notable changes to this crate are documented here. The format follows
 - `channel_of(&Context)`: whether a context's channel was opened, and which it is, so a record's page can lead to it;
   who may join it, `ChatContext::may_open` still decides, and who may not neither reads nor joins it.
 - `sync_channel(&Context)` and the queued job `SyncChannel`: a context's channel follows the context, as the
-  application's `ChatContext` answers now. Who takes part in it and never belonged to the channel joins it, a person
-  who may no longer open it is taken out; who left it isn't brought back, and agents stay. It takes the lock all
-  openings share first, and tells of the change with `MembersChanged` without `by`.
+  application's `ChatContext` answers now. A person who takes part in it and never belonged to the channel joins it,
+  a person who may no longer open it is taken out, and comes back when they take part again; who left it themselves
+  or was taken out by an owner or a moderator isn't brought back, and agents stay. It takes the lock all openings
+  share first, and tells of the change with `MembersChanged` without `by`: once of who was taken out, then once of who
+  joined, so who was taken out learns no names of who joins.
+- Joining a context's channel through the routes or the MCP tool asks `ChatContext::may_open` under the channel's
+  lock, so a sync after a change of the context never misses the join.
 - `MembersChanged` says how it came about: `opened` when the conversation was opened with it, `by_moderator` when a
   moderator took a member out, so an application's log tells them apart.
 - `Context` is read back from JSON, such as a queued job's, and checked again as `Context::new` checks it.
