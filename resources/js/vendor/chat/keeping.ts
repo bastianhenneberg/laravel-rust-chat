@@ -49,6 +49,16 @@ function quietly(keeping: Promise<unknown>) {
     keeping.catch(() => undefined);
 }
 
+/**
+ * The address the browser opened this document at. Inertia writes the page's own address into the history before the
+ * page first renders, and a copy from the service worker names the list, so only the navigation remembers it.
+ */
+function openedAddress(): string {
+    const [navigation] = performance.getEntriesByType('navigation');
+
+    return navigation ? new URL(navigation.name).pathname : window.location.pathname;
+}
+
 function conversationAt(api: ChatApi, path: string): number | null {
     const base = new URL(api.base, window.location.origin).pathname;
     const match = path.startsWith(`${base}/conversations/`) ? /^(\d+)$/.exec(path.slice(base.length + 15)) : null;
@@ -185,7 +195,7 @@ export function useKeeping({
             }
             // The page may come from the service worker's cache, as it was another time and at the list's address,
             // whatever address the browser opened: what was kept since is newer, and the address says what to show.
-            const id = conversationAt(api, window.location.pathname);
+            const id = conversationAt(api, openedAddress());
             const shown = opened?.conversation.id ?? null;
             if (id !== null || shown !== null) {
                 await showKept(api, id, 'replace', words.current, id === shown);

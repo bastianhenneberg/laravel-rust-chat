@@ -1,7 +1,7 @@
 import { router } from '@inertiajs/react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import {
     keepConversation,
@@ -30,6 +30,14 @@ async function keptBefore() {
     await keepFor(ada);
     await keepList(ada, [ten, direct(11, grace, null)], people);
     await keepConversation(ada, opened(ten, [message(1, grace, 'Kept hello')]));
+}
+
+/** The browser opened this document at `path`, as its navigation remembers it, for the rest of the test. */
+function openedAt(path: string) {
+    const navigation = vi
+        .spyOn(performance, 'getEntriesByType')
+        .mockReturnValue([{ name: `http://localhost${path}` } as PerformanceEntry]);
+    onTestFinished(() => navigation.mockRestore());
 }
 
 /** The messages the page tried to send. */
@@ -75,12 +83,31 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         await keptBefore();
         network(false);
 
-        const page = show(locale, { conversations: [] }, '/chat', '/chat/conversations/10');
+        // The browser opened the conversation's address; Inertia has already written the list's into the history.
+        openedAt('/chat/conversations/10');
+
+        const page = show(locale, { conversations: [] }, '/chat');
 
         const history = await screen.findByRole('list', { name: t('chat.history.label') });
         expect(within(history).getByText('Kept hello')).toBeTruthy();
         expect(page.address()).toBe('/chat/conversations/10');
     });
+
+    it.each(['/chat/conversations/10/messages', '/chat/conversations/1e1', '/crm/conversations/10'])(
+        'opens nothing at %s, which names no conversation',
+        async (address) => {
+            await keptBefore();
+            network(false);
+            openedAt(address);
+
+            const page = show(locale, { conversations: [] }, '/chat');
+
+            await screen.findByRole('navigation', { name: t('chat.list.label') });
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(screen.queryByRole('list', { name: t('chat.history.label') })).toBeNull();
+            expect(page.address()).toBe('/chat');
+        },
+    );
 
     it('keeps what is written, shows that it waits, and sends it once when the connection is back', async () => {
         await keptBefore();
@@ -262,6 +289,26 @@ describe('what someone else kept in this browser', () => {
         expect(posts(requests)).toEqual([]);
         expect(shownAtAnyTime.mock.results.some(({ value }) => value === true)).toBe(false);
         expect(screen.queryByText('Secret of Grace')).toBeNull();
+    });
+
+    it('opens none of their conversations at the address the browser opened', async () => {
+        const kept = direct(10, ada, message(1, ada, 'Kept for Grace'));
+        await keepFor(grace);
+        await keepList(grace, [kept], people);
+        await keepConversation(grace, opened(kept, [message(1, ada, 'Kept for Grace')]));
+        server();
+        network(false);
+        openedAt('/chat/conversations/10');
+
+        const page = show('en', { conversations: [] }, '/chat');
+        const shownAtAnyTime = vi.fn(() => screen.queryByText('Kept for Grace') !== null);
+        const watching = new MutationObserver(shownAtAnyTime);
+        watching.observe(document.body, { childList: true, subtree: true, characterData: true });
+
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        watching.disconnect();
+        expect(shownAtAnyTime.mock.results.some(({ value }) => value === true)).toBe(false);
+        expect(page.address()).toBe('/chat');
     });
 
     it('keeps what the reader writes in the field once another took the browser over, and says so', async () => {

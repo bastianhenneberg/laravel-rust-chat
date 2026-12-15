@@ -153,9 +153,9 @@ export type Props = PageProps<'vendor/chat/Index'>;
  * address only when the page isn't the server's answer to it, as the service worker's copy of the list. A visit on the
  * client, such as opening a panel at its address, changes the address the page reads and keeps its props.
  */
-export function show(locale: string, props: Partial<Props> = {}, url = '/chat', opened = url) {
+export function show(locale: string, props: Partial<Props> = {}, url = '/chat') {
     let address = url;
-    window.history.replaceState(null, '', opened);
+    window.history.replaceState(null, '', url);
     vi.mocked(usePage).mockImplementation(
         () => ({ url: address, props: { locale, errors: {} } }) as unknown as ReturnType<typeof usePage>,
     );
