@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { useConnectionStatus } from '@laravel/echo-react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -8,6 +9,8 @@ import { ada, alan, channel, direct, grace, message, opened, server, show, words
 const flash = vi.spyOn(router, 'flash');
 const visit = vi.spyOn(router, 'visit');
 const reload = vi.spyOn(router, 'reload');
+const push = vi.spyOn(router, 'push');
+const replace = vi.spyOn(router, 'replace');
 
 function seen(state: DocumentVisibilityState) {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
@@ -184,6 +187,8 @@ describe.each(['de', 'en'])('what the page hears (%s)', (locale) => {
         await userEvent.click(screen.getByRole('button', { name: t('chat.panels.pins') }));
         expect(page.address()).toBe('/chat/conversations/10?panel=pins');
         expect(await screen.findByRole('dialog', { name: t('chat.panels.pins') })).toBeTruthy();
+        expect(push).toHaveBeenCalledOnce();
+        expect(replace).not.toHaveBeenCalled();
 
         await userEvent.click(screen.getByRole('button', { name: 'Close' }));
         expect(back).toHaveBeenCalledOnce();
@@ -191,6 +196,120 @@ describe.each(['de', 'en'])('what the page hears (%s)', (locale) => {
 
         show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10?panel=bookmarks');
         expect(await screen.findByRole('dialog', { name: t('chat.panels.bookmarks') })).toBeTruthy();
+    });
+
+    it('closes a thread at its address that isn’t there for the reader, and says so', async () => {
+        server(({ url }) =>
+            url === '/chat/messages/99/thread' ? { status: 404, body: { message: 'Not Found' } } : undefined,
+        );
+        const row = direct(10, grace, null);
+        const page = show(
+            locale,
+            { conversations: [row], opened: opened(row, []) },
+            '/chat/conversations/10?thread=99',
+        );
+
+        await waitFor(() => expect(page.address()).toBe('/chat/conversations/10'));
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(flash.mock.calls.filter(([, toast]) => (toast as { type: string }).type === 'error')).toHaveLength(1);
+    });
+
+    it('keeps the thread opened since when an earlier one turns out not to be there', async () => {
+        const root = { ...message(5, grace, 'Plan?'), thread_reply_count: 2 };
+        let answered: (value: void) => void = () => undefined;
+        const answers = new Promise<void>((resolve) => (answered = resolve));
+        const requests = server(({ url }) =>
+            url === '/chat/messages/5/thread'
+                ? { body: { root, replies: { messages: [], has_more: false } } }
+                : url === '/chat/messages/99/thread'
+                  ? { status: 404, body: { message: 'Not Found' } }
+                  : undefined,
+        );
+        const answer = requests.getMockImplementation()!;
+        requests.mockImplementation(async (config) => {
+            if (config.url === '/chat/messages/99/thread') {
+                await answers;
+            }
+            return answer(config);
+        });
+        const row = direct(10, grace, root);
+        const page = show(
+            locale,
+            { conversations: [row], opened: opened(row, [root]) },
+            '/chat/conversations/10?thread=99',
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: t('chat.thread.replies_other', { count: 2 }) }));
+        await act(async () => answered());
+
+        expect(page.address()).toBe('/chat/conversations/10?thread=5');
+        expect(await screen.findByRole('dialog', { name: t('chat.thread.title') })).toBeTruthy();
+    });
+
+    it('asks again after a while, and after a reconnect, whether a conversation is still in the archive', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        let archivedAt: string | null = '2026-12-14T08:00:00Z';
+        const shown = () => {
+            const it = { ...opened(direct(12, alan, null), []), messages: undefined };
+            it.conversation = { ...it.conversation, id: 12 };
+            it.membership = { ...it.membership, conversation_id: 12, archived_at: archivedAt };
+            return it;
+        };
+        const requests = server(({ url }) => (url === '/chat/conversations/12' ? { body: shown() } : undefined));
+        const page = show(locale, { conversations: [direct(10, grace, null)] });
+        const asked = () => requests.mock.calls.filter(([config]) => config.url === '/chat/conversations/12').length;
+        const said = (id: number, text: string) =>
+            channel().emit('MessageSent', {
+                conversation_id: 12,
+                message: message(id, alan, text, 12),
+                document: message(id, alan, text, 12).document,
+            });
+
+        said(20, 'Archived');
+        await waitFor(() => expect(asked()).toBe(1));
+        await act(() => vi.advanceTimersByTimeAsync(299_000));
+        said(21, 'Still archived');
+        expect(asked()).toBe(1);
+
+        vi.mocked(useConnectionStatus).mockReturnValue('reconnecting');
+        page.visit({});
+        vi.mocked(useConnectionStatus).mockReturnValue('connected');
+        page.visit({});
+        said(22, 'Asked after the reconnect');
+        await waitFor(() => expect(asked()).toBe(2));
+
+        archivedAt = null;
+        await act(() => vi.advanceTimersByTimeAsync(300_000));
+        said(23, 'Back from the archive');
+        await waitFor(() => expect(links()).toHaveLength(2));
+        expect(asked()).toBe(3);
+        expect(within(links()[0]).getByText('Back from the archive')).toBeTruthy();
+    });
+
+    it('says in one toast that typing fails, again only after it worked once more', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        let failing = true;
+        server(({ url }) =>
+            failing && url.endsWith('/typing') ? { status: 503, body: { message: 'Service Unavailable' } } : undefined,
+        );
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) });
+        const composer = screen.getByRole('textbox', { name: t('chat.composer.label') });
+        const errors = () => flash.mock.calls.filter(([, toast]) => (toast as { type: string }).type === 'error');
+        const typed = async (text: string) => {
+            fireEvent.change(composer, { target: { value: text } });
+            await act(() => vi.advanceTimersByTimeAsync(4_001));
+        };
+
+        await typed('a');
+        await typed('ab');
+        await typed('abc');
+        expect(errors()).toHaveLength(1);
+        failing = false;
+        await typed('abcd');
+        failing = true;
+        await typed('abcde');
+        expect(errors()).toHaveLength(2);
     });
 
     it('shows the status the reader set at once, and one they cleared no more', async () => {

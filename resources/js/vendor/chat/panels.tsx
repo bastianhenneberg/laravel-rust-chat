@@ -159,7 +159,8 @@ function Found({
     );
 }
 
-function Thread({ rootId }: { rootId: number }) {
+/** A thread, which closes itself when it can't be read, such as a stranger's opened from its address. */
+function Thread({ rootId, onGone }: { rootId: number; onGone: () => void }) {
     const { t } = useTranslation();
     const api = useApi();
     const { state, dispatch } = useChat();
@@ -170,7 +171,12 @@ function Thread({ rootId }: { rootId: number }) {
         let shown = true;
         api.thread(rootId)
             .then((thread) => shown && dispatch({ type: 'thread', thread }))
-            .catch(refused);
+            .catch((error: unknown) => {
+                refused(error);
+                if (shown) {
+                    onGone();
+                }
+            });
         return () => {
             shown = false;
             dispatch({ type: 'thread', thread: null });
@@ -286,7 +292,7 @@ export function SidePanel({ panel, onClose }: { panel: Panel | null; onClose: ()
     switch (panel?.kind) {
         case 'thread':
             title = t('chat.thread.title');
-            body = <Thread rootId={panel.root} />;
+            body = <Thread rootId={panel.root} onGone={onClose} />;
             break;
         case 'pins':
             title = t('chat.panels.pins');

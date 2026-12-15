@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { alan, channel, direct, grace, message, server, show, words } from '../chat';
+import { ada, alan, channel, direct, grace, message, server, show, words } from '../chat';
 
 const flash = vi.spyOn(router, 'flash');
 
@@ -81,7 +81,7 @@ describe('the page’s beat', () => {
         fetch.mockRestore();
     });
 
-    it('says in one toast each time the beat starts failing, and nothing when another page of the reader beat already', async () => {
+    it('says in one toast for the page’s life that the beat fails, and nothing when another page of the reader beat already', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         let status = 503;
         server(({ url }) =>
@@ -90,13 +90,11 @@ describe('the page’s beat', () => {
         show('en');
 
         await waitFor(() => expect(errors()).toHaveLength(1));
-        await act(() => vi.advanceTimersByTimeAsync(30_000));
-        expect(errors()).toHaveLength(1);
         status = 204;
         await act(() => vi.advanceTimersByTimeAsync(30_000));
         status = 503;
-        await act(() => vi.advanceTimersByTimeAsync(30_000));
-        expect(errors()).toHaveLength(2);
+        await act(() => vi.advanceTimersByTimeAsync(60_000));
+        expect(errors()).toHaveLength(1);
 
         status = 429;
         flash.mockClear();
@@ -104,5 +102,26 @@ describe('the page’s beat', () => {
         await act(() => vi.advanceTimersByTimeAsync(30_000));
         expect(errors()).toHaveLength(0);
         failing.unmount();
+    });
+
+    it('says the reader is still there when another of their pages said goodbye, at once or once it is seen', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const requests = server();
+        show('en');
+        const beats = () =>
+            requests.mock.calls.filter(([{ method, url }]) => method === 'put' && url === '/chat/presence').length;
+        expect(beats()).toBe(1);
+
+        channel().emit('PresenceChanged', { member: grace, until: null });
+        channel().emit('PresenceChanged', { member: ada, until: '2026-12-15T10:02:00Z' });
+        expect(beats()).toBe(1);
+        channel().emit('PresenceChanged', { member: ada, until: null });
+        expect(beats()).toBe(2);
+
+        seen('hidden');
+        channel().emit('PresenceChanged', { member: ada, until: null });
+        expect(beats()).toBe(2);
+        seen('visible');
+        expect(beats()).toBe(3);
     });
 });

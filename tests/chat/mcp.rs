@@ -899,7 +899,7 @@ async fn a_streamed_part_takes_a_fixed_number_of_statements(app: Application) ->
 }
 
 #[laravel::test(app = create_app)]
-async fn a_note_of_only_spaces_is_no_note(app: Application) -> laravel::Result<()> {
+async fn a_status_note_of_only_spaces_is_no_note(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::admin("Ada").await?;
     let token = token(&ada).await?;

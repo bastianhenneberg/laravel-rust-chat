@@ -27,11 +27,15 @@ describe('the page’s channel', () => {
         const reload = vi.spyOn(router, 'reload');
         const root = message(10, grace, 'Hallo');
         const missed = message(11, grace, 'Verpasst');
+        const alsoMissed = message(13, grace, 'Auch verpasst');
         const reply = { ...message(12, grace, 'Im Faden verpasst'), thread_root_id: 10 };
         let threadReads = 0;
         const requests = server(({ url }) => {
             if (url === '/chat/conversations/10/messages?after=10') {
-                return { body: { messages: [missed], has_more: false } };
+                return { body: { messages: [missed], has_more: true } };
+            }
+            if (url === '/chat/conversations/10/messages?after=11') {
+                return { body: { messages: [alsoMissed], has_more: false } };
             }
             if (url === '/chat/messages/10/thread') {
                 threadReads += 1;
@@ -54,7 +58,9 @@ describe('the page’s channel', () => {
         page.visit({});
 
         expect(await within(thread).findByText('Im Faden verpasst')).toBeTruthy();
-        expect(page.getByRole('list', { name: words('de')('chat.history.label') }).textContent).toContain('Verpasst');
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        expect(history.textContent).toContain('Verpasst');
+        expect(await within(history).findByText('Auch verpasst')).toBeTruthy();
         expect(reload).toHaveBeenCalledWith({ only: ['conversations', 'people', 'statuses', 'online'] });
         expect(requests.mock.calls.map(([config]) => config.url)).toContain('/chat/conversations/10/messages?after=10');
         expect(page.getByRole('dialog', { name: words('de')('chat.thread.title') })).toBe(thread);

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use laravel::broadcast;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, ChatAbility, ChatUser, ONLINE_SECONDS, Status, assert_ui_current, beat, open_direct, set_status,
+    Availability, ChatAbility, ChatUser, Status, assert_ui_current, beat, open_direct, set_status,
 };
 use serde_json::{Value, json};
 
@@ -125,7 +125,7 @@ async fn the_page_says_who_is_online_among_who_shares_a_conversation(app: Applic
         .assert_inertia()
         .equals(
             "online",
-            json!([{ "member": person(&grace), "until": in_seconds(ONLINE_SECONDS)? }]),
+            json!([{ "member": person(&grace), "until": in_seconds(120)? }]),
         );
     app.get("/chat")
         .acting_as(&stranger)

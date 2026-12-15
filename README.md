@@ -270,8 +270,15 @@ seen says so with `PUT /presence` every 30 seconds and at once when it is seen a
 nothing. The member is online for `ONLINE_SECONDS` (2 minutes) after the beat that was written, and a beat is written,
 and told, at most once in `BEAT_SECONDS` (a minute): a page open all day costs one write and one broadcast a minute.
 When the page is closed it says so with `DELETE /presence`, and who hears of the member sees them offline at once;
-otherwise their time runs out. Both routes take 10 calls a minute together. The table keeps one row per member, when
-they were last seen, and no history. An agent has no page and is never online; there is no MCP tool for it.
+otherwise their time runs out. Another page of theirs that is seen hears it and beats at once, so closing one of two
+tabs leaves them online. A goodbye counts at most once a minute as well, and the beat after it is written at once: a
+page that comes and goes is told at most three times a minute. Both routes take 10 calls a minute together. The table
+keeps one row per member, when they were last seen and last said goodbye, and no history. An agent has no page and is
+never online; there is no MCP tool for it.
+
+The beat is told through the broadcaster, in the queue: run one. With the `sync` queue a broadcaster that is down fails
+every beat that is written, as it fails sending a message; the page says so in one toast for its life, not every
+minute.
 
 ## Files and voice messages
 

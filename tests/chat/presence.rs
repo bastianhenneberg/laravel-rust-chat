@@ -1,13 +1,12 @@
 //! Who is online: said by the page's beat, written at most once a minute, seen only by who shares a conversation with
-//! the member, gone when the time runs out or the page is closed, and told to them on their own channels.
+//! the member, gone when the time runs out or the page is closed, and told to them on their own channels. The tests
+//! name the minute and the two minutes the README promises, not the constants.
 
 use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel::time::{SignedDuration, Timestamp};
-use laravel_rust_chat::{
-    BEAT_SECONDS, ChatUser, ONLINE_SECONDS, PresenceChanged, beat, online_of, open_direct, remove_member,
-};
+use laravel_rust_chat::{ChatUser, PresenceChanged, beat, leave, online_of, open_direct, remove_member};
 use serde_json::json;
 
 use crate::common::count;
@@ -40,7 +39,7 @@ async fn a_beat_is_written_and_told_once_a_minute(app: Application) -> laravel::
     send(&app, "PUT", "/chat/presence", Some(&ada), None)
         .await
         .assert_no_content();
-    app.travel((BEAT_SECONDS - 1).seconds());
+    app.travel(59.seconds());
     send(&app, "PUT", "/chat/presence", Some(&ada), None)
         .await
         .assert_no_content();
@@ -50,7 +49,7 @@ async fn a_beat_is_written_and_told_once_a_minute(app: Application) -> laravel::
         format!("private-chat.members.person.{}", ada.id),
         format!("private-chat.members.person.{}", grace.id),
     ];
-    let until = in_seconds(ONLINE_SECONDS - BEAT_SECONDS + 1)?;
+    let until = in_seconds(61)?;
     broadcasts
         .assert_broadcasted_times::<PresenceChanged>(1)
         .assert_broadcasted_where::<PresenceChanged>(|event| {
@@ -100,7 +99,7 @@ async fn who_shares_a_conversation_sees_until_when_one_is_online(app: Applicatio
 
     assert_eq!(
         online_of(ada.member(), &[grace.member()]).await?,
-        [(grace.member(), in_seconds(ONLINE_SECONDS)?)].into()
+        [(grace.member(), in_seconds(120)?)].into()
     );
     Ok(())
 }
@@ -112,7 +111,7 @@ async fn one_is_online_until_the_time_runs_out(app: Application) -> laravel::Res
     let ada = User::using("Ada").await?;
     beat(ada.member()).await?;
 
-    app.travel((ONLINE_SECONDS - 1).seconds());
+    app.travel(119.seconds());
     assert_eq!(online_of(ada.member(), &[ada.member()]).await?.len(), 1);
     app.travel(1.seconds());
     assert!(online_of(ada.member(), &[ada.member()]).await?.is_empty());
@@ -153,8 +152,9 @@ async fn a_closed_page_is_offline_at_once(app: Application) -> laravel::Result<(
         .await
         .assert_no_content();
 
-    assert_eq!(count("chat_presence").await?, 1);
+    assert_eq!(count("chat_presence").await?, 2);
     assert!(online_of(grace.member(), &[ada.member()]).await?.is_empty());
+    assert_eq!(online_of(ada.member(), &[grace.member()]).await?.len(), 1);
     let both = [
         format!("private-chat.members.person.{}", ada.id),
         format!("private-chat.members.person.{}", grace.id),
@@ -163,6 +163,32 @@ async fn a_closed_page_is_offline_at_once(app: Application) -> laravel::Result<(
         event.channels == both
             && event.payload == json!({ "member": { "kind": "person", "id": ada.id }, "until": null })
     });
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_page_that_comes_and_goes_is_told_at_most_three_times_a_minute(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    app.freeze_second();
+    let ada = User::using("Ada").await?;
+    beat(ada.member()).await?;
+
+    leave(ada.member()).await?;
+    beat(ada.member()).await?;
+    assert_eq!(online_of(ada.member(), &[ada.member()]).await?.len(), 1);
+    app.travel(59.seconds());
+    leave(ada.member()).await?;
+    beat(ada.member()).await?;
+
+    broadcasts.assert_broadcasted_times::<PresenceChanged>(3);
+    assert_eq!(online_of(ada.member(), &[ada.member()]).await?.len(), 1);
+    app.travel(1.seconds());
+    leave(ada.member()).await?;
+    broadcasts.assert_broadcasted_times::<PresenceChanged>(4);
+    assert!(online_of(ada.member(), &[ada.member()]).await?.is_empty());
+    app.travel(60.seconds());
+    leave(ada.member()).await?;
+    broadcasts.assert_broadcasted_times::<PresenceChanged>(4);
     Ok(())
 }
 

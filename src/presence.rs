@@ -3,9 +3,10 @@
 //!
 //! The page says it with a beat, [`beat`], while it is seen; the member counts as online for [`ONLINE_SECONDS`]
 //! after the beat that was written. A beat writes at most once in [`BEAT_SECONDS`] and tells who shares a conversation
-//! with the member when it does, so a page open all day costs one write and one broadcast a minute. Nothing is sent
-//! when a member goes: who hears of them lets them go when the time runs out, unless the page said it was closed with
-//! [`leave`].
+//! with the member when it does, so a page open all day costs one write and one broadcast a minute. Who hears of a
+//! member lets them go when the time runs out, or at once when their page said goodbye with [`leave`]: that counts at
+//! most once in [`BEAT_SECONDS`] as well, and the next beat after it is told at once, so a page that comes and goes
+//! is told at most three times a minute.
 
 use std::collections::HashMap;
 
@@ -24,8 +25,10 @@ pub const ONLINE_SECONDS: i64 = 120;
 /// The least time between two beats of a member that are written and told.
 pub const BEAT_SECONDS: i64 = 60;
 
-/// Says `member`'s page is seen. Writes it, and tells who shares a conversation with them until when they are online,
-/// only when the last beat written is [`BEAT_SECONDS`] old or there is none.
+/// Says `member`'s page is seen.
+///
+/// Writes it, and tells who shares a conversation with them until when they are online, only when the last beat written
+/// is [`BEAT_SECONDS`] old, their page said goodbye since, or there is none.
 ///
 /// # Errors
 ///
@@ -34,8 +37,8 @@ pub async fn beat(member: Member) -> laravel::Result<()> {
     let now = now()?;
     let renewed = db::table("chat_presence")
         .filter(member.is_in_columns("member"))
-        .filter(col("seen_at").le(now.checked_sub(SignedDuration::from_secs(BEAT_SECONDS))?))
-        .update(values! { seen_at: now })
+        .filter(col("gone").eq(true) | col("seen_at").le(ago(now, BEAT_SECONDS)?))
+        .update(values! { seen_at: now, gone: false })
         .await?;
     let started = renewed == 0
         && db::table("chat_presence")
@@ -54,13 +57,18 @@ pub async fn beat(member: Member) -> laravel::Result<()> {
 
 /// Says `member`'s page was closed: they are offline at once for who shares a conversation with them.
 ///
+/// A page that said goodbye in the last [`BEAT_SECONDS`] already isn't told again; its member's time runs out.
+///
 /// # Errors
 ///
 /// The database's error.
 pub async fn leave(member: Member) -> laravel::Result<()> {
+    let now = now()?;
     let left = db::table("chat_presence")
         .filter(member.is_in_columns("member"))
-        .delete()
+        .filter(col("gone").eq(false))
+        .filter(col("left_at").is_null() | col("left_at").le(ago(now, BEAT_SECONDS)?))
+        .update(values! { gone: true, left_at: now })
         .await?;
     if left == 0 {
         return Ok(());
@@ -82,7 +90,8 @@ pub async fn online_of(viewer: Member, members: &[Member]) -> laravel::Result<Ha
     let rows: Vec<PresenceRow> = db::table("chat_presence")
         .filter(any_of(members, "member"))
         .filter(viewer.is_in_columns("member") | sharing_a_conversation_with(viewer))
-        .filter(col("seen_at").gt(now.checked_sub(SignedDuration::from_secs(ONLINE_SECONDS))?))
+        .filter(col("gone").eq(false))
+        .filter(col("seen_at").gt(ago(now, ONLINE_SECONDS)?))
         .get()
         .await?;
     rows.into_iter()
@@ -93,6 +102,10 @@ pub async fn online_of(viewer: Member, members: &[Member]) -> laravel::Result<Ha
             ))
         })
         .collect()
+}
+
+fn ago(now: Timestamp, seconds: i64) -> laravel::Result<Timestamp> {
+    Ok(now.checked_sub(SignedDuration::from_secs(seconds))?)
 }
 
 fn online_until(seen_at: Timestamp) -> laravel::Result<Timestamp> {

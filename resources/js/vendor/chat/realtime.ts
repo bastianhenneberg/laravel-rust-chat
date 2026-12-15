@@ -1,5 +1,5 @@
 import { useConnectionStatus, useEcho } from '@laravel/echo-react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { type ChatMember } from '@/wayfinder/pages';
 
@@ -63,33 +63,39 @@ export function useReconnected(on: () => void) {
 
 /**
  * Says the reader is there while the page is seen, at once when it is seen again, and that they went when it is
- * closed. A page that is hidden says nothing, and its reader goes offline when their time runs out.
+ * closed. A page that is hidden says nothing, and its reader goes offline when their time runs out. The function it
+ * returns says it at once, if the page is seen, or else as soon as it is.
+ *
+ * A beat that fails says so in one toast for the page's life: the reader can do nothing about it, and one that keeps
+ * failing, such as every written beat while Reverb is down and the queue runs at once, would toast every minute.
  */
-export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (error: unknown) => void) {
+export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (error: unknown) => void): () => void {
     const told = useRef(refused);
+    const now = useRef(() => {});
     useEffect(() => {
         told.current = refused;
     });
     useEffect(() => {
         let last = 0;
-        let failing = false;
+        let toasted = false;
         function beat() {
             if (document.visibilityState !== 'visible' || Date.now() - last < BEAT_MS / 2) {
                 return;
             }
             last = Date.now();
-            api.beat().then(
-                () => (failing = false),
-                (error: unknown) => {
-                    // Another of the reader's pages beats as well: theirs said it already.
-                    const throttled = error instanceof ChatRefusal && error.status === 429;
-                    if (!failing && !throttled) {
-                        told.current(error);
-                    }
-                    failing = true;
-                },
-            );
+            api.beat().catch((error: unknown) => {
+                // Another of the reader's pages beats as well: theirs said it already.
+                const throttled = error instanceof ChatRefusal && error.status === 429;
+                if (!toasted && !throttled) {
+                    toasted = true;
+                    told.current(error);
+                }
+            });
         }
+        now.current = () => {
+            last = 0;
+            beat();
+        };
         beat();
         const beating = window.setInterval(beat, BEAT_MS);
         document.addEventListener('visibilitychange', beat);
@@ -100,4 +106,5 @@ export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (erro
             window.removeEventListener('pagehide', api.leave);
         };
     }, [api]);
+    return useCallback(() => now.current(), []);
 }

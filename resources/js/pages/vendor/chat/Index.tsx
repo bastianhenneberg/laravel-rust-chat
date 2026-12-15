@@ -31,6 +31,9 @@ import { StatusSetting } from '../../../vendor/chat/status';
 /** The longest a page waits at once for a status to end; a timer of the browser runs out after about 24 days. */
 const A_DAY_MS = 86_400_000;
 
+/** How long the page takes a conversation it found in the archive to stay there, without asking again. */
+const ARCHIVE_KEPT_MS = 300_000;
+
 // Back and Forward mount the page again, from the props its history kept, which are older than what the page heard
 // since. Once a panel's address is left or opened that way, the page starts again from what it held.
 let held: { base: string; opened: number | null; state: ChatState } | null = null;
@@ -71,7 +74,7 @@ export default function Index({
     const { url } = usePage();
     const panel = useMemo(() => panelOf(url), [url]);
     const pushed = useRef(false);
-    const archived = useRef(new Set<number>());
+    const archived = useRef(new Map<number, number>());
 
     useEffect(() => {
         held = { base, opened: state.open?.id ?? null, state };
@@ -98,7 +101,7 @@ export default function Index({
     }
     const [q, setQ] = useState('');
     const online = useMemo(() => new Set(Object.keys(state.online)), [state.online]);
-    usePresence(api, refused);
+    const beatNow = usePresence(api, refused);
 
     // The props the page mounted with are its state already; these take only what a visit or a reload brings later.
     useEffect(() => {
@@ -166,6 +169,12 @@ export default function Index({
                 }
                 break;
             }
+            case 'PresenceChanged':
+                // Another of the reader's pages said goodbye: this one says they are still there once it is seen.
+                if (event.payload.until === null && sameMember(event.payload.member, me.member)) {
+                    beatNow();
+                }
+                break;
             case 'MembersChanged': {
                 const { conversation_id, removed, added } = event.payload;
                 if (removed.some((member) => sameMember(member, me.member)) && state.open?.id === conversation_id) {
@@ -182,16 +191,17 @@ export default function Index({
 
     /**
      * Puts a conversation the list doesn't show yet at its top, with `message` as its newest: one request for the
-     * conversation, and none for one in the archive, which stays there.
+     * conversation, and none for a while for one in the archive, which stays there. Taking it out of the archive
+     * elsewhere tells this page nothing, so it asks again after the while, and after a reconnect.
      */
     function list(id: number, message: ChatShownMessage) {
-        if (archived.current.has(id)) {
+        if (Date.now() - (archived.current.get(id) ?? -Infinity) < ARCHIVE_KEPT_MS) {
             return;
         }
         api.shown(id)
             .then(({ conversation, membership, members, profiles }) => {
                 if (membership.archived_at !== null) {
-                    archived.current.add(id);
+                    archived.current.set(id, Date.now());
                     return;
                 }
                 dispatch({ type: 'profiles', profiles });
@@ -206,6 +216,7 @@ export default function Index({
 
     useChatEvents(me.member, heard);
     useReconnected(() => {
+        archived.current.clear();
         router.reload({ only: ['conversations', 'people', 'statuses', 'online'] });
         caughtUp().catch(refused);
     });
