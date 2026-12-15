@@ -49,6 +49,11 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 # Unicode's character properties from ICU4X (Unicode-3.0, the Unicode Consortium), which the framework brings through
 # idna: a reaction is an emoji as UTS #51 defines it, not any text.
 icu_properties = "2"
+# Writing ZIP archives (MIT, zip-rs/zip2, the crate most Rust projects use for it), which the framework doesn't have: a
+# member's export of their own data (GDPR Art. 15 and 20) is one archive with a JSON document and their files, which
+# Windows and macOS open with a double click. Only writing, never reading an archive, and without compression: the
+# files are stored as they were sent, most of them compressed already, so no compression crate comes along.
+zip = { version = "9.9.0", default-features = false }
 # Our own MCP server with tokens, areas and its log (MIT), as the other Laravel for Rust packages use it.
 laravel-rust-mcp-access = { version = "0.9.1", optional = true }
 # HMAC-SHA256 from RustCrypto (MIT/Apache-2.0), which the framework brings: its own HMAC is internal and hex, a

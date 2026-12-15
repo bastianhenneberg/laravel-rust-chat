@@ -77,6 +77,16 @@ export interface ChatEvents {
         status: { availability: ChatAvailability; note: ChatStatusNote | null; until: string | null } | null;
     };
     PresenceChanged: { member: ChatMember; until: string | null; at: string };
+    ConversationArchived: { conversation_id: number; kind: ChatConversationKind; by: ChatMember | null };
+    ConversationUnarchived: { conversation_id: number; kind: ChatConversationKind; by: ChatMember | null };
+    ConversationDeleted: {
+        conversation_id: number;
+        kind: ChatConversationKind;
+        by: ChatMember;
+        messages: number;
+        files: number;
+    };
+    MessagesForgotten: { conversation_id: number; message_ids: number[] };
 }
 
 export type ChatEvent = { [Name in keyof ChatEvents]: { name: Name; payload: ChatEvents[Name] } }[keyof ChatEvents];
@@ -90,6 +100,8 @@ export interface Open {
     pins: number[] | null;
     /** Who is typing, until when, by `memberKey`. */
     typing: Record<string, number>;
+    /** When it was archived for everyone, so that nobody writes in it any more. */
+    archivedAt: string | null;
 }
 
 export interface ChatState {
@@ -124,7 +136,9 @@ export type Action =
     | { type: 'draft'; conversation: number; draft: string | null }
     | { type: 'reacted'; message: number; emoji: string; on: boolean }
     | { type: 'pinned'; message: number; on: boolean }
-    | { type: 'deleted'; message: number; now: number };
+    | { type: 'deleted'; message: number; now: number }
+    | { type: 'archived'; conversation: number; at: string | null }
+    | { type: 'gone'; conversation: number };
 
 export function byKey<T extends { member: ChatMember }>(list: T[]): Record<string, T> {
     return Object.fromEntries(list.map((item) => [memberKey(item.member), item]));
@@ -398,9 +412,40 @@ export function reduce(state: ChatState, action: Action): ChatState {
             return pinned(state, action.message, action.on);
         case 'deleted':
             return each(state, action.message, (message) => deleted(message, action.now));
+        case 'archived':
+            return archived(state, action.conversation, action.at);
+        case 'gone':
+            return gone(state, action.conversation);
         case 'event':
             return heard(state, action.event, action.now);
     }
+}
+
+/**
+ * The conversation `id` archived for everyone at `at`, or brought back with `null`: an archived one leaves the list,
+ * as it is on the archive's shelf now; one brought back comes again with the list the page reads anew.
+ */
+function archived(state: ChatState, id: number, at: string | null): ChatState {
+    return {
+        ...state,
+        rows: at === null ? state.rows : state.rows.filter((row) => row.conversation.id !== id),
+        open: state.open?.id === id ? { ...state.open, archivedAt: at } : state.open,
+    };
+}
+
+/** The conversation `id` deleted for everyone: nothing of it is left on the page. */
+function gone(state: ChatState, id: number): ChatState {
+    return {
+        ...state,
+        rows: state.rows.filter((row) => row.conversation.id !== id),
+        open: state.open?.id === id ? null : state.open,
+        thread: state.thread?.root.conversation_id === id ? null : state.thread,
+    };
+}
+
+/** A message of an account that is gone: a tombstone without its author, in the thread it was part of. */
+function forgotten(message: ChatShownMessage, now: number): ChatShownMessage {
+    return { ...deleted(message, now), author: null };
 }
 
 /** The conversation a page opened, as the page holds it. */
@@ -412,6 +457,7 @@ export function opening(opened: ChatOpened | null): Open | null {
             hasMore: opened.messages.has_more,
             pins: null,
             typing: {},
+            archivedAt: opened.conversation.archived_at,
         }
     );
 }
@@ -504,6 +550,17 @@ function heard(state: ChatState, event: ChatEvent, now: number): ChatState {
             return event.payload.removed.some((member) => sameMember(member, state.me))
                 ? { ...state, rows: state.rows.filter((row) => row.conversation.id !== event.payload.conversation_id) }
                 : state;
+        case 'ConversationArchived':
+            return archived(state, event.payload.conversation_id, new Date(now).toISOString());
+        case 'ConversationUnarchived':
+            return archived(state, event.payload.conversation_id, null);
+        case 'ConversationDeleted':
+            return gone(state, event.payload.conversation_id);
+        case 'MessagesForgotten':
+            return event.payload.message_ids.reduce(
+                (changed, id) => each(changed, id, (message) => forgotten(message, now)),
+                state,
+            );
     }
 }
 

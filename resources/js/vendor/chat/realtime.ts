@@ -44,6 +44,10 @@ export function useChatEvents(me: ChatMember, on: (event: ChatEvent) => void) {
     useEvent(channel, 'Typing', heard);
     useEvent(channel, 'StatusChanged', heard);
     useEvent(channel, 'PresenceChanged', heard);
+    useEvent(channel, 'ConversationArchived', heard);
+    useEvent(channel, 'ConversationUnarchived', heard);
+    useEvent(channel, 'ConversationDeleted', heard);
+    useEvent(channel, 'MessagesForgotten', heard);
 }
 
 /**

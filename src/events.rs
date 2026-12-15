@@ -271,6 +271,115 @@ pub struct PresenceChanged {
     pub recipients: Vec<Member>,
 }
 
+/// A group or a channel was archived for everyone: nobody writes in it any more. It goes to its members, whose pages
+/// close its composer.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ConversationArchived {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// What kind of conversation it is.
+    pub kind: ConversationKind,
+    /// Who archived it; nothing when the application archived the channel of a context.
+    pub by: Option<Member>,
+    /// Who hears of it, each on their own channel: the conversation's members when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A group or a channel came back from the archive of everyone: it can be written in again.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ConversationUnarchived {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// What kind of conversation it is.
+    pub kind: ConversationKind,
+    /// Who brought it back; nothing when the application brought back the channel of a context.
+    pub by: Option<Member>,
+    /// Who hears of it, each on their own channel: the conversation's members when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A group or a channel was deleted for everyone, with all its messages and files. It goes to who were its members,
+/// whose pages drop it.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ConversationDeleted {
+    /// The conversation, which is gone.
+    pub conversation_id: ConversationId,
+    /// What kind of conversation it was.
+    pub kind: ConversationKind,
+    /// The moderator who deleted it.
+    pub by: Member,
+    /// How many messages were deleted with it.
+    pub messages: u64,
+    /// How many files were deleted with it.
+    pub files: u64,
+    /// Who hears of it, each on their own channel: the conversation's members when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// [`prune`](crate::prune) deleted what the chat's retention no longer keeps: the numbers only, for the application's
+/// audit log. It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct ChatPruned {
+    /// Conversations deleted whole.
+    pub conversations: u64,
+    /// Messages, replies in threads included.
+    pub messages: u64,
+    /// Files of those messages.
+    pub files: u64,
+}
+
+/// Messages of a member whose account is gone became tombstones without text and author. It goes to the members of
+/// the conversation, whose pages show them as messages of a deleted account.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct MessagesForgotten {
+    /// The conversation.
+    pub conversation_id: ConversationId,
+    /// The messages.
+    pub message_ids: Vec<MessageId>,
+    /// Who hears of it, each on their own channel: the conversation's members when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// [`forget_member`](crate::forget_member) forgot a member whose account is gone, for the application's audit log.
+/// It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct MemberForgotten {
+    /// The member.
+    pub member: Member,
+    /// Their messages that became tombstones.
+    pub messages: u64,
+    /// The files of those messages, deleted.
+    pub files: u64,
+}
+
+/// A member's own data was exported, for the application's audit log. It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct ChatExported {
+    /// Whose data, and who asked for it: in the chat, each person exports only their own.
+    pub member: Member,
+    /// Whether it was exported on the console, such as for someone who no longer signs in.
+    pub on_the_console: bool,
+    /// How many messages it holds.
+    pub messages: u64,
+    /// How many files it holds.
+    pub files: u64,
+}
+
 /// The events of a conversation go to the own channels of their recipients.
 macro_rules! heard_by_their_recipients {
     ($($event:ty),*) => {
@@ -285,6 +394,10 @@ macro_rules! heard_by_their_recipients {
 }
 
 heard_by_their_recipients!(
+    ConversationArchived,
+    ConversationUnarchived,
+    ConversationDeleted,
+    MessagesForgotten,
     MessageDeleted,
     Typing,
     ReactionChanged,

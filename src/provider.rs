@@ -5,7 +5,7 @@ use laravel::foundation::ServiceProvider;
 
 use crate::application::Application;
 use crate::transcription::Transcription;
-use crate::{ChatContext, ChatDirectory, ChatEvents, Transcriber, Uploads};
+use crate::{ChatContext, ChatDirectory, ChatEvents, Retention, Transcriber, Uploads};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -26,10 +26,11 @@ pub struct ChatServiceProvider {
     application: Application,
     transcription: Transcription,
     uploads: Uploads,
+    retention: Retention,
 }
 
 impl ChatServiceProvider {
-    /// The chat with [`Uploads`]' defaults, and voice messages without transcripts.
+    /// The chat with the defaults of [`Uploads`] and [`Retention`], and voice messages without transcripts.
     pub fn new() -> Self {
         Self::default()
     }
@@ -70,6 +71,12 @@ impl ChatServiceProvider {
         self.uploads = uploads;
         self
     }
+
+    /// How long conversations are kept: [`prune`](crate::prune) deletes what is older, every day at 03:00 UTC.
+    pub const fn retention(mut self, retention: Retention) -> Self {
+        self.retention = retention;
+        self
+    }
 }
 
 impl ServiceProvider for ChatServiceProvider {
@@ -77,7 +84,9 @@ impl ServiceProvider for ChatServiceProvider {
         app.instance(self.application.clone());
         app.instance(self.transcription.clone());
         app.instance(self.uploads);
+        app.instance(self.retention);
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
+        app.schedule().command("chat:prune").daily_at("03:00");
     }
 }

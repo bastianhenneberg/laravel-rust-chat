@@ -2,6 +2,7 @@ import { http, router } from '@inertiajs/react';
 import { createContext, useContext } from 'react';
 
 import {
+    type ChatConversation,
     type ChatMember,
     type ChatOpened,
     type ChatProfiled,
@@ -109,6 +110,10 @@ export function chatApi(base: string) {
         search: (q: string) => request<ChatFound>('get', `${base}/search?q=${encodeURIComponent(q)}`),
         people: (q: string) => request<ChatProfiled[]>('get', `${base}/people?q=${encodeURIComponent(q)}`),
         shown: (id: number) => request<Omit<ChatOpened, 'messages'>>('get', conversation(id)),
+        archive: (id: number, on: boolean) =>
+            request<ChatConversation>(on ? 'put' : 'delete', `${conversation(id)}/archive`),
+        destroy: (id: number) => request<null>('delete', conversation(id)),
+        exportUrl: `${base}/export`,
         draft: (id: number, draft: string | null) => request<null>('put', `${conversation(id)}/draft`, { draft }),
         read: (id: number, upTo: number) => request<unknown>('put', `${conversation(id)}/read`, { up_to: upTo }),
         typing: (id: number) => request<null>('post', `${conversation(id)}/typing`),

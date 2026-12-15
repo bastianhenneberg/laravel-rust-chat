@@ -3,7 +3,7 @@
 use laravel::db::{self, col, values};
 
 use crate::events::{Change, PinChanged};
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now, recipients};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now, recipients, still_open};
 use crate::messages::{TOO_MANY_BOOKMARKS, TOO_MANY_PINS};
 use crate::refused::invalid;
 use crate::{Member, MessageId};
@@ -26,6 +26,7 @@ pub async fn pin(id: MessageId, by: Member) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         membership(conversation.id, by).await?;
+        still_open(&conversation)?;
         message_not_deleted(id).await?;
         let pins = db::table("chat_pins").filter(col("conversation_id").eq(conversation.id));
         if pins.clone().filter(col("message_id").eq(id)).exists().await? {
@@ -67,6 +68,7 @@ pub async fn unpin(id: MessageId, by: Member) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         membership(conversation.id, by).await?;
+        still_open(&conversation)?;
         let removed = db::table("chat_pins").filter(col("message_id").eq(id)).delete().await?;
         if removed == 0 {
             return Ok(());

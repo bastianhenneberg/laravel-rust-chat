@@ -9,6 +9,8 @@ use laravel::db::{self, Driver, col, values};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 
+use crate::messages::CONVERSATION_ARCHIVED;
+use crate::refused::refused;
 use crate::rows::{ConversationRow, MemberRow};
 use crate::{Context, ConversationId, Member, MessageId};
 
@@ -25,6 +27,17 @@ pub(crate) async fn locked(id: ConversationId) -> laravel::Result<ConversationRo
         .first()
         .await?
         .or_abort(404)
+}
+
+/// The conversation `id`, locked as [`locked`] does, when it is still there: for a change of many conversations, which
+/// passes over one deleted meanwhile.
+pub(crate) async fn locked_if_there(id: ConversationId) -> laravel::Result<Option<ConversationRow>> {
+    lock_on_sqlite(id).await?;
+    db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .lock_for_update()
+        .first()
+        .await
 }
 
 /// The conversation's members now, who hear of a change of it: read after its lock, so that who left before the change
@@ -51,6 +64,15 @@ pub(crate) async fn conversation_of(id: MessageId) -> laravel::Result<Conversati
         .value("conversation_id")
         .await?
         .or_abort(404)
+}
+
+/// [`Refused`](crate::Refused) once the conversation was archived for everyone: nobody writes in it any more, adds
+/// members, reacts or pins. Reading, leaving, deleting one's own messages and one's own settings stay.
+pub(crate) fn still_open(conversation: &ConversationRow) -> laravel::Result<()> {
+    if conversation.archived_at.is_some() {
+        return Err(refused(CONVERSATION_ARCHIVED));
+    }
+    Ok(())
 }
 
 /// `member`'s place in the conversation, when they are a member; `404` otherwise, so that who isn't a member learns

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::application::Application;
 use crate::events::MembersChanged;
 use crate::locking::{
-    ATTEMPTS, Opening, direct_key, lock_on_sqlite, locked, locked_for_opening, membership, now, recipients,
+    ATTEMPTS, Opening, direct_key, lock_on_sqlite, locked, locked_for_opening, membership, now, recipients, still_open,
 };
 use crate::member::any_of;
 use crate::messages::{DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, ONLY_OWNERS, TOO_MANY_MEMBERS};
@@ -282,6 +282,7 @@ pub(crate) async fn join_channel_of_context(
             let application = laravel::resolve::<Application>().await?;
             laravel::abort_unless(application.may_open(member, &context).await?, 404)?;
         }
+        still_open(&conversation)?;
         admit(&conversation, member, now()?).await?;
         conversation.into_conversation()
     })
@@ -340,6 +341,7 @@ pub async fn add_members(
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         may_add_to(conversation.kind, &membership(conversation.id, by).await?)?;
+        still_open(&conversation)?;
         if members.is_empty() {
             return Ok(());
         }
@@ -490,7 +492,7 @@ pub(crate) async fn leave(conversation: ConversationId, leaving: &MemberRow, how
 }
 
 /// Makes the member who joined first the owner, when no owner is left.
-async fn hand_over(conversation: ConversationId) -> laravel::Result<()> {
+pub(crate) async fn hand_over(conversation: ConversationId) -> laravel::Result<()> {
     let members = db::table("chat_members")
         .filter(col("conversation_id").eq(conversation))
         .filter(col("left_at").is_null());

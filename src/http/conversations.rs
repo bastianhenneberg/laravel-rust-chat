@@ -340,6 +340,53 @@ pub(crate) async fn removed(id: ConversationId, actor: &impl Actor, role: Role, 
     }
 }
 
+/// `PUT /conversations/{conversation}/archive`: archives the group or channel for everyone, as its owner or as a
+/// moderator.
+pub(crate) async fn store_archive<U: ChatUser>(
+    user: Authenticated<U>,
+    Params(id): Params<ConversationId>,
+) -> laravel::Result<Json<Conversation>> {
+    let own = membership(id, user.member()).await?;
+    Ok(Json(archived(id, &*user, own.role).await?))
+}
+
+/// `DELETE /conversations/{conversation}/archive`: brings the group or channel back for everyone, as its owner or as a
+/// moderator.
+pub(crate) async fn destroy_archive<U: ChatUser>(
+    user: Authenticated<U>,
+    Params(id): Params<ConversationId>,
+) -> laravel::Result<Json<Conversation>> {
+    let own = membership(id, user.member()).await?;
+    Ok(Json(unarchived(id, &*user, own.role).await?))
+}
+
+/// `actor`, a member of the conversation `id` as `role`, archives it for everyone: as an owner, or as a moderator.
+pub(crate) async fn archived(id: ConversationId, actor: &impl Actor, role: Role) -> laravel::Result<Conversation> {
+    if role != Role::Owner && actor.may(ChatAbility::Moderate).await? {
+        crate::archive_as_moderator(id, actor.member()).await
+    } else {
+        crate::archive(id, actor.member()).await
+    }
+}
+
+/// `actor`, a member of the conversation `id` as `role`, brings it back for everyone: as an owner, or as a moderator.
+pub(crate) async fn unarchived(id: ConversationId, actor: &impl Actor, role: Role) -> laravel::Result<Conversation> {
+    if role != Role::Owner && actor.may(ChatAbility::Moderate).await? {
+        crate::unarchive_as_moderator(id, actor.member()).await
+    } else {
+        crate::unarchive(id, actor.member()).await
+    }
+}
+
+/// `DELETE /conversations/{conversation}`: deletes the group or channel for everyone, as a moderator.
+pub(crate) async fn destroy<U: ChatUser>(
+    user: Authenticated<U>,
+    Params(id): Params<ConversationId>,
+) -> laravel::Result<NoContent> {
+    crate::delete_conversation(id, user.member()).await?;
+    Ok(NoContent)
+}
+
 /// Up to which message the user read.
 #[laravel::input]
 pub(crate) struct ReadInput {

@@ -39,6 +39,7 @@
 )]
 
 mod application;
+mod archiving;
 mod attachment;
 mod body;
 mod columns;
@@ -47,8 +48,11 @@ mod conversation;
 mod conversations;
 mod draft;
 mod emoji;
+mod erasing;
 mod error;
 mod events;
+mod export;
+mod forgetting;
 mod history;
 mod http;
 mod locking;
@@ -64,6 +68,7 @@ mod provider;
 mod reactions;
 mod reading;
 mod refused;
+mod retention;
 mod rows;
 mod search;
 mod sending;
@@ -80,6 +85,10 @@ mod webhooks;
 pub use application::{
     ChatAbility, ChatContext, ChatDirectory, ChatEvents, ChatUser, ContextLink, Delivery, Profile, Recipient,
 };
+pub use archiving::{
+    archive, archive_as_moderator, archive_context, delete_conversation, unarchive, unarchive_as_moderator,
+    unarchive_context,
+};
 pub use attachment::{Attachment, AttachmentId, FileName, NewAttachment, Uploads, attachment};
 pub use body::{Block, Body, Document, Inline, MAX_BODY_CHARS, MAX_MENTIONS, MAX_NESTING};
 pub use context::Context;
@@ -92,9 +101,16 @@ pub use draft::Draft;
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
-    BROADCAST_TEXT_BYTES, Change, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent,
-    MessageTranscribed, PinChanged, PresenceChanged, ReactionChanged, ReadUpTo, StatusChanged, Typing,
+    BROADCAST_TEXT_BYTES, Change, ChatExported, ChatPruned, ConversationArchived, ConversationDeleted,
+    ConversationUnarchived, MemberForgotten, MembersChanged, MessageAppended, MessageDeleted, MessageEdited,
+    MessageSent, MessageTranscribed, MessagesForgotten, PinChanged, PresenceChanged, ReactionChanged, ReadUpTo,
+    StatusChanged, Typing,
 };
+pub use export::{
+    Export, ExportedBookmark, ExportedConversation, ExportedFile, ExportedMention, ExportedMessage, ExportedReaction,
+    export,
+};
+pub use forgetting::{ForgetMember, Forgotten, forget_member};
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
 };
@@ -108,6 +124,7 @@ pub use provider::ChatServiceProvider;
 pub use reactions::{MAX_REACTIONS, react, unreact};
 pub use reading::{Unread, mark_read, unread_of};
 pub use refused::Refused;
+pub use retention::{Pruned, Retention, prune};
 pub use search::{MAX_SEARCH_CHARS, Search, search};
 pub use sending::{APPEND_WINDOW_SECONDS, Sent, append, delete, delete_as_moderator, edit, send};
 pub use status::{Availability, MAX_STATUS_NOTE_CHARS, Status, StatusNote, clear_status, set_status, statuses_for};
@@ -144,8 +161,8 @@ const PRESENCE_PER_MINUTE: u32 = 10;
 /// and five minutes: `/files/{attachment}/{account}` hands out a file, `/uploads/{conversation}/{account}` sends a
 /// message with files.
 pub fn routes<U: ChatUser>(route: &mut Router) {
-    use ChatAbility::{CreateChannels, CreateGroups, Use};
-    use http::{Allows, attachments, conversations, messages, presence, status};
+    use ChatAbility::{CreateChannels, CreateGroups, Export, Moderate, Use};
+    use http::{Allows, attachments, conversations, export, messages, presence, status};
 
     route
         .middleware(Authenticate)
@@ -166,6 +183,17 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
                 route.get("/conversations/{conversation}", http::pages::show::<U>);
                 #[cfg(not(feature = "ui"))]
                 route.get("/conversations/{conversation}", conversations::show::<U>);
+                route
+                    .delete("/conversations/{conversation}", conversations::destroy::<U>)
+                    .middleware(Allows::<U>::to(Moderate));
+                route.put(
+                    "/conversations/{conversation}/archive",
+                    conversations::store_archive::<U>,
+                );
+                route.delete(
+                    "/conversations/{conversation}/archive",
+                    conversations::destroy_archive::<U>,
+                );
                 route.post("/conversations/{conversation}/join", conversations::join::<U>);
                 route.put(
                     "/conversations/{conversation}/preferences",
@@ -198,6 +226,9 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
                 route.get("/bookmarks", messages::bookmarks::<U>);
                 route.get("/search", messages::search::<U>);
                 route.get("/unread", messages::unread::<U>);
+                route
+                    .get("/export", export::show::<U>)
+                    .middleware(Allows::<U>::to(Export));
                 route.get("/people", messages::people::<U>);
                 route.put("/status", status::update::<U>);
                 route.delete("/status", status::destroy::<U>);
@@ -223,6 +254,7 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
         .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
         .group(|route| {
             route.get("/files/{attachment}/{account}", http::signed::file_for_account::<U>);
+            route.get("/exports/{account}", http::signed::export_for_account::<U>);
             route
                 .post("/uploads/{conversation}/{account}", http::signed::store_upload::<U>)
                 .middleware(LimitBody::bytes(http::BODY_LIMIT))

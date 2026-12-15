@@ -114,6 +114,9 @@ impl Chat {
             ("chat_message_delete", json!({ "conversation": c, "message": m })),
             ("chat_status_clear", json!({})),
             ("chat_status_set", json!({ "availability": "busy", "note": "Workshop" })),
+            ("chat_conversation_archive", json!({ "conversation": c })),
+            ("chat_conversation_unarchive", json!({ "conversation": c })),
+            ("chat_export", json!({})),
         ]
     }
 
@@ -246,7 +249,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 33);
+    assert_eq!(names(&all).len(), 37);
     assert_eq!(
         names(&read),
         [
@@ -260,6 +263,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             "chat_unread",
             "chat_people",
             "chat_attachment_get",
+            "chat_export",
         ]
     );
     for tool in all["result"]["tools"].as_array().unwrap() {
@@ -405,7 +409,14 @@ async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Re
         let errors = invalid(&app, &token, tool, arguments).await;
         assert!(errors[field][0].is_string(), "{tool}: {errors}");
     }
-    for tool in ["chat_conversation_get", "chat_message_send", "chat_pin"] {
+    for tool in [
+        "chat_conversation_get",
+        "chat_message_send",
+        "chat_pin",
+        "chat_conversation_archive",
+        "chat_conversation_unarchive",
+        "chat_conversation_delete",
+    ] {
         let errors = invalid(&app, &token, tool, json!({ "conversation": "first" })).await;
         assert!(errors["conversation"][0].is_string(), "{tool}: {errors}");
     }

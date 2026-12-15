@@ -76,6 +76,17 @@ pub struct Conversation {
     /// When the conversation was opened.
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub created_at: Timestamp,
+    /// When it was archived for everyone: nobody writes in it any more, and it is deleted once its retention runs out.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
+    pub archived_at: Option<Timestamp>,
+}
+
+impl Conversation {
+    /// Whether it was archived for everyone.
+    #[must_use]
+    pub const fn is_archived(&self) -> bool {
+        self.archived_at.is_some()
+    }
 }
 
 /// Whether a member may change who else belongs to a conversation.

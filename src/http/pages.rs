@@ -99,10 +99,17 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
 
 /// What `user` may do besides using the chat, as the page offers it.
 async fn abilities_of<U: ChatUser>(user: &U) -> laravel::Result<Vec<ChatAbility>> {
-    use ChatAbility::{CreateChannels, CreateGroups, MentionEveryone, Moderate, UseVoice};
+    use ChatAbility::{CreateChannels, CreateGroups, Export, MentionEveryone, Moderate, UseVoice};
 
     let mut abilities = Vec::new();
-    for ability in [CreateGroups, CreateChannels, MentionEveryone, Moderate, UseVoice] {
+    for ability in [
+        CreateGroups,
+        CreateChannels,
+        MentionEveryone,
+        Moderate,
+        UseVoice,
+        Export,
+    ] {
         if user.may(ability).await? {
             abilities.push(ability);
         }

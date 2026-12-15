@@ -33,24 +33,8 @@ pub async fn mark_read(conversation: ConversationId, member: Member, up_to: Mess
             return Ok(row.into_membership());
         }
 
-        let unread = db::table("chat_messages")
-            .filter(col("conversation_id").eq(conversation.id))
-            .filter(col("id").gt(up_to))
-            .filter(col("deleted_at").is_null())
-            .filter(col("author_kind").is_null() | !member.is_in_columns("author"));
-        let unread_count = counted(unread.clone().filter(col("thread_root_id").is_null())).await?;
-        let unread_replies = counted(unread.filter(col("thread_root_id").is_not_null())).await?;
-        let unread_mentions = counted(
-            db::table("chat_mentions")
-                .join(
-                    "chat_messages",
-                    col("chat_messages.id").eq(col("chat_mentions.message_id")),
-                )
-                .filter(col("chat_messages.conversation_id").eq(conversation.id))
-                .filter(col("chat_messages.id").gt(up_to))
-                .filter(member.is_in_columns("chat_mentions.member")),
-        )
-        .await?;
+        let (unread_count, unread_replies, unread_mentions) =
+            count_unread(conversation.id, member, Some(up_to)).await?;
         db::table("chat_members")
             .filter(col("id").eq(row.id))
             .update(values! {
@@ -74,6 +58,34 @@ pub async fn mark_read(conversation: ConversationId, member: Member, up_to: Mess
         Ok(membership)
     })
     .await
+}
+
+/// `member`'s unread messages, replies and mentions in the conversation after the message `read_up_to`, or of all its
+/// messages when they read none: the messages of others that weren't deleted.
+pub(crate) async fn count_unread(
+    conversation: ConversationId,
+    member: Member,
+    read_up_to: Option<MessageId>,
+) -> laravel::Result<(u32, u32, u32)> {
+    let mut unread = db::table("chat_messages")
+        .filter(col("conversation_id").eq(conversation))
+        .filter(col("deleted_at").is_null())
+        .filter(col("author_kind").is_null() | !member.is_in_columns("author"));
+    let mut mentions = db::table("chat_mentions")
+        .join(
+            "chat_messages",
+            col("chat_messages.id").eq(col("chat_mentions.message_id")),
+        )
+        .filter(col("chat_messages.conversation_id").eq(conversation))
+        .filter(member.is_in_columns("chat_mentions.member"));
+    if let Some(read) = read_up_to {
+        unread = unread.filter(col("id").gt(read));
+        mentions = mentions.filter(col("chat_messages.id").gt(read));
+    }
+    let unread_count = counted(unread.clone().filter(col("thread_root_id").is_null())).await?;
+    let unread_replies = counted(unread.filter(col("thread_root_id").is_not_null())).await?;
+    let unread_mentions = counted(mentions).await?;
+    Ok((unread_count, unread_replies, unread_mentions))
 }
 
 async fn counted(query: db::Builder) -> laravel::Result<u32> {

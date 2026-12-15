@@ -2,14 +2,14 @@
 
 use laravel::db::{self, Condition, Values, col, values};
 use laravel::prelude::*;
-use laravel::storage;
 use laravel::time::Timestamp;
 
 use crate::attachment::is_recording;
 use crate::conversations::touch;
+use crate::erasing::remove_files_after_commit;
 use crate::events::{MessageAppended, MessageDeleted, MessageEdited, MessageSent};
 use crate::http::parsed;
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now, recipients};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now, recipients, still_open};
 use crate::member::any_of;
 use crate::messages::{
     APPEND_NEW_MENTION, APPEND_TOO_LATE, MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID,
@@ -53,6 +53,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         let (author_row, others) = members_of(conversation.id, author).await?;
+        still_open(&conversation)?;
         if let Some(message) = sent_before(conversation.id, author, message.client_ref.as_ref()).await? {
             return Ok(Sent { message, is_new: false });
         }
@@ -163,6 +164,7 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         membership(conversation.id, editor).await?;
+        still_open(&conversation)?;
         let before = own_message(id, editor).await?;
         if before.kind == MessageKind::Voice {
             return Err(invalid("body", VOICE_HAS_NO_TEXT));
@@ -249,6 +251,7 @@ pub async fn append(id: MessageId, author: Member, text: &str) -> laravel::Resul
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         membership(conversation.id, author).await?;
+        still_open(&conversation)?;
         let before = own_message(id, author).await?;
         if before.kind == MessageKind::Voice {
             return Err(invalid("text", VOICE_HAS_NO_TEXT));
@@ -380,11 +383,7 @@ async fn tombstone(id: MessageId, by: Member, deleter: Deleter) -> laravel::Resu
                 .await?;
         }
         touch(conversation.id).await?;
-        db::after_commit(async move || {
-            remove_files(&files).await;
-            Ok(())
-        })
-        .await?;
+        remove_files_after_commit(files).await?;
         MessageDeleted {
             conversation_id: conversation.id,
             message_id: id,
@@ -396,20 +395,6 @@ async fn tombstone(id: MessageId, by: Member, deleter: Deleter) -> laravel::Resu
         .await
     })
     .await
-}
-
-/// Deletes the files of `attachments` from their disks. A file that can't be deleted is reported, not answered: the
-/// message is deleted, and its files are no longer handed out.
-async fn remove_files(attachments: &[Attachment]) {
-    for attachment in attachments {
-        let deleted = match storage::disk(&attachment.disk) {
-            Ok(disk) => disk.delete(&attachment.path).await,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = deleted {
-            laravel::report(error);
-        }
-    }
 }
 
 /// The message `id`, locked, when it is there; `404` for a deleted one.

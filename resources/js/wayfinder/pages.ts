@@ -4,7 +4,7 @@
 /**
  * What someone may do in the chat; the application answers it in [`ChatUser::may`].
  */
-export type ChatAbility = "use" | "create_groups" | "create_channels" | "mention_everyone" | "moderate" | "use_voice";
+export type ChatAbility = "use" | "create_groups" | "create_channels" | "mention_everyone" | "moderate" | "use_voice" | "export";
 
 /**
  * A file sent with a message, as a member sees it. Where the file lies stays inside the package: a member gets it only
@@ -163,7 +163,11 @@ last_activity_at: string,
 /**
  * When the conversation was opened.
  */
-created_at: string, };
+created_at: string, 
+/**
+ * When it was archived for everyone: nobody writes in it any more, and it is deleted once its retention runs out.
+ */
+archived_at: string | null, };
 
 /**
  * What kind of conversation it is.

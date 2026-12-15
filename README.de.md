@@ -34,7 +34,7 @@ providers.add(ChatServiceProvider::new());
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | Eine Gruppe, die ihrem Ersteller gehört |
 | `open_channel(owner, NewChannel::of(context))` | Der Kanal eines Datensatzes der Anwendung, etwa `Context::new("project", 12)`: einer je Datensatz, nur für seine Mitglieder. `NewChannel::titled(title)` eröffnet einen eigenen Kanal |
 | `channel_of(&context)` | Der Kanal eines Bezugs, wenn er eröffnet wurde: nur, ob es ihn gibt, damit die Seite eines Datensatzes einen Weg dorthin zeigt; wer beitreten darf, sagt weiter `ChatContext::may_open` |
-| `sync_channel(&context)`, `SyncChannel::of(context)` | Gleicht den Kanal eines Bezugs mit dem Bezug ab: Wer daran teilnimmt und nie dazugehörte, tritt bei; eine Person, der `may_open` es jetzt verweigert, wird herausgenommen. Wer den Kanal verlassen hat, kommt nicht von selbst zurück; Agenten bleiben. Die Anwendung startet den Job aus ihren eigenen Ereignissen, etwa wenn jemand ins Team eines Projekts kommt |
+| `sync_channel(&context)`, `SyncChannel::of(context)` | Gleicht den Kanal eines Bezugs mit dem Bezug ab: Wer daran teilnimmt und nie dazugehörte, tritt bei; eine Person, der `may_open` es jetzt verweigert, wird herausgenommen. Wer den Kanal verlassen hat, kommt nicht von selbst zurück; Agenten bleiben, und ein archivierter Kanal bleibt, wie er ist. Die Anwendung startet den Job aus ihren eigenen Ereignissen, etwa wenn jemand ins Team eines Projekts kommt |
 | `add_members(conversation, by, members)` | Ein Besitzer fügt Mitglieder hinzu; wer dazukommt, hat das Bisherige gelesen |
 | `remove_member(conversation, by, member)` | Ein Mitglied geht, oder ein Besitzer entfernt es; seine Lesezeichen darin gehen mit; geht der letzte Besitzer, übernimmt das Mitglied, das zuerst dazukam |
 | `set_preferences(conversation, member, Preferences::new()…)` | Die eigenen Einstellungen eines Mitglieds: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` und ihr Gegenteil |
@@ -134,6 +134,9 @@ darf. Eine Eingabe, die nicht passt, antwortet mit `422` unter ihrem Feld.
 | `GET /people?q` | Personen zum Erwähnen oder Hinzufügen, aus `ChatDirectory` |
 | `GET /attachments/{a}` | Führt zur signierten Adresse einer Datei; siehe [Dateien](#dateien-und-sprachnachrichten) |
 | `PUT`, `DELETE /status` | Der Status des Kontos; siehe [Status](#status) |
+| `PUT`, `DELETE /conversations/{c}/archive` | Wem die Unterhaltung gehört oder wer moderiert, archiviert eine Gruppe oder einen Kanal für alle oder holt sie zurück |
+| `DELETE /conversations/{c}` | Wer moderiert (`Moderate`), löscht eine Gruppe oder einen Kanal für alle |
+| `GET /export` | Die eigenen Daten des Kontos als ein ZIP-Archiv (`Export`); siehe [Datenschutz](#datenschutz-dsgvo) |
 
 ## MCP-Werkzeuge
 
@@ -189,6 +192,8 @@ der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änd
 | `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Unterhaltungen und der eigene Platz darin |
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Nachrichten; ein `client_ref` lässt erneutes Senden die Nachricht finden |
 | `chat_status_set`, `chat_status_clear` | Der Status des Inhabers, wie `PUT` und `DELETE /status` |
+| `chat_conversation_archive`, `chat_conversation_unarchive`, `chat_conversation_delete` | Archiviert eine Gruppe oder einen Kanal für alle, holt sie zurück oder löscht sie, wie die Routen |
+| `chat_export` | Die eigenen Daten des Inhabers als JSON (`Export`), mit einer Adresse, die das ZIP-Archiv mit seinen Dateien in den nächsten fünf Minuten lädt |
 | `chat_message_append` | Hängt Text an die eigene Nachricht in den ersten zwei Minuten nach dem Senden, für eine Antwort, die gestreamt wird: Jeder Teil erreicht die Mitglieder sofort als `MessageAppended` und zählt als eine ungelesene Nachricht |
 | `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt, solange der Inhaber den Chat noch nutzen darf (`Use`) und Mitglied ist |
 | `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert; beim Senden muss er noch Mitglied sein und den Chat nutzen dürfen (`Use`), und `<@all>` und Sprache brauchen das Recht beim Ausstellen und beim Senden; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
@@ -394,6 +399,51 @@ für die Stelle, an der die Anwendung ihre Toasts zeigt. Der Wortlaut der Seiten
 `MESSAGES`. Ohne das Feature bringt das Crate kein Inertia und kein TypeScript mit; das Feature `typescript` allein
 gibt den Typen `ts_rs::TS`.
 
+## Datenschutz (DSGVO)
+
+Der Chat behält die Nachrichten einer Person nur, solange er sie braucht, sagt jeder Person, was er von ihr hält, und
+vergisst ein Konto, das es nicht mehr gibt. Jedes davon meldet sich mit einem Ereignis, aus dem die Anwendung ihr
+Protokoll schreibt.
+
+**Löschfristen.** `laravel chat:prune` löscht, was fällig ist, und der Provider plant es täglich um 03:00 ein; der
+Scheduler der Anwendung muss also laufen (`laravel schedule:run` jede Minute oder `schedule:work`). Ein Faden einer
+Direktnachricht, einer Gruppe oder eines Kanals ohne Bezug wird 24 Monate nach seiner letzten Nachricht gelöscht, mit
+seinen Antworten, Dateien, Erwähnungen, Reaktionen, Anheftungen und Lesezeichen; eine für alle archivierte
+Unterhaltung, auch der Kanal eines Bezugs, 12 Monate nach dem Archivieren, und eine, die ohne Nachrichten bleibt,
+ebenso. Der Kanal eines Bezugs behält seine Nachrichten, bis er archiviert wird; das tut `archive_context`, wenn die
+Anwendung den Bezug schließt, etwa ein Projekt. `ChatServiceProvider::retention(Retention { months_after_last_message,
+months_after_archived })` ändert die Monate. Jeder Lauf geht 500 Fäden auf einmal an, eine Transaktion je
+Unterhaltung, und sagt mit `ChatPruned`, was er gelöscht hat.
+
+**Für alle archivieren und löschen.** `archive` lässt wen, dem sie gehört, `archive_as_moderator` wen, der moderiert,
+eine Gruppe oder einen Kanal archivieren: Sie wandert ins Archiv jedes Mitglieds, niemand sendet, ändert, reagiert,
+heftet an oder fügt Mitglieder hinzu (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter, und
+`unarchive` holt sie zurück. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
+(`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und Dateien, für
+wen, der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`, `ConversationUnarchived` und
+`ConversationDeleted`.
+
+**Auskunft und Übertragbarkeit (Art. 15 und 20).** `export` sammelt die eigenen Daten eines Mitglieds: seine Plätze in
+Unterhaltungen, auch verlassene; die Nachrichten, die es geschrieben und nicht gelöscht hat, mit ihren Dateien; wo es
+erwähnt wurde, mit dem Text der erwähnenden Nachricht, aber ohne deren Verfasser; seine Reaktionen, Lesezeichen und
+seinen Status. Antworten und Reaktionen anderer und die Mitglieder einer Unterhaltung bleiben draußen, wie es die
+Rechte anderer verlangen (Art. 15 Abs. 4). `Export::into_zip` streamt es als ein ZIP-Archiv, `export.json` und
+`files/{id}-{name}`, mit höchstens einer Datei im Speicher. Jede Person exportiert nur ihre eigenen Daten, mit dem
+Recht `Export`: auf der Seite (`GET /export`), über `chat_export` oder, für jemanden, der sich nicht mehr anmeldet,
+mit `laravel chat:export --person {id} --to {datei}`. Jeder Export wird als `ChatExported` gehört, der auf der
+Konsole mit `on_the_console`.
+
+**Löschung (Art. 17).** Wird ein Konto gelöscht, schickt die Anwendung `ForgetMember::new(member)` los oder ruft
+`forget_member` auf. Die Nachrichten des Mitglieds werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text
+und Dateien, sodass die Fäden, zu denen sie gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen,
+Lesezeichen, Mitgliedschaften, sein Status und seine Anwesenheit werden gelöscht, und eine Unterhaltung ohne
+Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Es geht 500 Nachrichten auf einmal an, darf erneut laufen und wird von den
+Mitgliedern als `MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Ein Konto zu sperren ist etwas
+anderes: Sein Name bleibt, und seine Nachrichten auch.
+
+Die Ereignisse fürs Protokoll: `ChatPruned`, `ChatExported` und `MemberForgotten`, die nicht gesendet werden, und
+`ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` und `MessagesForgotten`, die gesendet werden.
+
 ## Regeln, die jede Änderung einhält
 
 - Jede Änderung ist eine Funktion, die der Handler einer Seite, ein MCP-Werkzeug und ein Konsolenbefehl gleichermaßen
@@ -433,8 +483,7 @@ gibt den Typen `ts_rs::TS`.
   wartete jede höchstens 0,9 bis 1,5 s (PostgreSQL, MySQL, MariaDB); mit 50 ms mehr in `may` 3,3 bis 4,1 s; mit 1,1 s
   mehr endet ein Aufruf nach 30 s mit `503`. Über die Routen fragt der Chat die Anwendung vor der Sperre, und eine
   Öffnung wartete höchstens 0,3 bis 0,6 s. Halte diese Antworten schnell.
-- Lesebestätigungen je Person, Vorschaubilder, das Löschen alter Nachrichten, Anrufe und ein Status, der offline
-  erscheint, kommen später.
+- Lesebestätigungen je Person, Vorschaubilder, Anrufe und ein Status, der offline erscheint, kommen später.
 
 ## Entwickeln
 

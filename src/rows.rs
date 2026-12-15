@@ -20,8 +20,9 @@ pub(crate) struct ConversationRow {
     context_kind: Option<String>,
     context_id: Option<i64>,
     pub(crate) last_message_id: Option<MessageId>,
-    last_activity_at: Timestamp,
+    pub(crate) last_activity_at: Timestamp,
     created_at: Timestamp,
+    pub(crate) archived_at: Option<Timestamp>,
 }
 
 impl ConversationRow {
@@ -35,6 +36,12 @@ impl ConversationRow {
         }
     }
 
+    /// Whether the conversation keeps its messages only for the [`Retention`](crate::Retention) after their last one: a
+    /// direct conversation, a group or a channel without a context, while it isn't archived for everyone.
+    pub(crate) fn keeps_messages_for_a_time(&self) -> bool {
+        self.archived_at.is_none() && (self.kind != ConversationKind::Channel || self.context_kind.is_none())
+    }
+
     pub(crate) fn into_conversation(self) -> laravel::Result<Conversation> {
         let context = self.context()?;
         Ok(Conversation {
@@ -45,6 +52,7 @@ impl ConversationRow {
             last_message_id: self.last_message_id,
             last_activity_at: self.last_activity_at,
             created_at: self.created_at,
+            archived_at: self.archived_at,
         })
     }
 }
@@ -127,7 +135,7 @@ pub(crate) struct MessageRow {
     pub(crate) thread_root_id: Option<MessageId>,
     thread_reply_count: u32,
     thread_last_reply_at: Option<Timestamp>,
-    edited_at: Option<Timestamp>,
+    pub(crate) edited_at: Option<Timestamp>,
     pub(crate) deleted_at: Option<Timestamp>,
     client_ref: Option<ClientRef>,
     pub(crate) created_at: Timestamp,
@@ -219,7 +227,7 @@ pub(crate) async fn attachments_of(ids: &[MessageId]) -> laravel::Result<Vec<Att
 #[derive(Debug, FromRow)]
 pub(crate) struct AttachmentRow {
     id: AttachmentId,
-    message_id: MessageId,
+    pub(crate) message_id: MessageId,
     disk: String,
     path: String,
     name: FileName,

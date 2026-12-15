@@ -8,7 +8,8 @@ use std::time::Instant;
 use laravel::db::{self, Driver, Values, values};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ConversationId, MessageId, NewMessage, Page, Search, Shelf, conversations_of, mark_read, messages, search, send,
+    ConversationId, MessageId, NewMessage, Page, Search, Shelf, conversations_of, forget_member, mark_read, messages,
+    prune, search, send,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said};
@@ -264,5 +265,37 @@ async fn measuring_a_search_among_twenty_thousand_messages(app: Application) -> 
             .iter()
             .all(|message| message.conversation_id == elsewhere.id)
     );
+    Ok(())
+}
+
+/// How long forgetting a member who wrote a third of [`MESSAGES`] messages in two conversations takes, and pruning all
+/// of them once they are due, with how many statements: both go a batch at a time, so the statements grow with the
+/// batches, never with the messages.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn measuring_forgetting_and_pruning_ten_thousand_messages(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let group = group_of(&[GRACE]).await?;
+    let elsewhere = group_of(&[GRACE]).await?;
+    filled(group.id, elsewhere.id).await?;
+
+    let statements = common::recording();
+    let forgotten = Box::pin(timed("forgetting a member of 6667 messages", forget_member(GRACE))).await?;
+    let forgetting = statements.lock().map_or(0, |recorded| recorded.len());
+    print(&format!("forgetting: {forgetting} statements"));
+    assert_eq!(forgotten.messages, 6667);
+    // Seven batches of at most 500 messages in each conversation.
+    assert!(forgetting <= 14 * 30, "{forgetting} statements");
+
+    app.travel(25.months());
+    let statements = common::recording();
+    let pruned = Box::pin(timed("pruning 20000 messages in two conversations", prune())).await?;
+    let pruning = statements.lock().map_or(0, |recorded| recorded.len());
+    print(&format!("pruning: {pruning} statements"));
+    assert_eq!((pruned.conversations, pruned.messages), (2, 20_000));
+    // Forty batches of 500 threads, each of both conversations.
+    assert!(pruning <= 40 * 2 * 20, "{pruning} statements");
+    assert_eq!(db::table("chat_messages").count().await?, 0);
     Ok(())
 }

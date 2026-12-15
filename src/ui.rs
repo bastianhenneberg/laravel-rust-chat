@@ -25,6 +25,7 @@ const PAGES: Pages = laravel_rust_support::pages![
     "vendor/chat/i18n.ts",
     "vendor/chat/icons.tsx",
     "vendor/chat/list.tsx",
+    "vendor/chat/manage.tsx",
     "vendor/chat/message.tsx",
     "vendor/chat/panels.tsx",
     "vendor/chat/people.tsx",

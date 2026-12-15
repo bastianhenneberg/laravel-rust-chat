@@ -10,8 +10,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{
     ChatContext, ChatServiceProvider, ChatUser, Context, ContextLink, ConversationId, Member, MembersChanged,
-    NewChannel, SyncChannel, channel_of, conversation, join_channel, membership_of, open_channel, remove_member,
-    remove_member_as_moderator, sync_channel,
+    NewChannel, SyncChannel, archive_context, channel_of, conversation, join_channel, membership_of, open_channel,
+    remove_member, remove_member_as_moderator, sync_channel,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, recording, said};
@@ -129,6 +129,26 @@ async fn who_joins_the_team_joins_its_channel_and_who_leaves_it_leaves(_app: App
         event.payload["removed"] == serde_json::json!([{ "kind": "person", "id": 3 }])
             && event.channels.contains(&"private-chat.members.person.3".to_owned())
     });
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn an_archived_channel_stays_as_it_is(_app: Application) -> laravel::Result<()> {
+    on_team(ADA).await?;
+    on_team(GRACE).await?;
+    let channel = open_channel(ADA, NewChannel::of(project())).await?;
+    join_channel(channel.id, GRACE).await?;
+    archive_context(&project()).await?;
+    on_team(ALAN).await?;
+    off_team(GRACE).await?;
+    let broadcasts = broadcast::fake();
+
+    let synced = sync_channel(&project()).await?;
+
+    let synced = synced.expect("the channel");
+    assert_eq!((synced.added, synced.removed), (Vec::new(), Vec::new()));
+    assert_eq!(members(channel.id).await?, [ADA, GRACE]);
+    broadcasts.assert_nothing_broadcasted();
     Ok(())
 }
 

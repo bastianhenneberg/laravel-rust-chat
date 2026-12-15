@@ -21,6 +21,23 @@ All notable changes to this crate are documented here. The format follows
 - `MembersChanged` says how it came about: `opened` when the conversation was opened with it, `by_moderator` when a
   moderator took a member out, so an application's log tells them apart.
 - `Context` is read back from JSON, such as a queued job's, and checked again as `Context::new` checks it.
+- Privacy (GDPR), see the README's section: retention with `prune`, `laravel chat:prune` and a daily schedule at 03:00
+  (24 months after a thread's last message, 12 months after a conversation was archived for everyone; `Retention`
+  changes them); archiving a group or a channel for everyone (`archive`, `archive_as_moderator`, `unarchive`,
+  `archive_context`, `PUT` and `DELETE /conversations/{c}/archive`) and deleting it (`delete_conversation`,
+  `DELETE /conversations/{c}`), after which nobody writes in it; a member's export of their own data (`export`,
+  `Export::into_zip`, `GET /export`, the right `ChatAbility::Export`, `laravel chat:export --person --to`); forgetting a
+  deleted account (`forget_member`, the job `ForgetMember`), whose messages become tombstones. The MCP tools
+  `chat_conversation_archive`, `chat_conversation_unarchive`, `chat_conversation_delete` and `chat_export`; the events
+  `ChatPruned`, `ChatExported`, `MemberForgotten`, `ConversationArchived`, `ConversationUnarchived`,
+  `ConversationDeleted` and `MessagesForgotten`; `Conversation::archived_at`. The page archives, brings back and deletes
+  a conversation for everyone from its header, shows an archived one without a composer, offers the export and names
+  a tombstone's author "Deleted account".
+- The dependency `zip` 9.9.0, without its default features: it only writes the export's archive, without compression
+  (the files are kept as they were sent), so it brings no compression crate; MIT, the crate most Rust projects use
+  for ZIP, maintained by zip-rs (zip2). It adds `zip`, `typed-path`, `constant_time_eq`, `nix` and `cfg_aliases` to
+  the lock file, and `cargo deny check` passes.
+
 - Pages with the feature `ui`: `GET /` and `GET /conversations/{c}` answer a browser with the chat's page, rendered
   with Inertia, and `laravel chat:ui` writes it into the application, with `assert_ui_current` for its tests. The page
   hears new messages, every change and who is online on the reader's own channel, through `@laravel/echo-react` and

@@ -32,7 +32,7 @@ providers.add(ChatServiceProvider::new());
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | A group its creator owns |
 | `open_channel(owner, NewChannel::of(context))` | The channel of a record of the application, such as `Context::new("project", 12)`: one per record, given only to its members. `NewChannel::titled(title)` opens a channel of its own |
 | `channel_of(&context)` | The channel of a context, when it was opened: only whether there is one, as a record's page shows a way to it; who may join it, `ChatContext::may_open` still says |
-| `sync_channel(&context)`, `SyncChannel::of(context)` | Brings a context's channel in line with the context: who takes part in it and never belonged to it joins, a person `may_open` now refuses is taken out and comes back when they take part again. Who left the channel themselves, or was taken out by an owner or a moderator, isn't brought back; agents stay. The application dispatches the job from its own events, such as someone joining a project's team |
+| `sync_channel(&context)`, `SyncChannel::of(context)` | Brings a context's channel in line with the context: who takes part in it and never belonged to it joins, a person `may_open` now refuses is taken out and comes back when they take part again. Who left the channel themselves, or was taken out by an owner or a moderator, isn't brought back; agents stay, and an archived channel stays as it is. The application dispatches the job from its own events, such as someone joining a project's team |
 | `add_members(conversation, by, members)` | An owner adds members; who joins has read what came before |
 | `remove_member(conversation, by, member)` | A member leaves, or an owner removes them; their bookmarks of it go; when the last owner leaves, the member who joined first takes over |
 | `set_preferences(conversation, member, Preferences::new()…)` | A member's own settings: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` and their opposites |
@@ -129,6 +129,9 @@ field.
 | `GET /people?q` | People to mention or add, from `ChatDirectory` |
 | `GET /attachments/{a}` | Leads to a file's signed address; see [Files](#files-and-voice-messages) |
 | `PUT`, `DELETE /status` | The account's status; see [Status](#status) |
+| `PUT`, `DELETE /conversations/{c}/archive` | An owner or a moderator archives a group or a channel for everyone, or brings it back |
+| `DELETE /conversations/{c}` | A moderator (`Moderate`) deletes a group or a channel for everyone |
+| `GET /export` | The account's own data as one ZIP archive (`Export`); see [Privacy](#privacy-gdpr) |
 
 ## MCP tools
 
@@ -183,6 +186,8 @@ conversation or a context's channel first takes its turn as every opening does, 
 | `chat_direct_open`, `chat_group_create`, `chat_channel_open`, `chat_channel_join`, `chat_members_add`, `chat_member_remove`, `chat_preferences_set`, `chat_draft_save`, `chat_read_mark`, `chat_typing` | Conversations and the holder's place in them |
 | `chat_message_send`, `chat_message_edit`, `chat_message_delete`, `chat_react`, `chat_unreact`, `chat_pin`, `chat_unpin`, `chat_bookmark`, `chat_unbookmark` | Messages; a `client_ref` makes sending again find the message |
 | `chat_status_set`, `chat_status_clear` | The holder's status, as `PUT` and `DELETE /status` |
+| `chat_conversation_archive`, `chat_conversation_unarchive`, `chat_conversation_delete` | Archives a group or a channel for everyone, brings it back or deletes it, as the routes do |
+| `chat_export` | The holder's own data as JSON (`Export`), with an address that downloads the ZIP archive with their files in the next five minutes |
 | `chat_message_append` | Adds text to the end of the holder's own message in the first two minutes after it was sent, for an answer that is streamed: each part reaches the members at once as `MessageAppended`, and counts as one unread message |
 | `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes, while the holder may still `Use` the chat and is a member |
 | `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation; when it is used, the holder must still be a member who may `Use` the chat, and `<@all>` and voice need the right both when it was given and when it is used; posting to it again answers with the message it sent |
@@ -372,6 +377,47 @@ the same key in the translations your pages share. A refusal from the server is 
 name of its message in `MESSAGES`. Without the feature the crate brings no Inertia and no TypeScript; the
 `typescript` feature alone gives the types `ts_rs::TS`.
 
+## Privacy (GDPR)
+
+The chat keeps a person's messages only as long as it needs them, tells each person what it holds of them, and forgets
+an account that is gone. Each of these tells the application by an event, from which it writes its audit log.
+
+**Retention.** `laravel chat:prune` deletes what is due, and the provider schedules it daily at 03:00, so the
+application's scheduler has to run (`laravel schedule:run` every minute, or `schedule:work`). A thread of a direct
+conversation, a group or a channel without a context is deleted 24 months after its last message, with its replies,
+files, mentions, reactions, pins and bookmarks; a conversation archived for everyone, a context's channel included, is
+deleted 12 months after it was archived, and one left without messages goes, too. A context's channel keeps its
+messages until it is archived, which `archive_context` does when the application closes the context, such as a
+project. `ChatServiceProvider::retention(Retention { months_after_last_message, months_after_archived })` changes the
+months. Each run goes 500 threads at a time, one transaction for each conversation, and says what it deleted by
+`ChatPruned`.
+
+**Archiving and deleting for everyone.** `archive` lets an owner, `archive_as_moderator` a moderator, archive a group
+or a channel: it moves to the archive of every member, nobody sends, edits, reacts, pins or adds members any more
+(`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. A direct
+conversation stays; each member archives it only for themselves (`DIRECT_STAYS`). `delete_conversation` deletes a
+group or a channel with all its messages and files, for a moderator; the page asks first. They are heard as
+`ConversationArchived`, `ConversationUnarchived` and `ConversationDeleted`.
+
+**Access and portability (Art. 15 and 20).** `export` gathers a member's own data: their places in conversations,
+those they left included; the messages they wrote and didn't delete, with their files; where they were mentioned,
+with the mentioning message's text but not its author; their reactions, bookmarks and status. Others' replies,
+reactions and the members of a conversation stay out, as the rights of others ask (Art. 15(4)). `Export::into_zip`
+streams it as one ZIP archive, `export.json` and `files/{id}-{name}`, holding one file in memory at a time. Each person
+exports only their own, with the right `Export`: on the page (`GET /export`), through `chat_export`, or for someone who
+no longer signs in with `laravel chat:export --person {id} --to {file}`. Every export is heard as `ChatExported`, the
+console's with `on_the_console`.
+
+**Erasure (Art. 17).** When an account is deleted, the application dispatches `ForgetMember::new(member)`, or calls
+`forget_member`. The member's messages become tombstones of a deleted account, without author, text or files, so the
+threads they were part of stay readable; their mentions, reactions, pins, bookmarks, memberships, status and presence
+are deleted, and a conversation left without an owner goes to the member who joined it first. It goes 500 messages at a time, may
+run again, and is heard as `MessagesForgotten` by the members and as `MemberForgotten` by the application. Barring an
+account is not the same: its name stays, and so do its messages.
+
+The events for the audit log: `ChatPruned`, `ChatExported` and `MemberForgotten`, which aren't broadcast, and
+`ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` and `MessagesForgotten`, which are.
+
 ## Rules every change keeps
 
 - Each change is one function, which a page's handler, an MCP tool and a console command all call. It runs in one
@@ -410,7 +456,7 @@ name of its message in `MESSAGES`. Without the feature the crate brings no Inert
   (PostgreSQL, MySQL, MariaDB); with 50 ms more in `may`, 3.3 to 4.1 s; with 1.1 s more, a call ends after 30 s with
   `503`. Over the routes the application is asked before the lock, and an opening waited at most 0.3 to 0.6 s. Keep
   these answers fast.
-- Read receipts per person, thumbnails, deleting old messages, calls and a status that appears offline come later.
+- Read receipts per person, thumbnails, calls and a status that appears offline come later.
 
 ## Developing
 

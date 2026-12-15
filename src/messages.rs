@@ -80,6 +80,12 @@ laravel_rust_support::messages! {
     SEARCH_INVALID = "Search for a word, in at most 200 characters, without control characters.";
     /// The refusal of a change of the members by someone who isn't an owner of the conversation.
     ONLY_OWNERS = "Only an owner of the conversation can change its members.";
+    /// The refusal of a change in a conversation that was archived for everyone.
+    CONVERSATION_ARCHIVED = "This conversation is archived. Nobody can write in it any more.";
+    /// The refusal of archiving a conversation by someone who neither owns it nor may moderate.
+    ONLY_OWNERS_ARCHIVE = "Only an owner of the conversation can archive it.";
+    /// The refusal of archiving or deleting a direct conversation for both of its members.
+    DIRECT_STAYS = "A direct conversation can only be archived for yourself.";
     /// The refusal of `<@all>` by someone the application doesn't let mention everyone.
     MENTION_EVERYONE_NOT_ALLOWED = "You can't mention everyone in a conversation.";
     /// The refusal of a voice message by someone the application doesn't let send one.
@@ -157,4 +163,12 @@ laravel_rust_support::messages! {
     TOOL_STATUS_SET = "Sets your status: available, busy, away or do_not_disturb, with a short note and when it ends. Only who shares a conversation with you sees it.";
     /// The description of the MCP tool `chat_status_clear`.
     TOOL_STATUS_CLEAR = "Takes your status away.";
+    /// The description of the MCP tool `chat_conversation_archive`.
+    TOOL_CONVERSATION_ARCHIVE = "Archives a group or a channel for all its members, as its owner or as a moderator: nobody writes in it any more, and it is deleted once its retention ran out.";
+    /// The description of the MCP tool `chat_conversation_unarchive`.
+    TOOL_CONVERSATION_UNARCHIVE = "Brings a group or a channel back from the archive of all its members, as its owner or as a moderator.";
+    /// The description of the MCP tool `chat_conversation_delete`.
+    TOOL_CONVERSATION_DELETE = "Deletes a group or a channel for all its members, with all its messages and files, as a moderator. This can't be undone.";
+    /// The description of the MCP tool `chat_export`.
+    TOOL_EXPORT = "Exports your own data: your messages and files, where you were mentioned, your reactions, bookmarks, conversations and status, as JSON, with an address that downloads all of it with your files as one ZIP archive in the next five minutes.";
 }

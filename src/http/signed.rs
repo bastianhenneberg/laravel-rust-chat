@@ -8,6 +8,7 @@
 //!
 //! [`ChatHolder::User`]: crate::mcp::ChatHolder::User
 
+use laravel::http::Download;
 use laravel::prelude::*;
 use laravel::url;
 
@@ -28,6 +29,27 @@ pub(crate) fn address_for<U: ChatUser>(id: AttachmentId, user: &U) -> laravel::R
         ],
     )
     .map_err(not_routed::<U>)
+}
+
+/// The address of `user`'s export, which the signature alone opens for five minutes.
+pub(crate) fn export_address_for<U: ChatUser>(user: &U) -> laravel::Result<String> {
+    url::temporary_signed_route(
+        export_for_account::<U>,
+        SIGNED_FOR_MINUTES.minutes(),
+        [("account", user.auth_id().to_string())],
+    )
+    .map_err(not_routed::<U>)
+}
+
+/// `GET /exports/{account}`, signed: the account's export as one ZIP archive, while it may use the chat and export, asked
+/// when the address is used, without a session.
+pub(crate) async fn export_for_account<U: ChatUser>(Params(account): Params<i64>) -> laravel::Result<Download> {
+    let user = U::account(account).await?.or_abort(404)?;
+    laravel::abort_unless(
+        user.may(ChatAbility::Use).await? && user.may(ChatAbility::Export).await?,
+        403,
+    )?;
+    Ok(super::export::downloaded(crate::export(user.member()).await?))
 }
 
 /// `error`, and when it is that the routes of `U` don't have the address, what to do about it: `routes::<U>` then

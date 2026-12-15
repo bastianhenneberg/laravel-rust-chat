@@ -48,6 +48,16 @@ fn every_route(c: ConversationId, m: MessageId) -> Vec<Route> {
             ..route("POST", "/chat/channels".into(), false, Some(json!({})))
         },
         route("GET", format!("/chat/conversations/{c}"), true, None),
+        Route {
+            ability: ChatAbility::Moderate,
+            ..route("DELETE", format!("/chat/conversations/{c}"), true, None)
+        },
+        route("PUT", format!("/chat/conversations/{c}/archive"), true, None),
+        route("DELETE", format!("/chat/conversations/{c}/archive"), true, None),
+        Route {
+            ability: ChatAbility::Export,
+            ..route("GET", "/chat/export".into(), false, None)
+        },
         route("POST", format!("/chat/conversations/{c}/join"), true, None),
         route(
             "PUT",
@@ -152,7 +162,7 @@ async fn an_account_that_may_not_use_the_chat_is_refused_everywhere(app: Applica
 }
 
 #[laravel::test(app = web::create_app)]
-async fn creating_a_group_or_a_channel_takes_its_ability(app: Application) -> laravel::Result<()> {
+async fn a_route_with_an_ability_of_its_own_takes_it(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let grace = User::using("Grace").await?;
 

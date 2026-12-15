@@ -4,9 +4,10 @@
 use laravel::db::Driver;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, append, bookmark, delete, delete_as_moderator,
-    edit, join_channel, mark_read, open_channel, pin, react, remove_member, remove_member_as_moderator, save_draft,
-    send, set_preferences, unbookmark, unpin, unreact,
+    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, append, archive, archive_as_moderator, bookmark,
+    delete, delete_as_moderator, delete_conversation, edit, forget_member, join_channel, mark_read, open_channel, pin,
+    prune, react, remove_member, remove_member_as_moderator, save_draft, send, set_preferences, unarchive,
+    unarchive_as_moderator, unbookmark, unpin, unreact,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
@@ -42,6 +43,34 @@ fn assert_conversation_locked_first(statements: &[(Driver, String)]) {
         .iter()
         .filter(|(_, sql)| sql.starts_with("update") || sql.starts_with("delete") || sql.starts_with("insert"));
     assert!(writes.count() > 0, "{statements:#?}");
+}
+
+/// Each transaction of a change that takes one per conversation, checked as [`assert_conversation_locked_first`] checks
+/// one; a transaction that touches no conversation, such as the one that takes away a forgotten member's status, has
+/// nothing to lock.
+fn assert_each_conversation_locked_first(statements: &[(Driver, String)]) {
+    let mut rest = statements;
+    let mut transactions = 0;
+    while let Some(begin) = rest.iter().position(|(_, sql)| {
+        sql.starts_with("begin") || sql.starts_with("start transaction") || sql.starts_with("savepoint")
+    }) {
+        let end = rest[begin..]
+            .iter()
+            .position(|(_, sql)| sql.starts_with("commit") || sql.starts_with("release savepoint"))
+            .map_or(rest.len(), |at| begin + at + 1);
+        let transaction = &rest[begin..end];
+        let touches_a_conversation = transaction.iter().any(|(_, sql)| {
+            ["chat_conversations", "chat_members", "chat_messages"]
+                .iter()
+                .any(|table| sql.contains(&format!("\"{table}\"")) || sql.contains(&format!("`{table}`")))
+        });
+        if touches_a_conversation {
+            assert_conversation_locked_first(transaction);
+            transactions += 1;
+        }
+        rest = &rest[end..];
+    }
+    assert!(transactions > 1, "{statements:#?}");
 }
 
 macro_rules! locks_first {
@@ -86,6 +115,34 @@ async fn every_change_locks_the_conversation_before_it_reads_or_writes(_app: App
     let other = said(group.id, ADA, "Moderate me").await?;
     locks_first!(s, delete_as_moderator(other.id, GRACE));
     locks_first!(s, delete(sent.id, ADA));
+    locks_first!(s, archive(group.id, ADA));
+    locks_first!(s, unarchive(group.id, ADA));
+    locks_first!(s, archive_as_moderator(channel.id, ALAN));
+    locks_first!(s, unarchive_as_moderator(channel.id, ALAN));
+    locks_first!(s, forget_member(ALAN));
+    locks_first!(s, delete_conversation(group.id, GRACE));
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn pruning_and_forgetting_lock_each_conversation_before_they_read_or_write(
+    app: Application,
+) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, GRACE, "Hello").await?;
+    let other = group_of(&[GRACE]).await?;
+    said(other.id, GRACE, "Hello again").await?;
+
+    let statements = recording();
+    forget_member(GRACE).await?;
+    assert_each_conversation_locked_first(&statements.lock().unwrap());
+
+    said(group.id, ADA, "Still here").await?;
+    said(other.id, ADA, "Me too").await?;
+    app.travel(25.months());
+    let statements = recording();
+    prune().await?;
+    assert_each_conversation_locked_first(&statements.lock().unwrap());
     Ok(())
 }
 

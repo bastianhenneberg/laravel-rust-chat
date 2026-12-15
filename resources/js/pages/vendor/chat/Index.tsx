@@ -6,7 +6,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { type ChatShownMessage, type PageProps } from '@/wayfinder/pages';
 
-import { Api, chatApi, memberKey, sameMember } from '../../../vendor/chat/api';
+import { Api, chatApi, memberKey, sameMember, toast } from '../../../vendor/chat/api';
 import { PageHeader } from '../../../vendor/chat/frame';
 import { History } from '../../../vendor/chat/history';
 import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
@@ -181,6 +181,14 @@ export default function Index({
                     beatNow();
                 }
                 break;
+            case 'ConversationDeleted':
+                if (state.open?.id === event.payload.conversation_id) {
+                    router.visit(base);
+                }
+                break;
+            case 'ConversationUnarchived':
+                router.reload({ only: ['conversations'] });
+                break;
             case 'MembersChanged': {
                 const { conversation_id, removed, added } = event.payload;
                 if (removed.some((member) => sameMember(member, me.member)) && state.open?.id === conversation_id) {
@@ -286,6 +294,17 @@ export default function Index({
                                 >
                                     {t('chat.panels.bookmarks')}
                                 </Button>
+                                {me.abilities.includes('export') && (
+                                    <Button asChild variant="outline">
+                                        <a
+                                            href={api.exportUrl}
+                                            download
+                                            onClick={() => toast('success', 'chat.toasts.export_started')}
+                                        >
+                                            {t('chat.export')}
+                                        </a>
+                                    </Button>
+                                )}
                                 <StatusSetting status={state.statuses[memberKey(me.member)]} />
                                 <StartConversation />
                             </div>

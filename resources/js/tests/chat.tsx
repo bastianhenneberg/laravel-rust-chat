@@ -63,6 +63,7 @@ export function direct(id: number, other: ChatMember, last: ChatShownMessage | n
             last_message_id: last?.id ?? null,
             last_activity_at: at,
             created_at: at,
+            archived_at: null,
         },
         membership: {
             conversation_id: id,

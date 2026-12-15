@@ -223,11 +223,13 @@ function Thread({ rootId, onGone }: { rootId: number; onGone: () => void }) {
                     <MessageItem key={reply.id} message={reply} inThread />
                 ))}
             </ol>
-            <Composer
-                conversation={root.conversation_id}
-                threadRoot={root.id}
-                onSent={(message) => dispatch({ type: 'sent', message })}
-            />
+            {!state.open?.archivedAt && (
+                <Composer
+                    conversation={root.conversation_id}
+                    threadRoot={root.id}
+                    onSent={(message) => dispatch({ type: 'sent', message })}
+                />
+            )}
         </div>
     );
 }

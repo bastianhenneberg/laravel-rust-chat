@@ -134,10 +134,18 @@ impl User {
 
     /// An account that may do everything.
     pub async fn admin(name: &str) -> laravel::Result<Self> {
-        use ChatAbility::{CreateChannels, CreateGroups, MentionEveryone, Moderate, Use, UseVoice};
+        use ChatAbility::{CreateChannels, CreateGroups, Export, MentionEveryone, Moderate, Use, UseVoice};
         Self::may_do(
             name,
-            &[Use, CreateGroups, CreateChannels, MentionEveryone, Moderate, UseVoice],
+            &[
+                Use,
+                CreateGroups,
+                CreateChannels,
+                MentionEveryone,
+                Moderate,
+                UseVoice,
+                Export,
+            ],
         )
         .await
     }

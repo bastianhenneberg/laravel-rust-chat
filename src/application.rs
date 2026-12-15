@@ -35,6 +35,8 @@ pub enum ChatAbility {
     Moderate,
     /// Send voice messages.
     UseVoice,
+    /// Export their own messages, files and settings, for their right of access and to data portability.
+    Export,
 }
 
 /// The application's account, as the chat's routes see it: a person, by the account's key, who may do what the

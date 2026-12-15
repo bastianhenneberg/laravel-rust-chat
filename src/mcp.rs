@@ -24,12 +24,13 @@ use serde_json::{Map, Value, json};
 use crate::http::attachments::SIGNED_FOR_MINUTES;
 use crate::http::conversations::{self, ReadInput};
 use crate::http::messages::{self as routes, OlderQuery, Outgoing, PageQuery, reaction_of};
-use crate::http::signed::{address_for, upload_address};
+use crate::http::signed::{address_for, export_address_for, upload_address};
 use crate::http::{parsed, status};
 use crate::locking::{Opening, direct_key, lock_ahead, lock_on_sqlite, locked_for_opening, membership};
 use crate::messages::{
     TOOL_ATTACHMENT_GET, TOOL_ATTACHMENT_UPLOAD_URL, TOOL_BOOKMARK, TOOL_BOOKMARKS_LIST, TOOL_CHANNEL_JOIN,
-    TOOL_CHANNEL_OPEN, TOOL_CONVERSATION_GET, TOOL_CONVERSATIONS_LIST, TOOL_DIRECT_OPEN, TOOL_DRAFT_SAVE,
+    TOOL_CHANNEL_OPEN, TOOL_CONVERSATION_ARCHIVE, TOOL_CONVERSATION_DELETE, TOOL_CONVERSATION_GET,
+    TOOL_CONVERSATION_UNARCHIVE, TOOL_CONVERSATIONS_LIST, TOOL_DIRECT_OPEN, TOOL_DRAFT_SAVE, TOOL_EXPORT,
     TOOL_GROUP_CREATE, TOOL_MEMBER_REMOVE, TOOL_MEMBERS_ADD, TOOL_MESSAGE_APPEND, TOOL_MESSAGE_DELETE,
     TOOL_MESSAGE_EDIT, TOOL_MESSAGE_SEND, TOOL_MESSAGES_LIST, TOOL_PEOPLE, TOOL_PIN, TOOL_PINS_LIST,
     TOOL_PREFERENCES_SET, TOOL_REACT, TOOL_READ_MARK, TOOL_SEARCH, TOOL_STATUS_CLEAR, TOOL_STATUS_SET, TOOL_THREAD_GET,
@@ -112,6 +113,10 @@ pub trait ChatHolder: McpHolder {
 /// | `chat_bookmark`, `chat_unbookmark` | | bookmarks a message, or takes it out |
 /// | `chat_status_set` | | sets the holder's status |
 /// | `chat_status_clear` | | takes the holder's status away |
+/// | `chat_conversation_archive` | | archives a group or a channel for everyone, as an owner or a moderator |
+/// | `chat_conversation_unarchive` | | brings it back, as an owner or a moderator |
+/// | `chat_conversation_delete` | `Moderate` | deletes a group or a channel for everyone |
+/// | `chat_export` | `Export` | exports the holder's own data, with a five-minute address of the ZIP archive |
 ///
 /// Their descriptions come in the holder's language through [`ChatHolder::translate_tool`].
 ///
@@ -167,6 +172,10 @@ enum Action {
     Unbookmark,
     StatusSet,
     StatusClear,
+    ConversationArchive,
+    ConversationUnarchive,
+    ConversationDelete,
+    Export,
 }
 
 /// What a tool names first: the conversation, or a message or a file of it.
@@ -179,7 +188,7 @@ enum Names {
 }
 
 impl Action {
-    const ALL: [Self; 33] = [
+    const ALL: [Self; 37] = [
         Self::ConversationsList,
         Self::ConversationGet,
         Self::MessagesList,
@@ -213,6 +222,10 @@ impl Action {
         Self::Unbookmark,
         Self::StatusSet,
         Self::StatusClear,
+        Self::ConversationArchive,
+        Self::ConversationUnarchive,
+        Self::ConversationDelete,
+        Self::Export,
     ];
 
     const fn name(self) -> &'static str {
@@ -250,6 +263,10 @@ impl Action {
             Self::Unbookmark => "chat_unbookmark",
             Self::StatusSet => "chat_status_set",
             Self::StatusClear => "chat_status_clear",
+            Self::ConversationArchive => "chat_conversation_archive",
+            Self::ConversationUnarchive => "chat_conversation_unarchive",
+            Self::ConversationDelete => "chat_conversation_delete",
+            Self::Export => "chat_export",
         }
     }
 
@@ -288,6 +305,10 @@ impl Action {
             Self::Unbookmark => TOOL_UNBOOKMARK,
             Self::StatusSet => TOOL_STATUS_SET,
             Self::StatusClear => TOOL_STATUS_CLEAR,
+            Self::ConversationArchive => TOOL_CONVERSATION_ARCHIVE,
+            Self::ConversationUnarchive => TOOL_CONVERSATION_UNARCHIVE,
+            Self::ConversationDelete => TOOL_CONVERSATION_DELETE,
+            Self::Export => TOOL_EXPORT,
         }
     }
 
@@ -296,6 +317,8 @@ impl Action {
         match self {
             Self::GroupCreate => ChatAbility::CreateGroups,
             Self::ChannelOpen => ChatAbility::CreateChannels,
+            Self::ConversationDelete => ChatAbility::Moderate,
+            Self::Export => ChatAbility::Export,
             _ => ChatAbility::Use,
         }
     }
@@ -312,7 +335,8 @@ impl Action {
             | Self::Search
             | Self::Unread
             | Self::People
-            | Self::AttachmentGet => Effect::Reads,
+            | Self::AttachmentGet
+            | Self::Export => Effect::Reads,
             Self::AttachmentUploadUrl
             | Self::DirectOpen
             | Self::GroupCreate
@@ -329,13 +353,16 @@ impl Action {
             | Self::React
             | Self::Pin
             | Self::Bookmark
-            | Self::StatusSet => Effect::Updates,
+            | Self::StatusSet
+            | Self::ConversationArchive
+            | Self::ConversationUnarchive => Effect::Updates,
             Self::MemberRemove
             | Self::MessageDelete
             | Self::Unreact
             | Self::Unpin
             | Self::Unbookmark
-            | Self::StatusClear => Effect::Deletes,
+            | Self::StatusClear
+            | Self::ConversationDelete => Effect::Deletes,
         }
     }
 
@@ -350,7 +377,8 @@ impl Action {
             | Self::GroupCreate
             | Self::ChannelOpen
             | Self::StatusSet
-            | Self::StatusClear => Names::Nothing,
+            | Self::StatusClear
+            | Self::Export => Names::Nothing,
             Self::ConversationGet
             | Self::MessagesList
             | Self::PinsList
@@ -362,7 +390,10 @@ impl Action {
             | Self::DraftSave
             | Self::ReadMark
             | Self::Typing
-            | Self::MessageSend => Names::Conversation,
+            | Self::MessageSend
+            | Self::ConversationArchive
+            | Self::ConversationUnarchive
+            | Self::ConversationDelete => Names::Conversation,
             Self::AttachmentGet => Names::Attachment,
             Self::ThreadGet
             | Self::MessageAppend
@@ -383,9 +414,14 @@ impl Action {
         const MESSAGE: &[&str] = &["conversation", "message"];
         match self {
             Self::ConversationsList => (&["archive", "after", "after_activity"], &[]),
-            Self::ConversationGet | Self::PinsList | Self::ChannelJoin | Self::Typing | Self::AttachmentUploadUrl => {
-                (CONVERSATION, CONVERSATION)
-            }
+            Self::ConversationGet
+            | Self::PinsList
+            | Self::ChannelJoin
+            | Self::Typing
+            | Self::AttachmentUploadUrl
+            | Self::ConversationArchive
+            | Self::ConversationUnarchive
+            | Self::ConversationDelete => (CONVERSATION, CONVERSATION),
             Self::MessagesList => (&["conversation", "before", "after"], CONVERSATION),
             Self::ThreadGet => (&["conversation", "message", "before", "after"], MESSAGE),
             Self::BookmarksList => (&["before"], &[]),
@@ -393,7 +429,7 @@ impl Action {
                 &["q", "conversation", "author", "from", "until", "attachments", "before"],
                 &["q"],
             ),
-            Self::Unread | Self::StatusClear => (&[], &[]),
+            Self::Unread | Self::StatusClear | Self::Export => (&[], &[]),
             Self::StatusSet => (&["availability", "note", "until"], &["availability"]),
             Self::People => (&["q"], &["q"]),
             Self::AttachmentGet => (&["conversation", "attachment"], &["conversation", "attachment"]),
@@ -573,6 +609,11 @@ impl Action {
             Self::ChannelOpen => answer(&conversations::opened_channel(member, arguments(input).await?).await?),
             Self::StatusSet => answer(&status::set(member, arguments(input).await?).await?),
             Self::StatusClear => crate::clear_status(member).await.map(nothing),
+            Self::Export => answer(&Exported {
+                export: crate::export(member).await?,
+                download_url: export_address_for(user)?,
+                expires_in_seconds: SIGNED_FOR_MINUTES * 60,
+            }),
             _ => unreachable!("{} names a conversation", self.name()),
         }
     }
@@ -623,6 +664,9 @@ impl Action {
                 answer(&crate::mark_read(conversation, member, up_to).await?)
             }
             Self::Typing => conversations::typed(conversation, member).await.map(nothing),
+            Self::ConversationArchive => answer(&conversations::archived(conversation, user, role).await?),
+            Self::ConversationUnarchive => answer(&conversations::unarchived(conversation, user, role).await?),
+            Self::ConversationDelete => crate::delete_conversation(conversation, member).await.map(nothing),
             Self::MessageSend => {
                 let asked: TextMessage = arguments(input).await?;
                 let sent = routes::sent(conversation, user, asked.into()).await?;
@@ -851,6 +895,13 @@ impl Download {
             expires_in_seconds: SIGNED_FOR_MINUTES * 60,
         })
     }
+}
+
+#[derive(Serialize)]
+struct Exported {
+    export: crate::Export,
+    download_url: String,
+    expires_in_seconds: i64,
 }
 
 #[derive(Serialize)]

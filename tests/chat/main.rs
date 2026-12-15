@@ -2,11 +2,14 @@
 //! leaves in the database.
 
 mod appending;
+mod archiving;
 mod broadcasts;
 mod common;
 mod concurrency;
 mod counting;
+mod exporting;
 mod files;
+mod forgetting;
 mod history;
 #[cfg(feature = "mcp")]
 mod mcp;
@@ -22,6 +25,7 @@ mod presence;
 mod reactions;
 mod realtime;
 mod requests;
+mod retention;
 mod routes;
 mod schema;
 mod searching;

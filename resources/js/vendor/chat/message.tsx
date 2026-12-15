@@ -96,7 +96,11 @@ export function MessageItem({
     const [editing, setEditing] = useState<string | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [busy, setBusy] = useState(false);
-    const name = nameOf(message.author);
+    // Only a system message has no author on its own; any other lost it with its author's account.
+    const name =
+        message.author === null && message.kind !== 'system'
+            ? t('chat.message.deleted_account')
+            : nameOf(message.author);
     const mine = sameMember(message.author, state.me);
     const isDeleted = message.deleted_at !== null;
     const pins = state.open?.pins ?? null;

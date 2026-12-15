@@ -9,6 +9,7 @@ import { memberKey, sameMember, useApi } from './api';
 import { Composer } from './composer';
 import { useRefusalToast, useTranslation } from './i18n';
 import { useTitle } from './list';
+import { ManageConversation } from './manage';
 import { MessageItem } from './message';
 import { useChat } from './state';
 import { StatusDot, shownAvailability } from './status';
@@ -156,6 +157,7 @@ export function History({
                     {t('chat.panels.pins')}
                     {open?.pins && open.pins.length > 0 ? ` (${open.pins.length})` : ''}
                 </Button>
+                <ManageConversation opened={opened} />
             </header>
             <div
                 ref={scroller}
@@ -200,12 +202,16 @@ export function History({
             <p aria-live="polite" className="min-h-6 px-4 text-sm text-muted-foreground">
                 {typingNow.length > 0 && t('chat.typing', { names: typingNow.join(', ') })}
             </p>
-            <Composer
-                key={id}
-                conversation={id}
-                draft={row?.membership.draft ?? opened.membership.draft}
-                onSent={(message) => dispatch({ type: 'sent', message })}
-            />
+            {open?.archivedAt ? (
+                <p className="border-t p-4 text-center text-sm text-muted-foreground">{t('chat.manage.archived')}</p>
+            ) : (
+                <Composer
+                    key={id}
+                    conversation={id}
+                    draft={row?.membership.draft ?? opened.membership.draft}
+                    onSent={(message) => dispatch({ type: 'sent', message })}
+                />
+            )}
         </section>
     );
 }

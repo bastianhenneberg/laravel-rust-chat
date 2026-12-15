@@ -609,3 +609,107 @@ mod opening {
         Ok(())
     }
 }
+
+/// Erasing what is due or what a forgotten member wrote, while someone writes in the same conversation.
+mod erasing {
+    use laravel::db::{self, col};
+    use laravel::testing::prelude::*;
+    use laravel_rust_chat::{MessageId, NewMessage, forget_member, prune, send};
+
+    use super::ROUNDS;
+    use crate::common::{self, ADA, GRACE, body, group_of, said};
+
+    /// The replies the root `id` counts, and the replies it has that aren't deleted, tombstones included.
+    async fn replies_of(id: MessageId) -> laravel::Result<(i64, u64)> {
+        let counted: Option<i64> = db::table("chat_messages")
+            .filter(col("id").eq(id))
+            .value("thread_reply_count")
+            .await?;
+        let there = db::table("chat_messages")
+            .filter(col("thread_root_id").eq(id))
+            .filter(col("deleted_at").is_null())
+            .count()
+            .await?;
+        Ok((counted.unwrap_or_default(), there))
+    }
+
+    /// A message sent while its conversation's due threads are deleted is kept, or refused with the conversation gone:
+    /// a reply keeps the thread it answers, and a sent message is never lost.
+    #[laravel::test(app = common::create_app_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_message_sent_while_threads_are_pruned_is_kept_or_refused(app: Application) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let start = laravel::now();
+
+        for round in 0..ROUNDS {
+            app.travel_to(start.plus((round * 26).months()));
+            let group = group_of(&[GRACE]).await?;
+            let old = said(group.id, GRACE, "Long ago").await?;
+            app.travel_to(start.plus((round * 26 + 25).months()));
+            let message = if round % 2 == 0 {
+                NewMessage::text(body("A reply")).in_thread_of(old.id)
+            } else {
+                NewMessage::text(body("Something new"))
+            };
+
+            let (pruned, sent) = tokio::join!(prune(), send(group.id, ADA, message));
+            pruned?;
+
+            match sent {
+                Ok(sent) => {
+                    let kept = db::table("chat_messages")
+                        .filter(col("id").eq(sent.message.id))
+                        .exists()
+                        .await?;
+                    assert!(kept, "round {round}: a sent message was lost");
+                    if round % 2 == 0 {
+                        assert_eq!(replies_of(old.id).await?, (1, 1), "round {round}");
+                    }
+                }
+                Err(error) => {
+                    let gone = !db::table("chat_messages").filter(col("id").eq(old.id)).exists().await?;
+                    assert!(gone, "round {round}: refused although the thread is there: {error:?}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A reply sent while another reply's author is forgotten counts in the thread, and the forgotten reply, a
+    /// tombstone now, doesn't.
+    #[laravel::test(app = common::create_app_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_reply_sent_while_its_author_is_forgotten_counts_in_the_thread(app: Application) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let group = group_of(&[GRACE]).await?;
+
+        for round in 0..ROUNDS {
+            let root = said(group.id, ADA, &format!("Question {round}")).await?;
+            let earlier = send(
+                group.id,
+                GRACE,
+                NewMessage::text(body("Grace answers")).in_thread_of(root.id),
+            )
+            .await?;
+            let (forgotten, reply) = tokio::join!(
+                forget_member(GRACE),
+                send(group.id, ADA, NewMessage::text(body("Thanks")).in_thread_of(root.id))
+            );
+            forgotten?;
+            reply?;
+
+            assert_eq!(replies_of(root.id).await?, (1, 1), "round {round}");
+            let tombstone: (Option<String>, Option<i64>) = db::table("chat_messages")
+                .filter(col("id").eq(earlier.message.id))
+                .select(["body", "author_id"])
+                .first()
+                .await?
+                .unwrap_or_default();
+            assert_eq!(tombstone, (None, None), "round {round}");
+            laravel_rust_chat::add_members(group.id, ADA, [GRACE]).await?;
+        }
+        Ok(())
+    }
+}

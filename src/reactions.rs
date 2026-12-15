@@ -3,7 +3,7 @@
 use laravel::db::{self, col, values};
 
 use crate::events::{Change, ReactionChanged};
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now, recipients};
+use crate::locking::{ATTEMPTS, conversation_of, locked, membership, message_not_deleted, now, recipients, still_open};
 use crate::messages::TOO_MANY_REACTIONS;
 use crate::refused::invalid;
 use crate::{ConversationId, Emoji, Member, MessageId};
@@ -23,6 +23,7 @@ pub async fn react(id: MessageId, member: Member, emoji: Emoji) -> laravel::Resu
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         membership(conversation.id, member).await?;
+        still_open(&conversation)?;
         message_not_deleted(id).await?;
         let reactions = db::table("chat_reactions")
             .filter(col("message_id").eq(id))
@@ -58,6 +59,7 @@ pub async fn unreact(id: MessageId, member: Member, emoji: Emoji) -> laravel::Re
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         membership(conversation.id, member).await?;
+        still_open(&conversation)?;
         message_not_deleted(id).await?;
         let removed = db::table("chat_reactions")
             .filter(col("message_id").eq(id))

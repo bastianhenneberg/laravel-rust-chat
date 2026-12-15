@@ -7,6 +7,7 @@
 pub(crate) mod attachments;
 pub(crate) mod channels;
 pub(crate) mod conversations;
+pub(crate) mod export;
 pub(crate) mod messages;
 #[cfg(feature = "ui")]
 pub(crate) mod pages;

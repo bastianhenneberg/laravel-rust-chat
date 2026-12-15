@@ -48,6 +48,15 @@ const en = {
     'chat.message.edited': 'edited',
     'chat.message.pinned': 'pinned',
     'chat.message.deleted': 'This message was deleted.',
+    'chat.message.deleted_account': 'Deleted account',
+    'chat.manage.label': 'Manage the conversation',
+    'chat.manage.archive': 'Archive for everyone',
+    'chat.manage.unarchive': 'Bring back for everyone',
+    'chat.manage.delete': 'Delete for everyone',
+    'chat.manage.delete_title': 'Delete the conversation for everyone?',
+    'chat.manage.delete_description': 'All its messages and files are deleted for every member. This can’t be undone.',
+    'chat.manage.archived': 'This conversation is archived. Nobody can write in it any more.',
+    'chat.export': 'Export my data',
     'chat.message.edit': 'Edit',
     'chat.message.edit_label': 'Change the message',
     'chat.message.save': 'Save',
@@ -161,6 +170,9 @@ const en = {
     'chat.errors.only_owners': 'Only an owner of the conversation can change its members.',
     'chat.errors.append_too_late': 'A message can be continued only in the first two minutes after it was sent.',
     'chat.errors.append_new_mention': 'Mention members when you send a message, not while you continue it.',
+    'chat.errors.conversation_archived': 'This conversation is archived. Nobody can write in it any more.',
+    'chat.errors.only_owners_archive': 'Only an owner of the conversation can archive it.',
+    'chat.errors.direct_stays': 'A direct conversation can only be archived for yourself.',
 };
 
 export type MessageKey = keyof typeof en;
@@ -206,6 +218,16 @@ const de: Record<MessageKey, string> = {
     'chat.message.edited': 'bearbeitet',
     'chat.message.pinned': 'angeheftet',
     'chat.message.deleted': 'Diese Nachricht wurde gelöscht.',
+    'chat.message.deleted_account': 'Gelöschtes Konto',
+    'chat.manage.label': 'Unterhaltung verwalten',
+    'chat.manage.archive': 'Für alle archivieren',
+    'chat.manage.unarchive': 'Für alle zurückholen',
+    'chat.manage.delete': 'Für alle löschen',
+    'chat.manage.delete_title': 'Unterhaltung für alle löschen?',
+    'chat.manage.delete_description':
+        'Alle ihre Nachrichten und Dateien werden für jedes Mitglied gelöscht. Das lässt sich nicht rückgängig machen.',
+    'chat.manage.archived': 'Diese Unterhaltung ist archiviert. Niemand kann mehr darin schreiben.',
+    'chat.export': 'Meine Daten exportieren',
     'chat.message.edit': 'Bearbeiten',
     'chat.message.edit_label': 'Nachricht ändern',
     'chat.message.save': 'Speichern',
@@ -323,6 +345,9 @@ const de: Record<MessageKey, string> = {
     'chat.errors.append_too_late':
         'Eine Nachricht lässt sich nur in den ersten zwei Minuten nach dem Senden fortsetzen.',
     'chat.errors.append_new_mention': 'Erwähn Mitglieder beim Senden einer Nachricht, nicht beim Fortsetzen.',
+    'chat.errors.conversation_archived': 'Diese Unterhaltung ist archiviert. Niemand kann mehr darin schreiben.',
+    'chat.errors.only_owners_archive': 'Nur wem die Unterhaltung gehört, kann sie archivieren.',
+    'chat.errors.direct_stays': 'Eine Direktnachricht lässt sich nur für dich selbst archivieren.',
 };
 
 export const messages: Record<string, Record<MessageKey, string>> = { en, de };

@@ -10,6 +10,10 @@ const en = {
     'chat.toasts.unbookmarked': 'Bookmark removed.',
     'chat.toasts.status_set': 'Status set.',
     'chat.toasts.status_cleared': 'Status cleared.',
+    'chat.toasts.archived': 'Conversation archived for everyone.',
+    'chat.toasts.unarchived': 'Conversation brought back for everyone.',
+    'chat.toasts.conversation_deleted': 'Conversation deleted for everyone.',
+    'chat.toasts.export_started': 'Your export is being downloaded.',
     'chat.toasts.refused': ':reason',
 };
 
@@ -25,6 +29,10 @@ const de: Record<ToastKey, string> = {
     'chat.toasts.unbookmarked': 'Lesezeichen entfernt.',
     'chat.toasts.status_set': 'Status gesetzt.',
     'chat.toasts.status_cleared': 'Status zurückgesetzt.',
+    'chat.toasts.archived': 'Unterhaltung für alle archiviert.',
+    'chat.toasts.unarchived': 'Unterhaltung für alle zurückgeholt.',
+    'chat.toasts.conversation_deleted': 'Unterhaltung für alle gelöscht.',
+    'chat.toasts.export_started': 'Dein Export wird heruntergeladen.',
     'chat.toasts.refused': ':reason',
 };
 

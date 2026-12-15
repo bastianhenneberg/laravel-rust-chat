@@ -82,7 +82,7 @@ impl Shelf {
         Self::default()
     }
 
-    /// The conversations the member put away, the most recently active first.
+    /// The conversations the member put away, and those archived for everyone, the most recently active first.
     pub fn archive() -> Self {
         Self {
             is_archive: true,
@@ -116,9 +116,9 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
         .filter(member.is_in_columns("chat_members.member"))
         .filter(col("chat_members.left_at").is_null())
         .filter(if shelf.is_archive {
-            col("chat_members.archived_at").is_not_null()
+            col("chat_members.archived_at").is_not_null() | col("chat_conversations.archived_at").is_not_null()
         } else {
-            col("chat_members.archived_at").is_null()
+            col("chat_members.archived_at").is_null() & col("chat_conversations.archived_at").is_null()
         });
     if let Some((activity, id)) = shelf.after {
         query = query.filter(
