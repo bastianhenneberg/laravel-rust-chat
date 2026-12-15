@@ -9,9 +9,9 @@ use laravel::event::{self, Event};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, Emoji, FileName, ForgetMember, Forgotten, MemberForgotten, MessagesForgotten, NewAttachment,
-    NewMessage, Page, Role, Shelf, Status, beat, bookmark, conversations_of, edit, forget_member, membership_of,
-    messages, open_direct, pin, react, send, set_status, thread,
+    Availability, Draft, Emoji, FileName, ForgetMember, Forgotten, MemberForgotten, MessagesForgotten, NewAttachment,
+    NewMessage, Notify, Page, Preferences, Role, Shelf, Status, beat, bookmark, conversations_of, edit, forget_member,
+    membership_of, messages, open_direct, pin, react, save_draft, send, set_preferences, set_status, thread,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, count, group_of, said, unread};
@@ -120,6 +120,18 @@ async fn nothing_else_of_theirs_is_left(_app: Application) -> laravel::Result<()
     beat(GRACE).await?;
     let direct = open_direct(GRACE, ALAN).await?;
     said(direct.id, ALAN, "Lunch?").await?;
+    save_draft(direct.id, GRACE, Some(Draft::parse("See you at noon")?)).await?;
+    let until: laravel::time::Timestamp = "2027-01-04T08:00:00Z".parse()?;
+    set_preferences(
+        direct.id,
+        GRACE,
+        Preferences::new()
+            .notify(Notify::Mentions)
+            .muted_until(until)
+            .pinned()
+            .archived(),
+    )
+    .await?;
 
     forget_member(GRACE).await?;
 
@@ -127,15 +139,20 @@ async fn nothing_else_of_theirs_is_left(_app: Application) -> laravel::Result<()
     assert_eq!(rows_of_grace("chat_reactions", "member").await?, 0);
     assert_eq!(rows_of_grace("chat_bookmarks", "member").await?, 0);
     assert_eq!(rows_of_grace("chat_pins", "pinned_by").await?, 0);
-    let places: Vec<(Option<String>, Option<String>, bool)> = db::table("chat_members")
+    let empty_places = db::table("chat_members")
         .filter(col("member_kind").eq("person"))
         .filter(col("member_id").eq(GRACE.id()))
-        .select(["left_how", "draft", "is_pinned"])
-        .get()
+        .filter(col("left_how").eq("forgotten"))
+        .filter(col("draft").is_null())
+        .filter(col("notify").eq("all"))
+        .filter(col("muted_until").is_null())
+        .filter(col("is_pinned").eq(false))
+        .filter(col("archived_at").is_null())
+        .count()
         .await?;
     assert_eq!(
-        places,
-        vec![(Some("forgotten".to_owned()), None, false); 2],
+        (empty_places, rows_of_grace("chat_members", "member").await?),
+        (2, 2),
         "an empty place in each, that nothing brings back"
     );
     assert_eq!(rows_of_grace("chat_statuses", "member").await?, 0);
