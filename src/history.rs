@@ -157,7 +157,10 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
         rows.into_iter()
             .map(|row| {
                 let forgotten = forgotten.remove(&row.id).unwrap_or_default();
-                (row.conversation_id, row.into_message(Vec::new(), Vec::new(), forgotten))
+                (
+                    row.conversation_id,
+                    row.into_message(member, Vec::new(), Vec::new(), forgotten),
+                )
             })
             .collect()
     };
@@ -187,15 +190,19 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
 /// - The database's error.
 pub async fn messages(conversation: ConversationId, viewer: Member, page: Page) -> laravel::Result<Messages> {
     membership(conversation, viewer).await?;
-    messages_of_member(conversation, page).await
+    messages_of_member(conversation, viewer, page).await
 }
 
-/// A page of the conversation's messages, for a reader the caller already found to be a member of it.
-pub(crate) async fn messages_of_member(conversation: ConversationId, page: Page) -> laravel::Result<Messages> {
+/// A page of the conversation's messages, for `viewer`, whom the caller already found to be a member of it.
+pub(crate) async fn messages_of_member(
+    conversation: ConversationId,
+    viewer: Member,
+    page: Page,
+) -> laravel::Result<Messages> {
     let query = db::table("chat_messages")
         .filter(col("conversation_id").eq(conversation))
         .filter(col("thread_root_id").is_null());
-    paged(query, page).await
+    paged(query, page, viewer).await
 }
 
 /// The thread of the message `root` for `viewer`, a member of its conversation: the message and a page of
@@ -222,7 +229,7 @@ pub async fn thread(root: MessageId, viewer: Member, page: Page) -> laravel::Res
         .filter(col("conversation_id").eq(root.conversation_id))
         .filter(col("thread_root_id").eq(root.id));
     let (rows, has_more) = page_of(query, page).await?;
-    let mut messages = loaded(std::iter::once(root).chain(rows).collect()).await?;
+    let mut messages = loaded(std::iter::once(root).chain(rows).collect(), viewer).await?;
     let root = messages.remove(0);
     Ok(Thread {
         root,
@@ -246,7 +253,7 @@ pub async fn pins_of(conversation: ConversationId, viewer: Member) -> laravel::R
         .order_by(col("chat_pins.id").desc())
         .get()
         .await?;
-    loaded(rows).await
+    loaded(rows, viewer).await
 }
 
 /// The messages `member` bookmarked in the conversations they are still a member of.
@@ -273,11 +280,11 @@ pub async fn bookmarks_of(member: Member, before: Option<MessageId>) -> laravel:
     if let Some(before) = before {
         query = query.filter(col("chat_messages.id").lt(before));
     }
-    newest_first(query).await
+    newest_first(query, member).await
 }
 
-/// A page of the messages `query` finds, the newest first, with their reactions and files.
-pub(crate) async fn newest_first(query: db::Builder) -> laravel::Result<Messages> {
+/// A page of the messages `query` finds, the newest first, as `viewer` reads them, with their reactions and files.
+pub(crate) async fn newest_first(query: db::Builder, viewer: Member) -> laravel::Result<Messages> {
     let mut rows: Vec<MessageRow> = query
         .select(["chat_messages.*"])
         .order_by(col("chat_messages.id").desc())
@@ -287,16 +294,16 @@ pub(crate) async fn newest_first(query: db::Builder) -> laravel::Result<Messages
     let has_more = rows.len() > page_size();
     rows.truncate(page_size());
     Ok(Messages {
-        messages: loaded(rows).await?,
+        messages: loaded(rows, viewer).await?,
         has_more,
     })
 }
 
-/// The page of `query`'s messages, with their reactions, oldest first.
-async fn paged(query: db::Builder, page: Page) -> laravel::Result<Messages> {
+/// The page of `query`'s messages as `viewer` reads them, with their reactions, oldest first.
+async fn paged(query: db::Builder, page: Page, viewer: Member) -> laravel::Result<Messages> {
     let (rows, has_more) = page_of(query, page).await?;
     Ok(Messages {
-        messages: loaded(rows).await?,
+        messages: loaded(rows, viewer).await?,
         has_more,
     })
 }

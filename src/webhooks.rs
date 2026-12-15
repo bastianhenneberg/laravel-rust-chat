@@ -293,7 +293,7 @@ impl Happened {
                 let Some(row) = row else {
                     return Ok(None);
                 };
-                let message = loaded(vec![row]).await?.pop();
+                let message = loaded(vec![row], member).await?.pop();
                 Ok(message.map(|message| {
                     json!({
                         "conversation_id": conversation_id,

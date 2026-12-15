@@ -9,7 +9,9 @@ import { type ChatShownMessage, type PageProps } from '@/wayfinder/pages';
 import { Api, chatApi, memberKey, sameMember, toast } from '../../../vendor/chat/api';
 import { PageHeader } from '../../../vendor/chat/frame';
 import { History } from '../../../vendor/chat/history';
+import { useReachable } from '../../../vendor/chat/connection';
 import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
+import { useKeeping, useOutbox } from '../../../vendor/chat/keeping';
 import { ConversationList } from '../../../vendor/chat/list';
 import { type Panel, panelOf, panelUrl, SidePanel } from '../../../vendor/chat/panels';
 import { useChatEvents, usePresence, useReconnected } from '../../../vendor/chat/realtime';
@@ -69,6 +71,7 @@ export default function Index({
                 said: {},
                 open: opening(opened),
                 thread: null,
+                queued: [],
             }
         );
     });
@@ -147,6 +150,15 @@ export default function Index({
         }
     }, [opened]);
 
+    const reachable = useReachable();
+    const keepHeard = useKeeping({ me: me.member, url, api, state, opened, dispatch, t });
+    useOutbox(api, dispatch, t);
+    const unsent = useMemo(() => {
+        const counted: Record<number, number> = {};
+        state.queued.forEach(({ conversation }) => (counted[conversation] = (counted[conversation] ?? 0) + 1));
+        return counted;
+    }, [state.queued]);
+
     function heard(event: ChatEvent) {
         if (isAbridged(event)) {
             completed(api, state, event)
@@ -159,6 +171,7 @@ export default function Index({
 
     function apply(event: ChatEvent) {
         dispatch({ type: 'event', event, now: Date.now() });
+        keepHeard(event);
         switch (event.name) {
             case 'MessageSent': {
                 const { conversation_id, message } = event.payload;
@@ -313,6 +326,11 @@ export default function Index({
                             </div>
                         }
                     />
+                    {!reachable && (
+                        <p role="status" className="rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">
+                            {t('chat.offline.banner')}
+                        </p>
+                    )}
                     <div
                         className={`grid min-h-[28rem] grid-cols-[minmax(0,1fr)] overflow-hidden rounded-lg border md:h-[calc(100dvh-14rem)] md:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)] ${state.open ? 'h-[calc(100dvh-11rem)]' : ''}`}
                     >
@@ -323,6 +341,7 @@ export default function Index({
                                 statuses={state.statuses}
                                 online={online}
                                 opened={state.open?.id ?? null}
+                                unsent={unsent}
                             />
                         </div>
                         <div className={`min-h-0 flex-col ${state.open ? 'flex' : 'hidden md:flex'}`}>

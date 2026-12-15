@@ -36,10 +36,11 @@ pub struct Sent {
 ///
 /// Every other member has one more unread message, and each member it mentions one more unread mention; a reply counts
 /// in its thread. `<@all>` mentions every other member: the application lets only who may mention everyone send it.
-/// A message with a client's key that `author` sent before is that message, sent once. A voice message is transcribed
-/// once it is sent, when the application gave the chat a [`Transcriber`](crate::Transcriber). The files of a message
-/// must be stored already; they belong to it once it is sent. A message with text to the conversation, not to a thread,
-/// takes the place of the author's draft there, which is cleared.
+/// A message with a client's key that `author` sent before is that message, sent once, even in a conversation archived
+/// since. A voice message is transcribed once it is sent, when the application gave the chat a
+/// [`Transcriber`](crate::Transcriber). The files of a message must be stored already; they belong to it once it is
+/// sent. A message with text to the conversation, not to a thread, takes the place of the author's draft there, which
+/// is cleared.
 ///
 /// # Errors
 ///
@@ -53,10 +54,12 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         let (author_row, others) = members_of(conversation.id, author).await?;
-        still_open(&conversation)?;
+        // A message sent before is found even in a conversation archived since: an author who sends again only
+        // because the answer was lost learns that it arrived.
         if let Some(message) = sent_before(conversation.id, author, message.client_ref.as_ref()).await? {
             return Ok(Sent { message, is_new: false });
         }
+        still_open(&conversation)?;
         let mentioned = mentioned_among(&others, message.body.as_ref(), author)?;
         if let Some(root) = message.thread_root {
             check_thread_root(conversation.id, root).await?;
@@ -171,7 +174,7 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
             return Err(invalid("body", VOICE_HAS_NO_TEXT));
         }
         if before.body.as_ref() == Some(&body) {
-            return Ok(loaded(vec![before]).await?.remove(0));
+            return Ok(loaded(vec![before], editor).await?.remove(0));
         }
         let mut mentioned_now = mentions_of_others(&body, editor);
         if body.mentions_everyone() {
@@ -223,7 +226,7 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
         change_unread_mentions(conversation.id, id, &added, 1).await?;
         change_unread_mentions(conversation.id, id, &dropped, -1).await?;
 
-        let message = loaded(vec![own_message(id, editor).await?]).await?.remove(0);
+        let message = loaded(vec![own_message(id, editor).await?], editor).await?.remove(0);
         MessageEdited {
             conversation_id: conversation.id,
             document: message.body.as_ref().map(Body::document),
@@ -272,7 +275,7 @@ pub async fn append(id: MessageId, author: Member, text: &str) -> laravel::Resul
         let so_far = before.body.as_ref().map_or("", Body::as_str);
         let body = parsed("text", Body::parse(&format!("{so_far}{text}")))?;
         if before.body.as_ref() == Some(&body) {
-            return Ok(loaded(vec![before]).await?.remove(0));
+            return Ok(loaded(vec![before], author).await?.remove(0));
         }
         let mentioned_before = before.body.as_ref().map_or_default(Body::mentions);
         let everyone_before = before.body.as_ref().is_some_and(Body::mentions_everyone);
@@ -282,7 +285,7 @@ pub async fn append(id: MessageId, author: Member, text: &str) -> laravel::Resul
             return Err(invalid("text", APPEND_NEW_MENTION));
         }
 
-        let mut message = loaded(vec![before]).await?.remove(0);
+        let mut message = loaded(vec![before], author).await?.remove(0);
         let words = search_text(
             Some(&body),
             message
@@ -444,7 +447,7 @@ async fn sent_before(
         .first()
         .await?;
     match row {
-        Some(row) => Ok(loaded(vec![row]).await?.pop()),
+        Some(row) => Ok(loaded(vec![row], author).await?.pop()),
         None => Ok(None),
     }
 }

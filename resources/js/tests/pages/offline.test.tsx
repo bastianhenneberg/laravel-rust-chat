@@ -1,0 +1,218 @@
+import { router } from '@inertiajs/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import {
+    keepConversation,
+    keepFor,
+    keepList,
+    keptConversation,
+    keptConversations,
+    keptList,
+    queued,
+} from '../../vendor/chat/offline';
+import { ada, channel, direct, grace, message, network, opened, people, server, show, words } from '../chat';
+
+const flash = vi.spyOn(router, 'flash');
+
+function toasted(type: 'success' | 'error', message: string, replace: Record<string, string> = {}) {
+    expect(flash).toHaveBeenCalledWith('toast', { type, message, replace });
+}
+
+/** What an earlier visit kept: the list with conversations 10 and 11, and conversation 10 with one message. */
+async function keptBefore() {
+    const ten = direct(10, grace, message(1, grace, 'Kept hello'));
+    await keepFor(ada);
+    await keepList([ten, direct(11, grace, null)], people);
+    await keepConversation(opened(ten, [message(1, grace, 'Kept hello')]));
+}
+
+/** A visit Inertia is about to make, as a link of the page starts it. */
+function visiting(path: string) {
+    const visit = new CustomEvent('inertia:before', {
+        cancelable: true,
+        detail: { visit: { url: new URL(path, window.location.origin), method: 'get' } },
+    });
+    act(() => {
+        document.dispatchEvent(visit);
+    });
+    return visit;
+}
+
+describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
+    const t = words(locale);
+
+    it('shows what was kept, and opens a kept conversation without asking the server', async () => {
+        await keptBefore();
+        const requests = server();
+        network(false);
+
+        show(locale, { conversations: [] }, '/chat/conversations/10');
+
+        expect(await screen.findByRole('status')).toHaveProperty('textContent', t('chat.offline.banner'));
+        const history = await screen.findByRole('list', { name: t('chat.history.label') });
+        expect(within(history).getByText('Kept hello')).toBeTruthy();
+        const list = screen.getByRole('navigation', { name: t('chat.list.label') });
+        expect(within(list).getAllByRole('link')).toHaveLength(2);
+
+        expect(visiting('/chat/conversations/11').defaultPrevented).toBe(true);
+        await waitFor(() => toasted('error', 'chat.toasts.refused', { reason: t('chat.offline.not_kept') }));
+        expect(visiting('/profile').defaultPrevented).toBe(false);
+        expect(requests.mock.calls.map(([config]) => config.url)).not.toContain('/chat/conversations/10/messages');
+    });
+
+    it('keeps what is written, shows that it waits, and sends it once when the connection is back', async () => {
+        await keptBefore();
+        const requests = server(({ method, url }) =>
+            method === 'post' && url.endsWith('/messages')
+                ? { status: 201, body: message(7, ada, 'Later') }
+                : undefined,
+        );
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        network(false);
+        const composer = screen.getByRole('textbox', { name: t('chat.composer.label') });
+
+        await userEvent.type(composer, 'Later{Enter}');
+
+        await screen.findByText(t('chat.offline.waiting'));
+        toasted('success', 'chat.toasts.queued');
+        expect(screen.getByText('Later')).toBeTruthy();
+        expect(screen.getByLabelText(t('chat.list.unsent_one', { count: 1 }))).toBeTruthy();
+        expect(screen.getByRole('button', { name: t('chat.composer.attach') })).toHaveProperty('disabled', true);
+        expect(screen.getByText(t('chat.offline.files'))).toBeTruthy();
+        expect((composer as HTMLTextAreaElement).value).toBe('');
+        expect(requests.mock.calls.filter(([config]) => config.url.endsWith('/messages'))).toEqual([]);
+
+        network(true);
+
+        await waitFor(() => expect(screen.queryByText(t('chat.offline.waiting'))).toBeNull());
+        const sent = requests.mock.calls
+            .filter(([config]) => config.url.endsWith('/messages'))
+            .map(([config]) => config);
+        expect(sent).toHaveLength(1);
+        expect(sent[0].data).toMatchObject({ body: 'Later', thread_root: null });
+        expect((sent[0].data as { client_ref: string }).client_ref).toMatch(/^web:/);
+        expect(within(screen.getByRole('list', { name: t('chat.history.label') })).getByText('Later')).toBeTruthy();
+        toasted('success', 'chat.toasts.queued_sent');
+        expect(await queued()).toEqual([]);
+    });
+
+    it('says why the server refused what waited, and discards it on request', async () => {
+        await keptBefore();
+        server(({ method }) =>
+            method === 'post'
+                ? {
+                      status: 403,
+                      body: { message: 'This conversation is archived. Nobody can write in it any more.' },
+                  }
+                : undefined,
+        );
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        network(false);
+        await userEvent.type(screen.getByRole('textbox', { name: t('chat.composer.label') }), 'Too late{Enter}');
+        await screen.findByText(t('chat.offline.waiting'));
+
+        network(true);
+
+        const reason = t('chat.errors.conversation_archived');
+        expect(await screen.findByText(t('chat.offline.not_sent', { reason }))).toBeTruthy();
+        toasted('error', 'chat.toasts.refused', { reason: t('chat.offline.not_sent', { reason }) });
+        await userEvent.click(screen.getByRole('button', { name: t('chat.offline.discard') }));
+        await waitFor(() => expect(screen.queryByText('Too late')).toBeNull());
+        toasted('success', 'chat.toasts.withdrawn');
+        expect(await queued()).toEqual([]);
+    });
+    it('shows what was kept since, when the page came from an earlier visit', async () => {
+        await keptBefore();
+        server();
+        network(false);
+        const ten = direct(10, grace, null);
+
+        show(locale, { conversations: [], opened: opened(ten, [message(1, grace, 'From the cache')]) }, '/chat');
+
+        await waitFor(() => expect(screen.queryByText('From the cache')).toBeNull());
+        expect(screen.getByText(t('chat.none_open'))).toBeTruthy();
+    });
+});
+
+describe('what the page keeps while it is online', () => {
+    it('keeps the list, follows the conversations it kept, and forgets those that are gone', async () => {
+        await keptBefore();
+        await keepConversation(opened(direct(11, grace, null), [message(2, grace, 'Eleven')]));
+        server();
+        const twelve = direct(12, grace, null);
+
+        show('en', {
+            conversations: [twelve, direct(10, grace, message(1, grace, 'Kept hello')), direct(11, grace, null)],
+            opened: opened(twelve, [message(3, grace, 'Twelve')]),
+        });
+        channel().emit('MessageSent', {
+            conversation_id: 10,
+            message: { ...message(4, grace, 'While away'), conversation_id: 10 },
+            document: null,
+        });
+        channel().emit('ConversationArchived', { conversation_id: 11, kind: 'direct', by: grace });
+        channel().emit('ConversationDeleted', {
+            conversation_id: 12,
+            kind: 'direct',
+            by: grace,
+            messages: 1,
+            files: 0,
+        });
+
+        const kept = { timeout: 3000 };
+        await waitFor(
+            async () => expect((await keptConversation(10))?.messages.messages.map(({ id }) => id)).toEqual([1, 4]),
+            kept,
+        );
+        expect(await keptConversation(11)).toBeNull();
+        expect(await keptConversation(12)).toBeNull();
+        await waitFor(
+            async () => expect((await keptList())?.rows.map((row) => row.conversation.id)).toEqual([10]),
+            kept,
+        );
+    });
+
+    it('keeps the open conversation with its newest messages', async () => {
+        server();
+        const twelve = direct(12, grace, null);
+
+        show('en', { conversations: [twelve], opened: opened(twelve, [message(3, grace, 'Twelve')]) });
+        channel().emit('MessageSent', {
+            conversation_id: 12,
+            message: message(4, grace, 'Thirteen', 12),
+            document: null,
+        });
+
+        await waitFor(
+            async () => expect((await keptConversation(12))?.messages.messages.map(({ id }) => id)).toEqual([3, 4]),
+            { timeout: 3000 },
+        );
+    });
+
+    it('reads what a kept conversation missed since, and forgets one that missed more than a page', async () => {
+        await keepFor(ada);
+        await keepConversation(opened(direct(10, grace, null), [message(1, grace, 'Old')]));
+        await keepConversation(opened(direct(11, grace, null), [message(2, grace, 'Older')]));
+        const requests = server(({ url }) => {
+            if (url === '/chat/conversations/10/messages?after=1') {
+                return { body: { messages: [message(5, grace, 'New')], has_more: false } };
+            }
+            if (url === '/chat/conversations/11/messages?after=2') {
+                return { body: { messages: [message(6, grace, 'Many')], has_more: true } };
+            }
+            return undefined;
+        });
+
+        show('en', {
+            conversations: [direct(10, grace, message(5, grace, 'New')), direct(11, grace, message(9, grace, 'Many'))],
+        });
+
+        await waitFor(async () => expect(await keptConversations()).toHaveLength(1), { timeout: 3000 });
+        expect((await keptConversation(10))?.messages.messages.map(({ id }) => id)).toEqual([1, 5]);
+        expect(requests.mock.calls.filter(([config]) => config.url.includes('?after='))).toHaveLength(2);
+    });
+});

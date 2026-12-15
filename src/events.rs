@@ -436,12 +436,12 @@ macro_rules! heard_abridged_when_long {
 heard_abridged_when_long!(
     MessageSent => |sent| json!({
         "conversation_id": sent.conversation_id,
-        "message": sent.message,
+        "message": without_client_ref(&sent.message),
         "document": sent.document,
     }),
     MessageEdited => |edited| json!({
         "conversation_id": edited.conversation_id,
-        "message": edited.message,
+        "message": without_client_ref(&edited.message),
         "document": edited.document,
     }),
     MessageAppended => |appended| json!({
@@ -457,6 +457,14 @@ heard_abridged_when_long!(
         "transcript": transcribed.transcript,
     })
 );
+
+/// `message` for every recipient: the key its author gave it stays with the author, who has it from sending.
+fn without_client_ref(message: &Message) -> Message {
+    Message {
+        client_ref: None,
+        ..message.clone()
+    }
+}
 
 /// `payload` as it is, or without the text, its document, the transcript and the message's body, when it is longer
 /// than [`BROADCAST_TEXT_BYTES`].

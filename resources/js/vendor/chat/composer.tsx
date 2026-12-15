@@ -6,7 +6,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { type ChatShownMessage } from '@/wayfinder/pages';
 
 import { ChatRefusal, toast, useApi } from './api';
+import { isReachable, useReachable } from './connection';
 import { errorText, useRefusalToast, useTranslation } from './i18n';
+import { queue } from './offline';
 import { useChat } from './state';
 import { MicrophoneIcon, PaperclipIcon } from './icons';
 import type { Recording } from './voice';
@@ -58,9 +60,10 @@ export function Composer({
     const typingRefused = useRef(false);
     const keepsDraft = threadRoot === null;
     const fileInput = useRef<HTMLInputElement>(null);
+    const reachable = useReachable();
 
     function keep(value: string) {
-        if (!keepsDraft || inFlight.current || value === saved.current) {
+        if (!keepsDraft || inFlight.current || value === saved.current || !isReachable()) {
             return;
         }
         saved.current = value;
@@ -97,7 +100,7 @@ export function Composer({
         setText(value);
         setError(null);
         const now = Date.now();
-        if (value !== '' && now - lastTyping.current > TYPING_EVERY_MS) {
+        if (value !== '' && now - lastTyping.current > TYPING_EVERY_MS && isReachable()) {
             lastTyping.current = now;
             api.typing(conversation)
                 .then(() => (typingRefused.current = false))
@@ -127,6 +130,10 @@ export function Composer({
             }
             return null;
         } catch (refusal) {
+            if (refusal instanceof ChatRefusal && refusal.status === 0 && written?.files.length === 0) {
+                await waitForConnection(written).catch(refused);
+                return null;
+            }
             const reason = errorText(t, refusal instanceof ChatRefusal ? refusal : new ChatRefusal(0, {}, ''));
             if (written !== null) {
                 setError(reason);
@@ -153,6 +160,22 @@ export function Composer({
         }
     }
 
+    /** Keeps a text written without a connection, to be sent under its key once there is one. */
+    async function waitForConnection(writing: Unsent) {
+        await queue({
+            client_ref: writing.ref,
+            conversation,
+            thread_root: threadRoot,
+            body: writing.text,
+            written_at: new Date().toISOString(),
+            refusal: null,
+        });
+        unsent.current = null;
+        setError(null);
+        sentWritten(writing);
+        toast('success', 'chat.toasts.queued');
+    }
+
     function submit() {
         if (sending || (text.trim() === '' && files.length === 0)) {
             return;
@@ -165,6 +188,10 @@ export function Composer({
         const writing: Unsent = same ? before : { text, files, ref: `web:${crypto.randomUUID()}` };
         unsent.current = writing;
         const ref = writing.ref;
+        if (files.length === 0 && !isReachable()) {
+            waitForConnection(writing).catch(refused);
+            return;
+        }
         if (files.length === 0) {
             void send({ body: text, thread_root: threadRoot, client_ref: ref }, writing);
             return;
@@ -270,12 +297,29 @@ export function Composer({
                         hidden
                         onChange={(event) => setFiles([...files, ...Array.from(event.target.files ?? [])])}
                     />
-                    <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
+                    {!reachable && (
+                        <p id={`${id}-offline`} className="text-xs text-muted-foreground">
+                            {t('chat.offline.files')}
+                        </p>
+                    )}
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!reachable}
+                        aria-describedby={reachable ? undefined : `${id}-offline`}
+                        onClick={() => fileInput.current?.click()}
+                    >
                         <PaperclipIcon />
                         <span className="sr-only @2xl:not-sr-only">{t('chat.composer.attach')}</span>
                     </Button>
                     {mayRecord && (
-                        <Button type="button" variant="outline" onClick={() => setRecording(true)}>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={!reachable}
+                            aria-describedby={reachable ? undefined : `${id}-offline`}
+                            onClick={() => setRecording(true)}
+                        >
                             <MicrophoneIcon />
                             <span className="sr-only @2xl:not-sr-only">{t('chat.voice.record')}</span>
                         </Button>

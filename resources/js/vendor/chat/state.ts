@@ -19,6 +19,7 @@ import {
 
 import { type ChatApi, memberKey, sameMember } from './api';
 import { type ChatShownThread } from './answers';
+import { type Queued } from './offline';
 
 /** A message as an event brings it, with its text as a tree beside it. */
 type ChatMessage = Omit<ChatShownMessage, 'document'>;
@@ -115,6 +116,8 @@ export interface ChatState {
     said: Record<string, number>;
     open: Open | null;
     thread: ChatShownThread | null;
+    /** What was written without a connection and waits to be sent, the oldest first. */
+    queued: Queued[];
 }
 
 export type Action =
@@ -138,7 +141,8 @@ export type Action =
     | { type: 'pinned'; message: number; on: boolean }
     | { type: 'deleted'; message: number; now: number }
     | { type: 'archived'; conversation: number; at: string | null }
-    | { type: 'gone'; conversation: number };
+    | { type: 'gone'; conversation: number }
+    | { type: 'queued'; queued: Queued[] };
 
 export function byKey<T extends { member: ChatMember }>(list: T[]): Record<string, T> {
     return Object.fromEntries(list.map((item) => [memberKey(item.member), item]));
@@ -418,6 +422,8 @@ export function reduce(state: ChatState, action: Action): ChatState {
             return gone(state, action.conversation);
         case 'event':
             return heard(state, action.event, action.now);
+        case 'queued':
+            return { ...state, queued: action.queued };
     }
 }
 

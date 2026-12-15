@@ -13,6 +13,7 @@ import {
 import { memberKey, useApi } from './api';
 import { plainText } from './document';
 import { useTranslation } from './i18n';
+import { ClockIcon } from './icons';
 import { MemberAvatar, useMentionNames, useNames } from './people';
 import { StatusDot, shownAvailability } from './status';
 
@@ -56,15 +57,18 @@ export function ConversationList({
     statuses,
     online,
     opened,
+    unsent,
 }: {
     rows: ChatRow[];
     people: Record<string, ChatProfiled>;
     statuses: Record<string, ChatStatused>;
     online: Set<string>;
     opened: number | null;
+    /** How many messages wait to be sent, by conversation. */
+    unsent: Record<number, number>;
 }) {
     const translation = useTranslation();
-    const { t } = translation;
+    const { t, tc } = translation;
     const api = useApi();
     const titleOf = useTitle(people);
     const mentionedIn = useMentionNames(people);
@@ -118,6 +122,15 @@ export function ConversationList({
                                         <bdi>{preview(row, translation, mentionedIn)}</bdi>
                                     </span>
                                 </span>
+                                {(unsent[row.conversation.id] ?? 0) > 0 && (
+                                    <Badge
+                                        variant="outline"
+                                        aria-label={tc('chat.list.unsent', unsent[row.conversation.id])}
+                                    >
+                                        <ClockIcon />
+                                        {unsent[row.conversation.id]}
+                                    </Badge>
+                                )}
                                 {unread > 0 && (
                                     <Badge aria-label={t('chat.list.unread', { count: unread })}>{unread}</Badge>
                                 )}

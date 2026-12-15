@@ -86,8 +86,8 @@ pub struct Message {
     /// When it was deleted: it stays as a tombstone, without its text, so its thread keeps its place.
     #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub deleted_at: Option<Timestamp>,
-    /// The key its author gave it, under which sending it again finds it. It goes out with the message, so that the
-    /// author's page can replace what it showed while sending; it finds only the author's own messages.
+    /// The key its author gave it, under which sending it again finds it: only for the author, who reads it with their
+    /// own messages; nobody else reads it, and no broadcast carries it.
     #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub client_ref: Option<ClientRef>,
     /// When it was sent.

@@ -110,11 +110,14 @@ type Request = { method: string; url: string; data?: unknown };
 
 /**
  * Answers the chat's requests with `answer`, which gets each request and returns its status and JSON body; a request
- * it returns nothing for is answered with `204`, and the pins of a conversation with none. The calls are kept for the
- * test to look at.
+ * it returns nothing for is answered with `204`, and the pins of a conversation with none. Without a network nothing
+ * is answered. The calls are kept for the test to look at.
  */
 export function server(answer: (request: Request) => Answer | undefined = () => undefined) {
     const request = vi.fn(async (config: Request) => {
+        if (!navigator.onLine) {
+            throw Object.assign(new Error('Network Error'), { response: undefined });
+        }
         const { status = 200, body = null } =
             answer(config) ?? (config.url.endsWith('/pins') ? { body: [] } : { status: 204 });
         const data = body === null ? '' : JSON.stringify(body);
@@ -165,8 +168,9 @@ export function show(locale: string, props: Partial<Props> = {}, url = '/chat') 
         ...props,
     };
     const page = render(<Index {...all} />);
-    const goTo = ({ url: next }: { url?: string }) => {
+    const goTo = ({ url: next, props: change }: Parameters<typeof router.push>[0]) => {
         address = next ?? address;
+        all = { ...all, ...((typeof change === 'function' ? change(all, {}) : change) as Partial<Props>) };
         page.rerender(<Index {...all} />);
     };
     vi.spyOn(router, 'push').mockImplementation(goTo);
@@ -179,4 +183,12 @@ export function show(locale: string, props: Partial<Props> = {}, url = '/chat') 
             page.rerender(<Index {...all} />);
         },
     };
+}
+
+/** The browser loses its network, or gets it back, and says so as a browser does. */
+export function network(on: boolean) {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: on });
+    act(() => {
+        window.dispatchEvent(new Event(on ? 'online' : 'offline'));
+    });
 }

@@ -145,7 +145,7 @@ describe.each(['de', 'en'])('the chat (%s)', (locale) => {
         expect(urls.filter((url) => url.endsWith('/draft'))).toEqual([]);
     });
 
-    it('keeps what is written while a message is sent, and sends it again under the same key after a lost answer', async () => {
+    it('waits with a text whose answer was lost, and sends it again under the same key', async () => {
         let answer: (value: void) => void = () => undefined;
         let attempts = 0;
         const requests = server(({ method }) =>
@@ -167,12 +167,19 @@ describe.each(['de', 'en'])('the chat (%s)', (locale) => {
         const composer = screen.getByRole('textbox', { name: t('chat.composer.label') });
 
         await userEvent.type(composer, 'First{Enter}');
-        await waitFor(() => expect(attempts).toBe(1));
-        await userEvent.type(composer, '{Enter}');
-        await userEvent.type(composer, ' and second');
+        await screen.findByText(t('chat.offline.waiting'));
+        await waitFor(() => expect(attempts).toBe(2));
+        await userEvent.type(composer, 'Second');
         await act(async () => answer());
 
-        await waitFor(() => expect((composer as HTMLTextAreaElement).value).toBe('First and second'));
+        await waitFor(() => expect(screen.queryByText(t('chat.offline.waiting'))).toBeNull());
+        expect((composer as HTMLTextAreaElement).value).toBe('Second');
+        expect(flash).toHaveBeenCalledWith('toast', { type: 'success', message: 'chat.toasts.queued', replace: {} });
+        expect(flash).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'chat.toasts.queued_sent',
+            replace: {},
+        });
         const sent = requests.mock.calls.map(([config]) => config).filter((config) => config.url.endsWith('/messages'));
         expect(sent).toHaveLength(2);
         expect((sent[0].data as { client_ref: string }).client_ref).toBe(

@@ -4,6 +4,23 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.1.2 – 2026-12-15
+
+### Added
+
+- The pages work without a connection: they keep the newest conversations and messages in the browser for the reader
+  alone, show them when the server can't be reached, and send what is written meanwhile once it can, each message
+  once under its key. `vendor/chat/offline` gives the application `keepChatOnlyFor`, `forgetChatInThisBrowser` and
+  `unsentCount`, for signing in and out. New files `connection.ts`, `keeping.ts`, `offline.ts` and `queued.tsx`; run
+  `laravel chat:ui`.
+
+### Changed
+
+- A message's `client_ref` reaches only its author: no broadcast carries it, and nobody else reads it with the
+  message. Until now every member saw the key the author chose.
+- Sending again under a key finds the message also in a conversation archived since: an author whose answer was lost
+  learns that it arrived, instead of being told the conversation is archived.
+
 ## 0.1.1 – 2026-12-15
 
 ### Added

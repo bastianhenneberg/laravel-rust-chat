@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vite-plus/test';
+
+import {
+    KEPT_CONVERSATIONS,
+    KEPT_FOR_MS,
+    KEPT_MESSAGES,
+    KEPT_ROWS,
+    type Queued,
+    forgetChatInThisBrowser,
+    keepChatOnlyFor,
+    keepConversation,
+    keepFor,
+    keepList,
+    keptConversation,
+    keptConversations,
+    keptList,
+    onOutboxChange,
+    queue,
+    queued,
+    refuse,
+    unqueue,
+    unsentCount,
+} from '../vendor/chat/offline';
+import { ada, alan, direct, grace, message, opened, people } from './chat';
+
+function waiting(ref: string, writtenAt: string): Queued {
+    return {
+        client_ref: ref,
+        conversation: 10,
+        thread_root: null,
+        body: `Text of ${ref}`,
+        written_at: writtenAt,
+        refusal: null,
+    };
+}
+
+async function keptSomething() {
+    await keepFor(ada);
+    await keepList([direct(10, grace, message(1, grace, 'Hello'))], people);
+    await keepConversation(opened(direct(10, grace, null), [message(1, grace, 'Hello')]));
+    await queue(waiting('web:1', '2026-12-15T10:00:00Z'));
+}
+
+describe('what the chat keeps in the browser', () => {
+    it('keeps the newest rows of the list, and only the people they name', async () => {
+        await keepFor(ada);
+        const rows = Array.from({ length: KEPT_ROWS + 5 }, (_, index) => direct(100 + index, grace, null));
+        rows[0] = direct(100, alan, message(1, alan, 'Hi'));
+
+        await keepList(rows, people);
+
+        const kept = await keptList();
+        expect(kept?.rows).toHaveLength(KEPT_ROWS);
+        expect(kept?.rows[0].conversation.id).toBe(100);
+        expect(kept?.people.map((person) => person.member)).toEqual([grace, alan]);
+    });
+
+    it('keeps the newest messages of the conversations opened last', async () => {
+        await keepFor(ada);
+        const many = Array.from({ length: KEPT_MESSAGES + 10 }, (_, index) => message(index + 1, grace, `${index}`));
+
+        for (let id = 1; id <= KEPT_CONVERSATIONS + 2; id += 1) {
+            await keepConversation(opened(direct(id, grace, null), many), id);
+        }
+
+        const kept = await keptConversations();
+        expect(kept.map((conversation) => conversation.conversation.id).sort((a, b) => a - b)).toEqual(
+            Array.from({ length: KEPT_CONVERSATIONS }, (_, index) => index + 3),
+        );
+        const newest = await keptConversation(KEPT_CONVERSATIONS + 2);
+        expect(newest?.messages.messages).toHaveLength(KEPT_MESSAGES);
+        expect(newest?.messages.messages[0].id).toBe(11);
+        expect(newest?.messages.has_more).toBe(true);
+        expect(await keptConversation(1)).toBeNull();
+    });
+
+    it('changes a conversation in its place, and doesn’t keep one it didn’t keep for a change', async () => {
+        await keepFor(ada);
+        await keepConversation(opened(direct(1, grace, null), []), 1);
+        await keepConversation(opened(direct(2, grace, null), []), 2);
+
+        await keepConversation(opened(direct(1, grace, null), [message(5, grace, 'Later')]), 3, true);
+        await keepConversation(opened(direct(3, grace, null), []), 4, true);
+
+        expect((await keptConversation(1))?.messages.messages.map((kept) => kept.id)).toEqual([5]);
+        expect(await keptConversation(3)).toBeNull();
+    });
+
+    it('forgets all of it for another member, and after two weeks without the chat', async () => {
+        await keptSomething();
+
+        await keepFor(grace);
+        expect(await keptList()).toBeNull();
+        expect(await queued()).toEqual([]);
+
+        await keptSomething();
+        await keepFor(ada, Date.now() + KEPT_FOR_MS - 1000);
+        expect(await keptList()).not.toBeNull();
+        await keepFor(ada, Date.now() + 2 * KEPT_FOR_MS);
+        expect(await keptList()).toBeNull();
+        expect(await keptConversation(10)).toBeNull();
+    });
+
+    it('lets the application keep it for the one signed in, and forget it for anyone else or nobody', async () => {
+        expect(await keepChatOnlyFor(null)).toBe(false);
+        expect(await unsentCount()).toBe(0);
+        expect((await indexedDB.databases()).map((database) => database.name)).toEqual([]);
+
+        await keptSomething();
+        expect(await keepChatOnlyFor(ada)).toBe(false);
+        expect(await unsentCount()).toBe(1);
+        expect(await keepChatOnlyFor(grace)).toBe(true);
+        expect((await indexedDB.databases()).map((database) => database.name)).toEqual([]);
+
+        await keptSomething();
+        expect(await keepChatOnlyFor(null)).toBe(true);
+        expect(await unsentCount()).toBe(0);
+    });
+
+    it('forgets everything on signing out', async () => {
+        await keptSomething();
+
+        await forgetChatInThisBrowser();
+
+        expect((await indexedDB.databases()).map((database) => database.name)).toEqual([]);
+    });
+});
+
+describe('what waits to be sent', () => {
+    it('comes out the oldest first, waits with why it was refused, and goes when taken back', async () => {
+        await keepFor(ada);
+        let changes = 0;
+        const stop = onOutboxChange(() => (changes += 1));
+
+        await queue(waiting('web:2', '2026-12-15T10:05:00Z'));
+        await queue(waiting('web:1', '2026-12-15T10:00:00Z'));
+        await refuse(waiting('web:2', '2026-12-15T10:05:00Z'), 'Archived');
+        await unqueue('web:1');
+        stop();
+        await queue(waiting('web:3', '2026-12-15T10:10:00Z'));
+
+        expect(await queued()).toEqual([
+            { ...waiting('web:2', '2026-12-15T10:05:00Z'), refusal: 'Archived' },
+            waiting('web:3', '2026-12-15T10:10:00Z'),
+        ]);
+        expect(changes).toBe(4);
+    });
+});

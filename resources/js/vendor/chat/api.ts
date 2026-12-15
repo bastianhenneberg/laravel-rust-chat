@@ -12,6 +12,7 @@ import {
 } from '@/wayfinder/pages';
 
 import { type ChatFound, type ChatShownThread } from './answers';
+import { answered } from './connection';
 import { type ToastKey } from './toasts';
 
 // The chat's requests from its page: JSON to and from the chat's routes through Inertia's HTTP client, which sends the
@@ -39,9 +40,12 @@ async function request<T>(method: Method, url: string, data?: unknown): Promise<
             data,
             headers: { Accept: 'application/json' },
         });
+        answered(response.status);
         return (response.data ? JSON.parse(response.data) : null) as T;
     } catch (error) {
-        throw refusal(error);
+        const refused = refusal(error);
+        answered(refused.status);
+        throw refused;
     }
 }
 

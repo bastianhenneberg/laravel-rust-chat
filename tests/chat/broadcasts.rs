@@ -3,9 +3,9 @@
 use laravel::broadcast;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    BROADCAST_TEXT_BYTES, Emoji, MAX_BODY_CHARS, MembersChanged, MessageAppended, MessageDeleted, MessageEdited,
-    MessageSent, PinChanged, ReactionChanged, ReadUpTo, add_members, append, delete, edit, mark_read, open_direct, pin,
-    react, remove_member, remove_member_as_moderator, unpin,
+    BROADCAST_TEXT_BYTES, ClientRef, Emoji, MAX_BODY_CHARS, MembersChanged, MessageAppended, MessageDeleted,
+    MessageEdited, MessageSent, NewMessage, PinChanged, ReactionChanged, ReadUpTo, add_members, append, delete, edit,
+    mark_read, open_direct, pin, react, remove_member, remove_member_as_moderator, send, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
@@ -35,6 +35,29 @@ async fn a_message_goes_to_the_own_channel_of_each_member(_app: Application) -> 
     });
     broadcasts.assert_broadcasted_where::<MessageDeleted>(|event| {
         event.channels == both && event.payload["message_id"] == sent.id.get() && event.payload.get("body").is_none()
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn the_key_of_a_message_stays_out_of_every_broadcast(_app: Application) -> laravel::Result<()> {
+    let direct = open_direct(ADA, GRACE).await?;
+    let broadcasts = broadcast::fake();
+
+    let sent = send(
+        direct.id,
+        ADA,
+        NewMessage::text(body("Hello")).with_client_ref(ClientRef::parse("web:1")?),
+    )
+    .await?;
+    edit(sent.message.id, ADA, body("Hello again")).await?;
+
+    assert!(sent.message.client_ref.is_some());
+    broadcasts.assert_broadcasted_where::<MessageSent>(|event| {
+        event.payload["message"]["id"] == sent.message.id.get() && event.payload["message"]["client_ref"].is_null()
+    });
+    broadcasts.assert_broadcasted_where::<MessageEdited>(|event| {
+        event.payload["message"]["body"] == "Hello again" && event.payload["message"]["client_ref"].is_null()
     });
     Ok(())
 }

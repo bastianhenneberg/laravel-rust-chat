@@ -9,6 +9,7 @@ import { type ChatShownMessage } from '@/wayfinder/pages';
 import { type ChatFound } from './answers';
 import { toast, useApi } from './api';
 import { Composer } from './composer';
+import { QueuedMessages } from './queued';
 import { MessageDocument } from './document';
 import { useRefusalToast, useTranslation } from './i18n';
 import { MessageItem } from './message';
@@ -224,6 +225,7 @@ function Thread({ rootId, onGone }: { rootId: number; onGone: () => void }) {
                     <MessageItem key={reply.id} message={reply} inThread />
                 ))}
             </ol>
+            <QueuedMessages conversation={root.conversation_id} threadRoot={root.id} />
             {!state.open?.archivedAt && (
                 <Composer
                     conversation={root.conversation_id}

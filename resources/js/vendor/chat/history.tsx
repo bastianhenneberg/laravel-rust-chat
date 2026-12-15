@@ -11,6 +11,7 @@ import { useRefusalToast, useTranslation } from './i18n';
 import { useTitle } from './list';
 import { ManageConversation } from './manage';
 import { MessageItem } from './message';
+import { QueuedMessages } from './queued';
 import { useChat } from './state';
 import { StatusDot, shownAvailability } from './status';
 
@@ -187,7 +188,7 @@ export function History({
                         </Button>
                     </div>
                 )}
-                {messages.length === 0 ? (
+                {messages.length === 0 && !state.queued.some((message) => message.conversation === id) ? (
                     <Empty>
                         <EmptyHeader>
                             <EmptyTitle>{t('chat.history.empty')}</EmptyTitle>
@@ -205,6 +206,7 @@ export function History({
                         ))}
                     </ol>
                 )}
+                <QueuedMessages conversation={id} />
             </div>
             <p aria-live="polite" className="min-h-6 px-4 text-sm text-muted-foreground">
                 {typingNow.length > 0 && t('chat.typing', { names: typingNow.join(', ') })}

@@ -479,8 +479,8 @@ edited_at: string | null,
  */
 deleted_at: string | null, 
 /**
- * The key its author gave it, under which sending it again finds it. It goes out with the message, so that the
- * author's page can replace what it showed while sending; it finds only the author's own messages.
+ * The key its author gave it, under which sending it again finds it: only for the author, who reads it with their
+ * own messages; nobody else reads it, and no broadcast carries it.
  */
 client_ref: string | null, 
 /**

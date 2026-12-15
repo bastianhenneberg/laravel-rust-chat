@@ -52,7 +52,7 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
             let shown = shown(id, me).await?;
             Some(Opened {
                 shown,
-                messages: crate::history::messages_of_member(id, crate::Page::Latest)
+                messages: crate::history::messages_of_member(id, me, crate::Page::Latest)
                     .await?
                     .into(),
             })

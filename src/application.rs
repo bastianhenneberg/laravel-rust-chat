@@ -178,6 +178,7 @@ pub trait ChatContext: Send + Sync + 'static {
     /// [`sync_channel`](crate::sync_channel) asks it once for every person [`members`](Self::members) doesn't name:
     /// the members still in the channel, and those it took out before, who come back when it says yes. Without it,
     /// the chat asks `may_open` of each; give it when the application can answer for all of them with one read.
+    /// Only the answer for `members` counts: a member it names who wasn't asked about is ignored.
     fn who_may_open(
         &self,
         members: &[Member],

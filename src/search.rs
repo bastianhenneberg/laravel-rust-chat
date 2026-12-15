@@ -161,5 +161,5 @@ pub async fn search(viewer: Member, search: Search) -> laravel::Result<Messages>
     if let Some(last) = search.before {
         query = query.filter(col("chat_messages.id").lt(last));
     }
-    newest_first(query).await
+    newest_first(query, viewer).await
 }

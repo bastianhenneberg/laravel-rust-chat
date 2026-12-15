@@ -14,6 +14,9 @@ const en = {
     'chat.toasts.unarchived': 'Conversation brought back for everyone.',
     'chat.toasts.conversation_deleted': 'Conversation deleted for everyone.',
     'chat.toasts.export_started': 'Your export is being downloaded.',
+    'chat.toasts.queued': 'Saved. It is sent once the connection is back.',
+    'chat.toasts.queued_sent': 'What you wrote offline is sent.',
+    'chat.toasts.withdrawn': 'Message withdrawn.',
     'chat.toasts.refused': ':reason',
 };
 
@@ -33,6 +36,9 @@ const de: Record<ToastKey, string> = {
     'chat.toasts.unarchived': 'Unterhaltung für alle zurückgeholt.',
     'chat.toasts.conversation_deleted': 'Unterhaltung für alle gelöscht.',
     'chat.toasts.export_started': 'Dein Export wird heruntergeladen.',
+    'chat.toasts.queued': 'Gespeichert. Geht raus, sobald die Verbindung zurück ist.',
+    'chat.toasts.queued_sent': 'Was du offline geschrieben hast, ist gesendet.',
+    'chat.toasts.withdrawn': 'Nachricht zurückgezogen.',
     'chat.toasts.refused': ':reason',
 };
 

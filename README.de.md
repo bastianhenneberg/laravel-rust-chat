@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.1.1. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.1.2. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.1.1"
+tag = "v0.1.2"
 features = ["ui", "mcp"]
 ```
 
@@ -409,6 +409,28 @@ für die Stelle, an der die Anwendung ihre Toasts zeigt. Der Wortlaut der Seiten
 überschreiben. Eine Ablehnung des Servers erscheint in der Sprache des Lesers, über den Namen ihrer Meldung in
 `MESSAGES`. Ohne das Feature bringt das Crate kein Inertia und kein TypeScript mit; das Feature `typescript` allein
 gibt den Typen `ts_rs::TS`.
+
+### Ohne Verbindung
+
+Die Seite behält, was sie zeigt, in der IndexedDB des Browsers, nur für die lesende Person: die neuesten 30
+Unterhaltungen der Liste und die neuesten 50 Nachrichten jeder der 10 zuletzt geöffneten Unterhaltungen, ohne Dateien
+und Ton. Erreicht sie den Server nicht, sagt die Seite das über der Liste, zeigt, was sie behalten hat, und öffnet eine
+behaltene Unterhaltung, ohne den Server zu fragen. Ein Text, der dann geschrieben wird, wartet im Browser unter dem
+Schlüssel, mit dem er gesendet wird, und geht raus, sobald der Server wieder antwortet: sofort, wenn der Browser wieder
+online ist, und nach einer Weile erneut, solange er es nicht ist. Der Schlüssel sorgt dafür, dass er einmal ankommt,
+auch nach einer verlorenen Antwort. Dateien und Sprachnachrichten brauchen eine Verbindung. Was wartet, steht unter den
+Nachrichten und in der Liste und lässt sich zurückziehen; was der Server ablehnt, wartet mit dem Grund, bis es
+verworfen wird. Nur einer der Tabs der lesenden Person sendet zur Zeit.
+
+Was behalten wird, gehört einem Mitglied. Rufe `keepChatOnlyFor` aus `vendor/chat/offline` auf jeder Seite mit dem
+angemeldeten Mitglied auf, auch auf der Anmeldeseite, mit `null`, wenn niemand angemeldet ist, und
+`forgetChatInThisBrowser` beim Abmelden; `unsentCount` sagt vorher, wie viele Nachrichten damit verloren gingen.
+Antwortet die Anwendung auf das Abmelden mit `Clear-Site-Data: "cache", "storage"`, ist es auch dann weg, wenn das
+Skript der Seite es nicht kann. Was 14 Tage nicht genutzt wurde, verschwindet.
+
+Eine Unterhaltung ohne Verbindung zu öffnen braucht die Seite selbst: Ein Service Worker der Anwendung beantwortet
+einen Seitenaufruf der Routen des Chats aus seinem Cache, wenn das Netz ausfällt. Die Seiten bringen keinen mit, weil
+eine Anwendung einen Service Worker für alle ihre Seiten hat.
 
 ## Datenschutz (DSGVO)
 

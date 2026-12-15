@@ -146,16 +146,19 @@ impl MessageRow {
         Some(Member::from_columns(self.author_kind?, self.author_id?))
     }
 
+    /// The message as `viewer` reads it: the key its author gave it only when `viewer` is the author.
     pub(crate) fn into_message(
         self,
+        viewer: Member,
         reactions: Vec<Reactions>,
         attachments: Vec<Attachment>,
         forgotten: Vec<Member>,
     ) -> Message {
+        let author = self.author();
         Message {
             id: self.id,
             conversation_id: self.conversation_id,
-            author: self.author(),
+            author,
             kind: self.kind,
             body: self.body,
             thread_root_id: self.thread_root_id,
@@ -163,7 +166,7 @@ impl MessageRow {
             thread_last_reply_at: self.thread_last_reply_at,
             edited_at: self.edited_at,
             deleted_at: self.deleted_at,
-            client_ref: self.client_ref,
+            client_ref: self.client_ref.filter(|_| author == Some(viewer)),
             created_at: self.created_at,
             reactions,
             attachments,
@@ -180,9 +183,9 @@ struct ReactionRow {
     emoji: Emoji,
 }
 
-/// The messages of `rows` with their reactions, attachments and forgotten mentions: three queries, however many
-/// messages.
-pub(crate) async fn loaded(rows: Vec<MessageRow>) -> laravel::Result<Vec<Message>> {
+/// The messages of `rows` as `viewer` reads them, with their reactions, attachments and forgotten mentions: three
+/// queries, however many messages.
+pub(crate) async fn loaded(rows: Vec<MessageRow>, viewer: Member) -> laravel::Result<Vec<Message>> {
     let ids: Vec<MessageId> = rows.iter().map(|row| row.id).collect();
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -218,7 +221,7 @@ pub(crate) async fn loaded(rows: Vec<MessageRow>) -> laravel::Result<Vec<Message
             let reactions = by_message.remove(&row.id).unwrap_or_default();
             let attachments = files.remove(&row.id).unwrap_or_default();
             let forgotten = forgotten.remove(&row.id).unwrap_or_default();
-            row.into_message(reactions, attachments, forgotten)
+            row.into_message(viewer, reactions, attachments, forgotten)
         })
         .collect())
 }

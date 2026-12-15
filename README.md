@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.1.1. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.1.2. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.1.1"
+tag = "v0.1.2"
 features = ["ui", "mcp"]
 ```
 
@@ -387,6 +387,26 @@ shows its toasts. The pages' wording comes in German and English (`vendor/chat/i
 the same key in the translations your pages share. A refusal from the server is shown in the reader's language by the
 name of its message in `MESSAGES`. Without the feature the crate brings no Inertia and no TypeScript; the
 `typescript` feature alone gives the types `ts_rs::TS`.
+
+### Without a connection
+
+The page keeps what it shows in the browser's IndexedDB, for the reader alone: the newest 30 conversations of the list,
+and the newest 50 messages of each of the 10 conversations opened last, without files or sound. When the server can't
+be reached, the page says so above the list, shows what it kept, and opens a kept conversation without asking the
+server. A text written then waits in the browser, under the key it is sent with, and goes once the server answers
+again: right away, when the browser is online again, and after a while again while it isn't. The key makes it arrive
+once, even after an answer that was lost. Files and voice messages need a connection. What waits shows below the
+messages and in the list, and can be taken back; what the server refuses waits with the reason until it is discarded.
+Only one of the reader's tabs sends at a time.
+
+What is kept belongs to one member. Call `keepChatOnlyFor` from `vendor/chat/offline` with the member signed in on
+every page, the sign-in page among them, with `null` when nobody is, and `forgetChatInThisBrowser` when the reader
+signs out; `unsentCount` says beforehand how many messages would go with it. Answering the sign-out with
+`Clear-Site-Data: "cache", "storage"` forgets it too when the page's script can't. What wasn't used for 14 days goes.
+
+A conversation opened without a connection needs the page itself: a service worker of the application answers a
+navigation to the chat's routes from its cache when the network fails. The pages bring none, as an application has
+one service worker for all its pages.
 
 ## Privacy (GDPR)
 

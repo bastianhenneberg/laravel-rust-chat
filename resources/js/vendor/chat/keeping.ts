@@ -1,0 +1,362 @@
+import { router } from '@inertiajs/react';
+import { type Dispatch, useEffect, useRef, useState } from 'react';
+
+import { type ChatMember, type ChatOpened, type ChatProfiled, type ChatRow } from '@/wayfinder/pages';
+
+import { type ChatApi, ChatRefusal, toast } from './api';
+import { isReachable, onReachability } from './connection';
+import { errorText, type Translate } from './i18n';
+import {
+    forgetConversation,
+    keepConversation,
+    keepFor,
+    keepList,
+    keptConversation,
+    keptConversations,
+    keptList,
+    onOutboxChange,
+    queued,
+    refuse,
+    unqueue,
+} from './offline';
+import { type Action, type ChatEvent, type ChatState, opening, reduce } from './state';
+
+// The page and what the browser keeps of the chat: the page keeps what it shows, reads it back when the server can't
+// be reached, and sends what was written meanwhile once it can.
+
+/** How long the page waits after a change before it keeps it: a burst of messages is kept once. */
+const KEEP_PAUSE_MS = 1000;
+/** How long the page waits before it tries again to send what waits, the first time, and at most. */
+const FIRST_RETRY_MS = 5000;
+const LAST_RETRY_MS = 60_000;
+/** Only one of the reader's tabs sends what waits at a time. */
+const SENDING_LOCK = 'laravel-rust-chat-outbox';
+
+/** The changes of a conversation's messages, which what is kept of it follows while it isn't open. */
+const MESSAGE_EVENTS = new Set<ChatEvent['name']>([
+    'MessageSent',
+    'MessageEdited',
+    'MessageAppended',
+    'MessageDeleted',
+    'MessageTranscribed',
+    'ReactionChanged',
+    'MessagesForgotten',
+]);
+
+/** Best effort: a browser that keeps nothing, such as one in a private window that refuses, shows the chat as before. */
+function quietly(keeping: Promise<unknown>) {
+    keeping.catch(() => undefined);
+}
+
+function conversationAt(api: ChatApi, path: string): number | null {
+    const base = new URL(api.base, window.location.origin).pathname;
+    const match = path.startsWith(`${base}/conversations/`) ? /^(\d+)$/.exec(path.slice(base.length + 15)) : null;
+    return match ? Number(match[1]) : null;
+}
+
+function isList(api: ChatApi, path: string): boolean {
+    return path === new URL(api.base, window.location.origin).pathname;
+}
+
+/**
+ * The conversation `id` as it was kept, opened at its own address without asking the server; the list alone for
+ * `null`. One that wasn't kept stays as the page shows it when `shown`, and is told in a toast otherwise.
+ */
+async function showKept(api: ChatApi, id: number | null, how: 'push' | 'replace', t: Translate, shown = false) {
+    const kept = id === null ? null : await keptConversation(id);
+    if (id !== null && kept === null) {
+        if (!shown) {
+            toast('error', 'chat.toasts.refused', { reason: t('chat.offline.not_kept') });
+        }
+        return;
+    }
+    router[how]({
+        url: id === null ? api.base : api.conversationUrl(id),
+        props: (props) => ({ ...props, opened: kept }),
+        preserveState: true,
+    });
+}
+
+/** What is kept of the conversation after `event`, or nothing if it is gone. */
+function keptAfter(me: ChatMember, kept: ChatOpened, event: ChatEvent, now: number): ChatOpened | null {
+    const before: ChatState = {
+        me,
+        rows: [],
+        people: {},
+        statuses: {},
+        online: {},
+        said: {},
+        open: opening(kept),
+        thread: null,
+        queued: [],
+    };
+    const after = reduce(before, { type: 'event', event, now }).open;
+    return after && { ...kept, messages: { messages: after.messages, has_more: kept.messages.has_more } };
+}
+
+/** Keeps up what is kept of conversation `id` with `event`. */
+async function keepHeard(me: ChatMember, id: number, event: ChatEvent, now: number) {
+    const gone =
+        event.name === 'ConversationArchived' ||
+        event.name === 'ConversationDeleted' ||
+        (event.name === 'MembersChanged' &&
+            event.payload.removed.some((member) => member.kind === me.kind && member.id === me.id));
+    if (gone) {
+        await forgetConversation(id);
+        return;
+    }
+    if (!MESSAGE_EVENTS.has(event.name)) {
+        return;
+    }
+    const kept = await keptConversation(id);
+    const after = kept && keptAfter(me, kept, event, now);
+    if (after) {
+        await keepConversation(after, now, true);
+    }
+}
+
+/**
+ * What is kept of the conversations the page doesn't show, brought up to the newest message the list knows: one
+ * request for each that missed messages, and one that missed more than a page is forgotten, to be read when opened.
+ */
+async function caughtUpKept(api: ChatApi, rows: ChatRow[], open: number | null) {
+    for (const kept of await keptConversations()) {
+        const id = kept.conversation.id;
+        const row = rows.find((known) => known.conversation.id === id);
+        const newest = kept.messages.messages.at(-1)?.id ?? 0;
+        if (id === open || !row?.last_message || row.last_message.thread_root_id !== null) {
+            continue;
+        }
+        if (row.last_message.id <= newest) {
+            continue;
+        }
+        const missed = await api.after(id, newest);
+        if (missed.has_more) {
+            await forgetConversation(id);
+        } else {
+            const messages = [...kept.messages.messages, ...missed.messages];
+            await keepConversation({ ...kept, messages: { ...kept.messages, messages } }, Date.now(), true);
+        }
+    }
+}
+
+/**
+ * Keeps what the page shows for `me` while the server answers, and shows what was kept when it doesn't: at once when
+ * the page opens without a connection, and for every conversation opened from the page then. Returns what keeps up
+ * what is kept with an event the page heard.
+ */
+export function useKeeping({
+    me,
+    url,
+    api,
+    state,
+    opened,
+    dispatch,
+    t,
+}: {
+    me: ChatMember;
+    /** The page's address, as Inertia gives it. */
+    url: string;
+    api: ChatApi;
+    state: ChatState;
+    opened: ChatOpened | null;
+    dispatch: Dispatch<Action>;
+    t: Translate;
+}): (event: ChatEvent) => void {
+    const [owned] = useState(() =>
+        keepFor(me).then(
+            () => true,
+            () => false,
+        ),
+    );
+    const words = useRef(t);
+    useEffect(() => {
+        words.current = t;
+    });
+    const afterOwned = (keep: () => Promise<unknown>) => quietly(owned.then((usable) => (usable ? keep() : undefined)));
+
+    useEffect(() => {
+        if (isReachable()) {
+            return;
+        }
+        afterOwned(async () => {
+            const list = await keptList();
+            if (list) {
+                dispatch({ type: 'rows', rows: list.rows });
+                dispatch({ type: 'profiles', profiles: list.people });
+            }
+            // The page may come from the service worker's cache, as it was another time: what was kept since is newer.
+            const id = conversationAt(api, new URL(url, window.location.origin).pathname);
+            const shown = opened?.conversation.id ?? null;
+            if (id !== null || shown !== null) {
+                await showKept(api, id, 'replace', words.current, id === shown);
+            }
+        });
+    }, []);
+
+    useEffect(
+        () =>
+            router.on('before', (event) => {
+                const { url, method } = event.detail.visit;
+                if (isReachable() || method !== 'get') {
+                    return;
+                }
+                const id = conversationAt(api, url.pathname);
+                if (id === null && !isList(api, url.pathname)) {
+                    return;
+                }
+                event.preventDefault();
+                quietly(showKept(api, id, 'push', words.current));
+            }),
+        [api],
+    );
+
+    useEffect(() => {
+        if (!isReachable()) {
+            return;
+        }
+        const keeping = window.setTimeout(
+            () =>
+                afterOwned(async () => {
+                    await keepList(state.rows, Object.values(state.people) as ChatProfiled[]);
+                    await caughtUpKept(api, state.rows, state.open?.id ?? null);
+                }),
+            KEEP_PAUSE_MS,
+        );
+        return () => window.clearTimeout(keeping);
+    }, [state.rows, state.people]);
+
+    useEffect(() => {
+        const open = state.open;
+        if (!opened || open?.id !== opened.conversation.id || !isReachable()) {
+            return;
+        }
+        const keeping = window.setTimeout(
+            () =>
+                afterOwned(() =>
+                    keepConversation({ ...opened, messages: { messages: open.messages, has_more: open.hasMore } }),
+                ),
+            KEEP_PAUSE_MS,
+        );
+        return () => window.clearTimeout(keeping);
+    }, [opened, state.open?.messages]);
+
+    return (event: ChatEvent) => {
+        if ('conversation_id' in event.payload) {
+            const id = event.payload.conversation_id;
+            afterOwned(() => keepHeard(me, id, event, Date.now()));
+        }
+    };
+}
+
+/**
+ * What waits to be sent, in the page's state, and sent in the order it was written while the server answers: at once,
+ * when the connection is back, and after a while again while it isn't. What the server refuses waits with the reason
+ * until it is discarded.
+ */
+export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate) {
+    const words = useRef(t);
+    useEffect(() => {
+        words.current = t;
+    });
+    useEffect(() => {
+        let stopped = false;
+        let retry: number | undefined;
+        let delay = FIRST_RETRY_MS;
+
+        function load() {
+            quietly(queued().then((waiting) => stopped || dispatch({ type: 'queued', queued: waiting })));
+        }
+
+        function later() {
+            window.clearTimeout(retry);
+            retry = window.setTimeout(flush, delay);
+            delay = Math.min(delay * 2, LAST_RETRY_MS);
+        }
+
+        async function sendAll() {
+            let sent = 0;
+            const tried = new Set<string>();
+            // Read anew after each: what is written while it sends is sent in the same round.
+            for (;;) {
+                const message = (await queued()).find(
+                    (waiting) => waiting.refusal === null && !tried.has(waiting.client_ref),
+                );
+                if (!message || stopped) {
+                    break;
+                }
+                tried.add(message.client_ref);
+                try {
+                    const shown = await api.send(message.conversation, {
+                        body: message.body,
+                        thread_root: message.thread_root,
+                        client_ref: message.client_ref,
+                    });
+                    await unqueue(message.client_ref);
+                    dispatch({ type: 'sent', message: shown });
+                    sent += 1;
+                } catch (error) {
+                    const refusal = error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '');
+                    // Without an answer, a session to sign in to again, or a server that can't take it now, it waits.
+                    if ([0, 401, 419, 429].includes(refusal.status) || refusal.status >= 500) {
+                        later();
+                        break;
+                    }
+                    const reason = errorText(words.current, refusal);
+                    await refuse(message, reason);
+                    toast('error', 'chat.toasts.refused', {
+                        reason: words.current('chat.offline.not_sent', { reason }),
+                    });
+                }
+            }
+            if (sent > 0) {
+                delay = FIRST_RETRY_MS;
+                toast('success', 'chat.toasts.queued_sent');
+            }
+        }
+
+        // A round asked for while one runs follows it: it would send the same messages again beside it.
+        let running = false;
+        let again = false;
+
+        function flush() {
+            window.clearTimeout(retry);
+            if (stopped || !navigator.onLine) {
+                return;
+            }
+            if (running) {
+                again = true;
+                return;
+            }
+            running = true;
+            const round = navigator.locks
+                ? navigator.locks.request(SENDING_LOCK, { ifAvailable: true }, (lock) => lock && sendAll())
+                : sendAll();
+            void round
+                .catch(() => undefined)
+                .finally(() => {
+                    running = false;
+                    if (again) {
+                        again = false;
+                        flush();
+                    }
+                });
+        }
+
+        load();
+        flush();
+        const stopLoading = onOutboxChange(() => {
+            load();
+            flush();
+        });
+        const stopWatching = onReachability(() => isReachable() && flush());
+        window.addEventListener('online', flush);
+        return () => {
+            stopped = true;
+            window.clearTimeout(retry);
+            stopLoading();
+            stopWatching();
+            window.removeEventListener('online', flush);
+        };
+    }, [api]);
+}

@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 
 import { ChatRefusal, toast } from './api';
+import { isReachable } from './connection';
 import { toasts } from './toasts';
 
 type Translations = { [key: string]: string | Translations };
@@ -34,6 +35,17 @@ const en = {
     'chat.list.unread': 'Unread: :count',
     'chat.history.label': 'Messages',
     'chat.history.older': 'Load older messages',
+    'chat.offline.banner':
+        'Offline: you see what this browser kept. What you write is sent once the connection is back.',
+    'chat.offline.not_kept': 'This conversation isn’t kept for reading offline.',
+    'chat.offline.files': 'Files and voice messages need a connection.',
+    'chat.offline.waiting': 'Waiting for the connection',
+    'chat.offline.not_sent': 'Not sent: :reason',
+    'chat.offline.queued': 'Not sent yet',
+    'chat.offline.withdraw': 'Withdraw',
+    'chat.offline.discard': 'Discard',
+    'chat.list.unsent_one': ':count message not sent yet',
+    'chat.list.unsent_other': ':count messages not sent yet',
     'chat.history.empty': 'No messages yet',
     'chat.history.empty_description': 'Write the first message to :name.',
     'chat.composer.label': 'Message',
@@ -204,6 +216,17 @@ const de: Record<MessageKey, string> = {
     'chat.list.unread': 'Ungelesen: :count',
     'chat.history.label': 'Nachrichten',
     'chat.history.older': 'Ältere Nachrichten laden',
+    'chat.offline.banner':
+        'Offline: Du siehst, was dieser Browser behalten hat. Was du schreibst, geht raus, sobald die Verbindung zurück ist.',
+    'chat.offline.not_kept': 'Diese Unterhaltung ist zum Lesen ohne Verbindung nicht gespeichert.',
+    'chat.offline.files': 'Dateien und Sprachnachrichten brauchen eine Verbindung.',
+    'chat.offline.waiting': 'Wartet auf Verbindung',
+    'chat.offline.not_sent': 'Nicht gesendet: :reason',
+    'chat.offline.queued': 'Noch nicht gesendet',
+    'chat.offline.withdraw': 'Zurückziehen',
+    'chat.offline.discard': 'Verwerfen',
+    'chat.list.unsent_one': ':count Nachricht noch nicht gesendet',
+    'chat.list.unsent_other': ':count Nachrichten noch nicht gesendet',
     'chat.history.empty': 'Noch keine Nachrichten',
     'chat.history.empty_description': 'Schreib die erste Nachricht an :name.',
     'chat.composer.label': 'Nachricht',
@@ -419,11 +442,17 @@ export function errorText(t: Translate, reason: ChatRefusal | string): string {
     }
 }
 
-/** Says in a toast why a request of the page failed, as every failure of the chat's is told. */
+/**
+ * Says in a toast why a request of the page failed, as every failure of the chat's is told; one that got no answer
+ * the page says once, as it shows that it is offline.
+ */
 export function useRefusalToast() {
     const { t } = useTranslation();
-    return (error: unknown) =>
-        toast('error', 'chat.toasts.refused', {
-            reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
-        });
+    return (error: unknown) => {
+        const refusal = error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '');
+        if (refusal.status === 0 && !isReachable()) {
+            return;
+        }
+        toast('error', 'chat.toasts.refused', { reason: errorText(t, refusal) });
+    };
 }

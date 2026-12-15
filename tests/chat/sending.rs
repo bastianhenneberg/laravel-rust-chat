@@ -3,8 +3,9 @@
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Body, ClientRef, MENTIONED_NOT_A_MEMBER, MessageId, MessageKind, NewMessage, ONLY_THE_AUTHOR, Page, Refused,
-    THREAD_ROOT_INVALID, bookmark, delete, edit, messages, open_direct, pin, react, remove_member, send, thread,
+    Body, ClientRef, MENTIONED_NOT_A_MEMBER, MessageId, MessageKind, NewMessage, ONLY_THE_AUTHOR, Page, Refused, Shelf,
+    THREAD_ROOT_INVALID, archive, bookmark, bookmarks_of, conversations_of, delete, edit, messages, open_direct, pin,
+    pins_of, react, remove_member, send, thread,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, assert_invalid, body, count, group_of, rows_of, said};
@@ -70,6 +71,58 @@ async fn a_message_sent_twice_under_its_key_is_sent_once(_app: Application) -> l
     assert_eq!(again.message, first.message);
     assert_eq!(count("chat_messages").await?, 2);
     assert_eq!(crate::common::unread(direct.id, ADA).await?, (1, 0));
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_message_sent_before_is_found_in_a_conversation_archived_since(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let message = NewMessage::text(body("Done.")).with_client_ref(ClientRef::parse("web:1")?);
+    let first = send(group.id, ADA, message.clone()).await?;
+    archive(group.id, ADA).await?;
+
+    let again = send(group.id, ADA, message).await?;
+    let new = send(group.id, ADA, NewMessage::text(body("More"))).await.unwrap_err();
+
+    assert!(!again.is_new);
+    assert_eq!(again.message, first.message);
+    assert_eq!(new.status(), StatusCode::FORBIDDEN);
+    assert_eq!(count("chat_messages").await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn only_its_author_reads_the_key_of_a_message(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let key = ClientRef::parse("web:1")?;
+    let sent = send(
+        group.id,
+        ADA,
+        NewMessage::text(body("Done.")).with_client_ref(key.clone()),
+    )
+    .await?;
+    bookmark(sent.message.id, GRACE).await?;
+    bookmark(sent.message.id, ADA).await?;
+    pin(sent.message.id, ADA).await?;
+
+    let key_for = async |reader| -> laravel::Result<[Option<ClientRef>; 5]> {
+        Ok([
+            thread(sent.message.id, reader, Page::Latest).await?.root.client_ref,
+            pins_of(group.id, reader).await?[0].client_ref.clone(),
+            messages(group.id, reader, Page::Latest).await?.messages[0]
+                .client_ref
+                .clone(),
+            bookmarks_of(reader, None).await?.messages[0].client_ref.clone(),
+            conversations_of(reader, Shelf::default()).await?[0]
+                .last_message
+                .as_ref()
+                .and_then(|message| message.client_ref.clone()),
+        ])
+    };
+
+    assert_eq!(sent.message.client_ref.as_ref(), Some(&key));
+    assert_eq!(key_for(ADA).await?, [0, 1, 2, 3, 4].map(|_| Some(key.clone())));
+    assert_eq!(key_for(GRACE).await?, [None, None, None, None, None]);
     Ok(())
 }
 

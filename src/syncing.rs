@@ -93,8 +93,9 @@ pub struct Synced {
 ///
 /// Who left the channel themselves, or whom an owner or a moderator took out, isn't brought back: they join again
 /// when they want to, while the context lets them. Who doesn't take part, among the members and those taken out so,
-/// the chat asks [`ChatContext::who_may_open`](crate::ChatContext::who_may_open) about, once. Agents stay as they are, also when
-/// [`ChatContext::members`](crate::ChatContext::members) names one; the application adds and removes them itself.
+/// the chat asks [`ChatContext::who_may_open`](crate::ChatContext::who_may_open) about, once. Agents stay as they
+/// are, also when [`ChatContext::members`](crate::ChatContext::members) names one; the application adds and removes
+/// them itself.
 /// An archived channel stays as it is, as nobody joins or is added to it any more.
 ///
 /// It takes the lock all openings share, then the channel's: call it first in a transaction of your own. When nobody
