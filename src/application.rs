@@ -365,6 +365,11 @@ impl Application {
         }
     }
 
+    /// Whether the application gave the chat its contexts.
+    pub(crate) const fn knows_contexts(&self) -> bool {
+        self.contexts.is_some()
+    }
+
     /// Whether `member` may open or join the channel of `context`; never without contexts.
     pub(crate) async fn may_open(&self, member: Member, context: &Context) -> laravel::Result<bool> {
         match &self.contexts {

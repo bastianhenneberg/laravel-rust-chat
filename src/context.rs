@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ParseError;
 
@@ -32,6 +32,20 @@ pub struct Context {
 }
 
 const MAX_KIND_CHARS: usize = 32;
+
+/// A context as it was written, such as into a queued job, checked again when it is read.
+#[derive(Deserialize)]
+struct Written {
+    kind: String,
+    id: i64,
+}
+
+impl<'de> Deserialize<'de> for Context {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let written = Written::deserialize(deserializer)?;
+        Self::new(&written.kind, written.id).map_err(serde::de::Error::custom)
+    }
+}
 
 impl Context {
     /// The record `id` of the kind `kind`, a name of up to 32 lowercase letters, digits and underscores.

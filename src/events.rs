@@ -226,8 +226,13 @@ pub struct MembersChanged {
     pub added: Vec<Member>,
     /// Who left or was removed.
     pub removed: Vec<Member>,
-    /// Who made the change; nothing when a conversation of two was opened.
+    /// Who made the change; nothing when a conversation of two was opened, or when the members of a context's channel
+    /// were brought in line with the context by [`sync_channel`](crate::sync_channel).
     pub by: Option<Member>,
+    /// Whether the conversation was opened with this change, its first members joining it.
+    pub opened: bool,
+    /// Whether a moderator took a member out, rather than an owner, or a member who left.
+    pub by_moderator: bool,
     /// Who hears of it, each on their own channel: the conversation's members when it happened.
     #[event(skip)]
     pub recipients: Vec<Member>,

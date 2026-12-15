@@ -157,6 +157,7 @@ pub async fn open_direct(one: Member, other: Member) -> laravel::Result<Conversa
                 vec![lower, higher],
                 Vec::new(),
                 None,
+                How::Opened,
             )
             .await?;
         }
@@ -300,6 +301,7 @@ async fn admit(conversation: &ConversationRow, member: Member, now: Timestamp) -
         vec![member],
         Vec::new(),
         Some(member),
+        How::Changed,
     )
     .await
 }
@@ -369,7 +371,15 @@ pub async fn add_members(
             return Ok(());
         }
         touch(conversation.id).await?;
-        members_changed(conversation.id, conversation.kind, added, Vec::new(), Some(by)).await
+        members_changed(
+            conversation.id,
+            conversation.kind,
+            added,
+            Vec::new(),
+            Some(by),
+            How::Changed,
+        )
+        .await
     })
     .await
 }
@@ -423,34 +433,52 @@ async fn take_out(conversation: ConversationId, by: Member, member: Member, remo
             return Err(refused(ONLY_OWNERS));
         }
         let leaving = membership(conversation.id, member).await?;
-
-        db::table("chat_members")
-            .filter(col("id").eq(leaving.id))
-            .update(values! {
-                role: Role::Member,
-                unread_count: 0,
-                unread_replies: 0,
-                unread_mentions: 0,
-                is_pinned: false,
-                draft: None::<String>,
-                left_at: now()?,
-            })
-            .await?;
-        let messages_here = db::table("chat_messages")
-            .select(["id"])
-            .filter(col("conversation_id").eq(conversation.id));
-        db::table("chat_bookmarks")
-            .filter(member.is_in_columns("member"))
-            .filter(col("message_id").is_in(messages_here))
-            .delete()
-            .await?;
-        if leaving.role == Role::Owner {
-            hand_over(conversation.id).await?;
-        }
+        leave(conversation.id, &leaving).await?;
         touch(conversation.id).await?;
-        members_changed(conversation.id, conversation.kind, Vec::new(), vec![member], Some(by)).await
+        let how = match remover {
+            Remover::Member => How::Changed,
+            Remover::Moderator => How::Moderated,
+        };
+        members_changed(
+            conversation.id,
+            conversation.kind,
+            Vec::new(),
+            vec![member],
+            Some(by),
+            how,
+        )
+        .await
     })
     .await
+}
+
+/// Takes the member of `leaving` out of the conversation, locked: their messages stay; their draft, their settings and
+/// their bookmarks of its messages go, and when they owned it, the member who joined first owns it.
+pub(crate) async fn leave(conversation: ConversationId, leaving: &MemberRow) -> laravel::Result<()> {
+    db::table("chat_members")
+        .filter(col("id").eq(leaving.id))
+        .update(values! {
+            role: Role::Member,
+            unread_count: 0,
+            unread_replies: 0,
+            unread_mentions: 0,
+            is_pinned: false,
+            draft: None::<String>,
+            left_at: now()?,
+        })
+        .await?;
+    let messages_here = db::table("chat_messages")
+        .select(["id"])
+        .filter(col("conversation_id").eq(conversation));
+    db::table("chat_bookmarks")
+        .filter(leaving.member().is_in_columns("member"))
+        .filter(col("message_id").is_in(messages_here))
+        .delete()
+        .await?;
+    if leaving.role == Role::Owner {
+        hand_over(conversation).await?;
+    }
+    Ok(())
 }
 
 /// Makes the member who joined first the owner, when no owner is left.
@@ -512,13 +540,14 @@ async fn opened(
         joining.iter().map(|(member, _)| *member).collect(),
         Vec::new(),
         Some(owner),
+        How::Opened,
     )
     .await?;
     conversation.into_conversation()
 }
 
 /// Lets `members` join the conversation, having read up to `read_up_to`.
-async fn join(
+pub(crate) async fn join(
     conversation: ConversationId,
     members: &[(Member, Role)],
     read_up_to: Option<MessageId>,
@@ -613,13 +642,25 @@ pub async fn context_of(id: ConversationId) -> laravel::Result<Option<Context>> 
     Ok(conversation.into_conversation()?.context)
 }
 
+/// How the members of a conversation changed, as [`MembersChanged`] tells it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum How {
+    /// The conversation was opened.
+    Opened,
+    /// Members joined or were added, left or were taken out by an owner, or the channel followed its context.
+    Changed,
+    /// A moderator took a member out.
+    Moderated,
+}
+
 /// Tells of members who joined or left: the members after the change hear of it, and so do who left.
-async fn members_changed(
+pub(crate) async fn members_changed(
     conversation: ConversationId,
     kind: ConversationKind,
     added: Vec<Member>,
     removed: Vec<Member>,
     by: Option<Member>,
+    how: How,
 ) -> laravel::Result<()> {
     let recipients = recipients(conversation)
         .await?
@@ -634,6 +675,8 @@ async fn members_changed(
         added,
         removed,
         by,
+        opened: how == How::Opened,
+        by_moderator: how == How::Moderated,
         recipients,
     }
     .dispatch()

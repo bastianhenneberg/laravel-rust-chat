@@ -33,6 +33,8 @@ providers.add(ChatServiceProvider::new());
 | `open_direct(one, other)` | Die Direktunterhaltung zweier Mitglieder, beim ersten Mal eröffnet; je Paar gibt es eine, wer auch immer sie öffnet |
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | Eine Gruppe, die ihrem Ersteller gehört |
 | `open_channel(owner, NewChannel::of(context))` | Der Kanal eines Datensatzes der Anwendung, etwa `Context::new("project", 12)`: einer je Datensatz, nur für seine Mitglieder. `NewChannel::titled(title)` eröffnet einen eigenen Kanal |
+| `channel_of(&context)` | Der Kanal eines Bezugs, wenn er eröffnet wurde: nur, ob es ihn gibt, damit die Seite eines Datensatzes einen Weg dorthin zeigt; wer beitreten darf, sagt weiter `ChatContext::may_open` |
+| `sync_channel(&context)`, `SyncChannel::of(context)` | Gleicht den Kanal eines Bezugs mit dem Bezug ab: Wer daran teilnimmt und nie dazugehörte, tritt bei; eine Person, der `may_open` es jetzt verweigert, wird herausgenommen. Wer den Kanal verlassen hat, kommt nicht von selbst zurück; Agenten bleiben. Die Anwendung startet den Job aus ihren eigenen Ereignissen, etwa wenn jemand ins Team eines Projekts kommt |
 | `add_members(conversation, by, members)` | Ein Besitzer fügt Mitglieder hinzu; wer dazukommt, hat das Bisherige gelesen |
 | `remove_member(conversation, by, member)` | Ein Mitglied geht, oder ein Besitzer entfernt es; seine Lesezeichen darin gehen mit; geht der letzte Besitzer, übernimmt das Mitglied, das zuerst dazukam |
 | `set_preferences(conversation, member, Preferences::new()…)` | Die eigenen Einstellungen eines Mitglieds: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` und ihr Gegenteil |

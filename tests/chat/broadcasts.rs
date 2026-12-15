@@ -5,7 +5,7 @@ use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     BROADCAST_TEXT_BYTES, Emoji, MAX_BODY_CHARS, MembersChanged, MessageAppended, MessageDeleted, MessageEdited,
     MessageSent, PinChanged, ReactionChanged, ReadUpTo, add_members, append, delete, edit, mark_read, open_direct, pin,
-    react, remove_member, unpin,
+    react, remove_member, remove_member_as_moderator, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
@@ -158,5 +158,24 @@ async fn a_refused_change_tells_nobody(_app: Application) -> laravel::Result<()>
     );
 
     broadcasts.assert_nothing_broadcasted();
+    Ok(())
+}
+
+// The log of an application tells an opening from a change, and a moderator's removal from an owner's.
+#[laravel::test(app = common::create_app)]
+async fn a_change_of_members_says_how_it_came_about(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+
+    let group = group_of(&[GRACE]).await?;
+    add_members(group.id, ADA, [ALAN]).await?;
+    remove_member(group.id, ADA, GRACE).await?;
+    remove_member_as_moderator(group.id, ADA, ALAN).await?;
+
+    let how: Vec<(bool, bool)> = broadcasts
+        .broadcasted::<MembersChanged>()
+        .iter()
+        .map(|event| (event.payload["opened"] == true, event.payload["by_moderator"] == true))
+        .collect();
+    assert_eq!(how, [(true, false), (false, false), (false, false), (false, true)]);
     Ok(())
 }

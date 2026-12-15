@@ -30,7 +30,15 @@ describe.each(['de', 'en'])('what the page hears (%s)', (locale) => {
         const row = direct(10, grace, null);
         show(locale, { conversations: [row, direct(11, alan, null)], opened: opened(row, []) });
 
-        channel().emit('MembersChanged', { conversation_id: 10, kind: 'direct', added: [], removed: [ada], by: grace });
+        channel().emit('MembersChanged', {
+            conversation_id: 10,
+            kind: 'direct',
+            added: [],
+            removed: [ada],
+            by: grace,
+            opened: false,
+            by_moderator: false,
+        });
 
         expect(visit).toHaveBeenCalledWith('/chat');
         expect(links().map((link) => link.getAttribute('href'))).toEqual(['/chat/conversations/11']);

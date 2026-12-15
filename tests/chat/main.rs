@@ -27,6 +27,7 @@ mod schema;
 mod searching;
 mod sending;
 mod status;
+mod syncing;
 mod web;
 #[cfg(feature = "webhooks")]
 mod webhooks;

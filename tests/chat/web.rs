@@ -16,7 +16,7 @@ use laravel_rust_chat::{
 };
 use serde_json::Value;
 
-laravel::db::migrations!(fn migrations = "tests/migrations");
+laravel::db::migrations!(pub fn migrations = "tests/migrations");
 
 pub fn configure() -> ApplicationBuilder {
     configure_chat(chat()).refresh_database()

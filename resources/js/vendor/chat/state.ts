@@ -68,6 +68,8 @@ export interface ChatEvents {
         added: ChatMember[];
         removed: ChatMember[];
         by: ChatMember | null;
+        opened: boolean;
+        by_moderator: boolean;
     };
     Typing: { conversation_id: number; member: ChatMember };
     StatusChanged: {
