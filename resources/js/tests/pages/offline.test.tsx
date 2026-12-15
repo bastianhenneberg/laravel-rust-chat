@@ -93,6 +93,23 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         expect(page.address()).toBe('/chat/conversations/10');
     });
 
+    it('shows the list at the address of a conversation not kept, not the one the copy showed', async () => {
+        const twelve = direct(12, grace, message(2, grace, 'Twelve from the copy'));
+        await keptBefore();
+        network(false);
+        openedAt('/chat/conversations/11');
+
+        const page = show(
+            locale,
+            { conversations: [twelve], opened: opened(twelve, [message(2, grace, 'Twelve from the copy')]) },
+            '/chat/conversations/12',
+        );
+
+        await waitFor(() => toasted('error', 'chat.toasts.refused', { reason: t('chat.offline.not_kept') }));
+        await waitFor(() => expect(page.address()).toBe('/chat'));
+        expect(screen.queryByRole('list', { name: t('chat.history.label') })).toBeNull();
+    });
+
     it.each(['/chat/conversations/10/messages', '/chat/conversations/1e1', '/crm/conversations/10'])(
         'opens nothing at %s, which names no conversation',
         async (address) => {

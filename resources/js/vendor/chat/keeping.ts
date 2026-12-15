@@ -71,18 +71,23 @@ function isList(api: ChatApi, path: string): boolean {
 
 /**
  * The conversation `id` as it was kept, opened at its own address without asking the server; the list alone for
- * `null`. One that wasn't kept stays as the page shows it when `shown`, and is told in a toast otherwise.
+ * `null`. One that wasn't kept stays as the page shows it when `shown`, and is told in a toast otherwise: a click
+ * leaves the page as it is, and a page opened at its address shows the list instead of what the copy it came from
+ * showed, so no other conversation stands under its address.
  */
 async function showKept(api: ChatApi, id: number | null, how: 'push' | 'replace', t: Translate, shown = false) {
     const kept = id === null ? null : await keptConversation(id);
     if (id !== null && kept === null) {
-        if (!shown) {
-            toast('error', 'chat.toasts.refused', { reason: t('chat.offline.not_kept') });
+        if (shown) {
+            return;
         }
-        return;
+        toast('error', 'chat.toasts.refused', { reason: t('chat.offline.not_kept') });
+        if (how === 'push') {
+            return;
+        }
     }
     router[how]({
-        url: id === null ? api.base : api.conversationUrl(id),
+        url: kept === null ? api.base : api.conversationUrl(kept.conversation.id),
         props: (props) => ({ ...props, opened: kept }),
         preserveState: true,
     });
