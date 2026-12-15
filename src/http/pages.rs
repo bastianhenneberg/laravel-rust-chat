@@ -12,6 +12,8 @@ use serde::Serialize;
 use super::Profiled;
 use super::conversations::{Shown, shown};
 use super::shown::{ShownMessage, ShownMessages, profiled};
+use crate::application::ContextLink;
+use crate::context::Context;
 use crate::member::MemberKind;
 use crate::{
     ChatAbility, ChatUser, Conversation, ConversationId, ConversationKind, Listed, Member, Membership, Shelf, Status,
@@ -40,6 +42,11 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
     let me = user.member();
     let conversations = crate::conversations_of(me, Shelf::inbox()).await?;
     let counterparts = counterparts(me, &conversations).await?;
+    let contexts: Vec<Context> = conversations
+        .iter()
+        .filter_map(|listed| listed.conversation.context.clone())
+        .collect();
+    let mut context_links = super::application().await?.describe(&contexts).await?;
     let opened = match opened {
         Some(id) => {
             let shown = shown(id, me).await?;
@@ -83,6 +90,11 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
             .into_iter()
             .map(|listed| Row {
                 counterpart: counterparts.get(&listed.conversation.id).copied(),
+                context_link: listed
+                    .conversation
+                    .context
+                    .as_ref()
+                    .and_then(|context| context_links.remove(context)),
                 conversation: listed.conversation,
                 membership: listed.membership,
                 last_message: listed.last_message.map(ShownMessage::from),
@@ -194,6 +206,8 @@ struct Row {
     last_message: Option<ShownMessage>,
     /// The other member of a direct conversation.
     counterpart: Option<Member>,
+    /// How the application shows the context of a channel that belongs to one, read when the page is.
+    context_link: Option<ContextLink>,
 }
 
 /// A member's status.

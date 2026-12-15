@@ -213,7 +213,7 @@ export default function Index({
             return;
         }
         api.shown(id)
-            .then(({ conversation, membership, members, profiles }) => {
+            .then(({ conversation, membership, members, profiles, context_link }) => {
                 if (membership.archived_at !== null) {
                     archived.current.set(id, Date.now());
                     return;
@@ -223,7 +223,10 @@ export default function Index({
                     conversation.kind === 'direct'
                         ? (members.find((member) => !sameMember(member, me.member)) ?? null)
                         : null;
-                dispatch({ type: 'listed', row: { conversation, membership, last_message: message, counterpart } });
+                dispatch({
+                    type: 'listed',
+                    row: { conversation, membership, last_message: message, counterpart, context_link },
+                });
             })
             .catch(refused);
     }

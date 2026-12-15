@@ -82,6 +82,7 @@ export function direct(id: number, other: ChatMember, last: ChatShownMessage | n
             joined_at: at,
         },
         last_message: last,
+        context_link: null,
     };
 }
 
@@ -91,7 +92,6 @@ export function opened(row: ChatRow, shown: ChatShownMessage[], hasMore = false)
         ...row,
         messages: { messages: shown, has_more: hasMore },
         profiles: people,
-        context_link: null,
         members: [ada, row.counterpart ?? grace],
     };
 }

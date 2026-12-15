@@ -53,7 +53,8 @@ export function History({
             ? (opened.members.find((member) => !sameMember(member, state.me)) ?? null)
             : null;
     const row = state.rows.find((known) => known.conversation.id === id);
-    const title = titleOf({ conversation: opened.conversation, counterpart });
+    const title = titleOf({ conversation: opened.conversation, counterpart, context_link: opened.context_link });
+    const contextNamesIt = opened.conversation.title === null;
     const messages = open?.messages ?? [];
     const last = messages.at(-1)?.id ?? 0;
     const typing = Object.entries(open?.typing ?? {});
@@ -134,13 +135,19 @@ export function History({
                 )}
                 <div className="grid min-w-0 flex-1">
                     <h2 className="truncate font-semibold">
-                        <bdi>{title}</bdi>
+                        {contextNamesIt && opened.context_link ? (
+                            <a href={opened.context_link.href} className="underline-offset-4 hover:underline">
+                                <bdi>{title}</bdi>
+                            </a>
+                        ) : (
+                            <bdi>{title}</bdi>
+                        )}
                     </h2>
                     {counterpartKey && state.statuses[counterpartKey]?.note ? (
                         <span className="truncate text-sm text-muted-foreground">
                             <bdi>{state.statuses[counterpartKey].note}</bdi>
                         </span>
-                    ) : opened.context_link ? (
+                    ) : opened.context_link && !contextNamesIt ? (
                         <a
                             href={opened.context_link.href}
                             className="truncate text-sm text-muted-foreground underline underline-offset-4"

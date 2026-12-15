@@ -46,6 +46,28 @@ describe.each(['de', 'en'])('a message (%s)', (locale) => {
         expect(within(history).getByText('See').tagName).toBe('BDI');
     });
 
+    it('names the channel of a context after the context, which its header links to, before its own title', () => {
+        server();
+        const said = message(5, grace, 'Kick-off on Monday');
+        const project = { title: 'Website relaunch', href: '/projects/7' };
+        const untitled = {
+            ...direct(10, grace, said),
+            counterpart: null,
+            conversation: { ...direct(10, grace, said).conversation, kind: 'channel' as const },
+            context_link: project,
+        };
+        const titled = { ...untitled, conversation: { ...untitled.conversation, id: 11, title: 'Launch crew' } };
+        show(locale, { conversations: [untitled, titled], opened: opened(untitled, [said]) });
+
+        const list = screen.getByRole('navigation', { name: t('chat.list.label') });
+        expect(within(list).getByText('Website relaunch')).toBeTruthy();
+        expect(within(list).getByText('Launch crew')).toBeTruthy();
+        expect(list.textContent).not.toContain(t('chat.kinds.channel'));
+        const header = screen.getByRole('heading', { level: 2, name: 'Website relaunch' });
+        expect(within(header).getByRole('link').getAttribute('href')).toBe('/projects/7');
+        expect(screen.getAllByText('Website relaunch')).toHaveLength(2);
+    });
+
     it('shows its text in the list without the marks it was written with, and members by name', () => {
         server();
         const written = {

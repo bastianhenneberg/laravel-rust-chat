@@ -424,7 +424,11 @@ last_message: ChatShownMessage | null,
 /**
  * The other member of a direct conversation.
  */
-counterpart: ChatMember | null, };
+counterpart: ChatMember | null, 
+/**
+ * How the application shows the context of a channel that belongs to one, read when the page is.
+ */
+context_link: ChatContextLink | null, };
 
 /**
  * A message with its text as a tree.

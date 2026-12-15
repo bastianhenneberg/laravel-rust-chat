@@ -17,7 +17,11 @@ All notable changes to this crate are documented here. The format follows
   share first, and tells of the change with `MembersChanged` without `by`: once of who was taken out, then once of who
   joined, so who was taken out learns no names of who joins.
 - Joining a context's channel through the routes or the MCP tool asks `ChatContext::may_open` under the channel's
-  lock, so a sync after a change of the context never misses the join.
+  lock, and opening one asks it, and `ChatContext::members`, under the lock all openings share, so a sync after a
+  change of the context never misses the join or the opening.
+- The page's list names the channel of a context after it, as `ChatContext::describe` says when the page is read,
+  in one call for all its channels, and the conversation's header links its title to the context's page; a channel
+  with a title of its own keeps it, and its header still names the context.
 - `MembersChanged` says how it came about: `opened` when the conversation was opened with it, `by_moderator` when a
   moderator took a member out, so an application's log tells them apart.
 - `Context` is read back from JSON, such as a queued job's, and checked again as `Context::new` checks it.

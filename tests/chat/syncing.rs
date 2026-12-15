@@ -521,3 +521,56 @@ async fn joining_asks_the_application_under_the_channels_lock(app: Application) 
     assert!(locked < asked, "{statements:#?}");
     Ok(())
 }
+
+// Who comes back by themselves is a member like any other: a later sync leaves them, and what they have unread, alone.
+#[laravel::test(app = create_app)]
+async fn who_came_back_by_themselves_isnt_brought_back_again(_app: Application) -> laravel::Result<()> {
+    on_team(ADA).await?;
+    on_team(ALAN).await?;
+    let channel = open_channel(ADA, NewChannel::of(project()).with_members([ALAN])).await?;
+    off_team(ALAN).await?;
+    sync_channel(&project()).await?;
+    join_channel(channel.id, ALAN).await?;
+    on_team(ALAN).await?;
+    said(channel.id, ADA, "Welcome back").await?;
+    let broadcasts = broadcast::fake();
+
+    let synced = sync_channel(&project()).await?;
+
+    assert_eq!(synced.map(|synced| synced.added), Some(Vec::new()));
+    assert_eq!(membership_of(channel.id, ALAN).await?.unread_count, 1);
+    broadcasts.assert_nothing_broadcasted();
+    Ok(())
+}
+
+// Opening a context's channel through the routes takes the lock all openings share before it asks the application
+// whether the user may and who takes part: a sync after a change of the team waits for it.
+#[laravel::test(app = create_app_with_routes)]
+async fn opening_asks_the_application_under_the_openings_lock(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    on_team(ada.member()).await?;
+
+    let statements = recording();
+    send(
+        &app,
+        "POST",
+        "/chat/channels",
+        Some(&ada),
+        Some(serde_json::json!({ "context_kind": "project", "context_id": 7 })),
+    )
+    .await
+    .assert_created();
+
+    let statements = statements.lock().unwrap();
+    let locked = statements
+        .iter()
+        .position(|(_, sql)| sql.contains("chat_locks"))
+        .unwrap_or_else(|| panic!("no lock: {statements:#?}"));
+    let asked = statements
+        .iter()
+        .position(|(_, sql)| sql.contains("team_members"))
+        .unwrap_or_else(|| panic!("the application wasn't asked: {statements:#?}"));
+    assert!(locked < asked, "{statements:#?}");
+    Ok(())
+}

@@ -16,12 +16,13 @@ import { useTranslation } from './i18n';
 import { MemberAvatar, useMentionNames, useNames } from './people';
 import { StatusDot, shownAvailability } from './status';
 
-/** The name of a conversation: its title, or the other member of a direct one. */
+/** The name of a conversation: its title, the title of its context, or the other member of a direct one. */
 export function useTitle(people: Record<string, ChatProfiled>) {
     const { t } = useTranslation();
     const nameOf = useNames(people);
-    return (row: Pick<ChatRow, 'conversation' | 'counterpart'>) =>
+    return (row: Pick<ChatRow, 'conversation' | 'counterpart' | 'context_link'>) =>
         row.conversation.title ??
+        row.context_link?.title ??
         (row.counterpart ? nameOf(row.counterpart) : t(`chat.kinds.${row.conversation.kind}`));
 }
 

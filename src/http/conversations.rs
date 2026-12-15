@@ -2,6 +2,7 @@
 //! the member's settings and draft, the members, reading, typing and the pinned messages.
 
 use laravel::broadcast;
+use laravel::db;
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -12,7 +13,7 @@ use super::shown::{ShownMessage, profiled};
 use super::{Actor, Profiled, application, member_of, parsed};
 use crate::conversations::Ask;
 use crate::events::Typing;
-use crate::locking::{membership, recipients};
+use crate::locking::{ATTEMPTS, Opening, locked_for_opening, membership, recipients};
 use crate::messages::{CHANNEL_NEEDS_TITLE, CONTEXT_KIND_INVALID};
 use crate::refused::invalid;
 use crate::{
@@ -120,12 +121,24 @@ pub(crate) async fn created_group(owner: Member, input: NewConversationInput) ->
 /// `POST /channels`: a new channel the user owns, or the channel of a context, which the user joins when it is there
 /// already. The application says whether they may, and who besides them takes part in the context.
 pub(crate) async fn store_channel<U: ChatUser>(user: Authenticated<U>, request: Request) -> laravel::Result<Response> {
-    Ok(Created(opened_channel(user.member(), request.parse()?).await?).into_response())
+    let input: NewConversationInput = request.parse()?;
+    let owner = user.member();
+    // The opening's lock first, as the MCP tool takes it: whether the user may open the channel, and who takes part in
+    // the context, are then read as they are when it opens, and a sync after a change of the context waits for it.
+    let opening = input.context()?.map(Opening::Context);
+    let channel = db::transaction_with_attempts(ATTEMPTS, async |_| {
+        if let Some(opening) = &opening {
+            locked_for_opening(opening).await?;
+        }
+        opened_channel(owner, &input).await
+    })
+    .await?;
+    Ok(Created(channel).into_response())
 }
 
 /// A new channel `owner` owns, or the channel of the context `input` names, which `owner` joins when it is there
 /// already.
-pub(crate) async fn opened_channel(owner: Member, input: NewConversationInput) -> laravel::Result<Conversation> {
+pub(crate) async fn opened_channel(owner: Member, input: &NewConversationInput) -> laravel::Result<Conversation> {
     let context = input.context()?;
     let application = application().await?;
     if let Some(context) = &context {

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use laravel::broadcast;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, ChatAbility, ChatUser, Status, assert_ui_current, beat, open_direct, set_status,
+    Availability, ChatAbility, ChatUser, Context, NewChannel, Status, Title, assert_ui_current, beat, open_channel,
+    open_direct, set_status,
 };
 use serde_json::{Value, json};
 
@@ -15,6 +16,48 @@ use crate::common::{queries, recording, said};
 use crate::presence::in_seconds;
 use crate::routes::group_with;
 use crate::web::{self, User};
+
+// A channel of a context is named after it in the list, as the application describes it when the page is read; one
+// with a title of its own keeps that, and the page still says what it belongs to.
+#[laravel::test(app = web::create_app)]
+async fn the_page_names_the_channel_of_a_context_after_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let untitled = open_channel(ada.member(), NewChannel::of(project(1))).await?;
+    let titled = open_channel(
+        ada.member(),
+        NewChannel::of(project(2)).with_title(Title::parse("Launch crew")?),
+    )
+    .await?;
+    let direct = open_direct(ada.member(), grace.member()).await?;
+
+    // The newest first: the direct conversation, then the titled channel, then the other.
+    app.get("/chat")
+        .acting_as(&ada)
+        .await
+        .assert_inertia()
+        .has_count("conversations", 3)
+        .equals("conversations.0.conversation.id", direct.id.get())
+        .equals("conversations.0.context_link", Value::Null)
+        .equals("conversations.1.conversation.id", titled.id.get())
+        .equals("conversations.1.conversation.title", "Launch crew")
+        .equals(
+            "conversations.1.context_link",
+            json!({ "title": "Project 2", "href": "/projects/2" }),
+        )
+        .equals("conversations.2.conversation.id", untitled.id.get())
+        .equals(
+            "conversations.2.context_link",
+            json!({ "title": "Project 1", "href": "/projects/1" }),
+        )
+        .etc();
+    Ok(())
+}
+
+fn project(id: i64) -> Context {
+    Context::new("project", id).unwrap()
+}
 
 /// The types the page reads its props from, as `wayfinder:generate` writes them into an application: checked in at
 /// `resources/js/wayfinder`, so the pages are type-checked here. `CHAT_BLESS=1` writes them anew.
@@ -194,6 +237,8 @@ async fn the_page_takes_a_fixed_number_of_statements(app: Application) -> larave
         last = Some(direct.id);
     }
     group_with(&ada, &[]).await?;
+    open_channel(ada.member(), NewChannel::of(project(1))).await?;
+    open_channel(ada.member(), NewChannel::of(project(2))).await?;
     let opened = last.unwrap();
 
     let statements = recording();
@@ -207,7 +252,7 @@ async fn the_page_takes_a_fixed_number_of_statements(app: Application) -> larave
     let show = queries(&statements);
 
     // The list takes six: the conversations with their last messages (three), the other member of each direct one,
-    // the statuses and who is online. An opened conversation adds five: the conversation, its members, which show the
+    // the statuses and who is online; the application describes the contexts of the channels at once. An opened conversation adds five: the conversation, its members, which show the
     // reader's membership, and its newest messages with their reactions and files.
     assert_eq!(index.len(), 6, "{index:#?}");
     assert_eq!(show.len(), 11, "{show:#?}");

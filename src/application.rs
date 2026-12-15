@@ -148,7 +148,8 @@ impl ContextLink {
 /// [`ChatServiceProvider::contexts`](crate::ChatServiceProvider::contexts); without one, nobody opens or joins the
 /// channel of a context through the routes.
 pub trait ChatContext: Send + Sync + 'static {
-    /// How `contexts` are shown, all in one go; one that is no longer there is left out.
+    /// How `contexts` are shown, all in one go; one that is no longer there is left out. The page's list asks it once
+    /// for the channels it shows, and names an untitled one after its context's title.
     fn describe(
         &self,
         contexts: &[Context],

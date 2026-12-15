@@ -606,7 +606,7 @@ impl Action {
             }),
             Self::DirectOpen => answer(&conversations::opened_direct(member, arguments(input).await?).await?),
             Self::GroupCreate => answer(&conversations::created_group(member, arguments(input).await?).await?),
-            Self::ChannelOpen => answer(&conversations::opened_channel(member, arguments(input).await?).await?),
+            Self::ChannelOpen => answer(&conversations::opened_channel(member, &arguments(input).await?).await?),
             Self::StatusSet => answer(&status::set(member, arguments(input).await?).await?),
             Self::StatusClear => crate::clear_status(member).await.map(nothing),
             Self::Export => answer(&Exported {
