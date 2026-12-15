@@ -10,8 +10,9 @@ use laravel::db::{self, col, values};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ClientRef, Context, ConversationId, Emoji, Member, MembersChanged, NewChannel, NewMessage, append, bookmark,
-    delete, edit, join_channel, mark_read, membership_of, open_channel, open_direct, pin, react, remove_member, send,
+    ClientRef, Context, ConversationId, Emoji, Member, MembersChanged, NewChannel, NewMessage, append, archive_context,
+    bookmark, delete, edit, join_channel, mark_read, membership_of, open_channel, open_direct, pin, react,
+    remove_member, send,
 };
 
 use crate::common::{self, ADA, GRACE, ROBOT, body, count, group_of, rows_of, said, unread};
@@ -164,6 +165,37 @@ async fn holding(conversation: ConversationId) -> laravel::Result<()> {
 
 async fn a_moment() {
     tokio::time::sleep(Duration::from_millis(150)).await;
+}
+
+/// Archiving the channel of a context that is gone waits for an opening of it that holds the openings' lock: the
+/// channel opened meanwhile is archived with it instead of staying open for a record that is gone.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn archiving_a_context_waits_for_an_opening_of_its_channel(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let _broadcasts = broadcast::fake();
+    let context = Context::new("project", 1)?;
+
+    let opening = task::spawn({
+        let context = context.clone();
+        async move {
+            db::transaction(async move |_| {
+                let channel = open_channel(ADA, NewChannel::of(context)).await?;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                Ok(channel)
+            })
+            .await
+        }
+    });
+    a_moment().await;
+    let archiving = task::spawn(async move { archive_context(&context).await });
+    let channel = opening.await??;
+    let archived = archiving.await??.expect("the channel opened meanwhile");
+
+    assert_eq!(archived.id, channel.id);
+    assert!(archived.is_archived());
+    Ok(())
 }
 
 /// A change of a message that waited for the lock while the message was deleted reads it deleted: nothing is left on

@@ -6,8 +6,9 @@ use laravel::db::{self, col};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatAbility, ChatAccount, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED, MESSAGES, MessageAppended,
-    MessageId, NewAttachment, NewMessage, VOICE_NOT_ALLOWED, send,
+    CHANNEL_STAYS_ARCHIVED, ChatAbility, ChatAccount, Context, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED,
+    MESSAGES, MessageAppended, MessageId, NewAttachment, NewChannel, NewMessage, VOICE_NOT_ALLOWED, archive_context,
+    open_channel, send,
 };
 use serde_json::{Value, json};
 
@@ -1023,4 +1024,68 @@ async fn a_status_note_of_only_spaces_is_no_note(app: Application) -> laravel::R
     let note: Option<Option<String>> = db::table("chat_statuses").value("note").await.map(Some)?;
     assert_eq!(note, Some(None));
     Ok(())
+}
+
+// The channel of a record its owner may no longer open stays archived, by the route with the reason as by the tool;
+// the channel of a record they may open comes back either way.
+#[laravel::test(app = create_app)]
+async fn the_channel_of_a_record_one_may_no_longer_open_stays_archived(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let key = token(&ada).await?;
+    let gone = Context::new("project", OPEN_PROJECT + 1)?;
+    let open = Context::new("project", OPEN_PROJECT)?;
+    let closed = open_channel(ada.member(), NewChannel::of(gone.clone())).await?;
+    let opened = open_channel(ada.member(), NewChannel::of(open.clone())).await?;
+    for context in [&gone, &open] {
+        archive_context(context).await?;
+    }
+
+    crate::web::send(
+        &app,
+        "DELETE",
+        &format!("/chat/conversations/{}/archive", closed.id),
+        Some(&ada),
+        None,
+    )
+    .await
+    .assert_forbidden()
+    .assert_json_path("message", json!(CHANNEL_STAYS_ARCHIVED));
+    let said = refused(
+        &app,
+        &key,
+        "chat_conversation_unarchive",
+        json!({ "conversation": closed.id }),
+    )
+    .await;
+    assert_eq!(said, FORBIDDEN);
+    assert!(is_archived(closed.id).await?);
+
+    crate::web::send(
+        &app,
+        "DELETE",
+        &format!("/chat/conversations/{}/archive", opened.id),
+        Some(&ada),
+        None,
+    )
+    .await
+    .assert_ok();
+    archive_context(&open).await?;
+    done(
+        &app,
+        &key,
+        "chat_conversation_unarchive",
+        json!({ "conversation": opened.id }),
+    )
+    .await;
+    assert!(!is_archived(opened.id).await?);
+    Ok(())
+}
+
+async fn is_archived(id: ConversationId) -> laravel::Result<bool> {
+    let archived: Option<laravel::time::Timestamp> = db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .value("archived_at")
+        .await?;
+    Ok(archived.is_some())
 }
