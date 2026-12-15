@@ -10,12 +10,15 @@ import {
     keptConversation,
     keptConversations,
     keptList,
+    ownerKey,
+    type Queued,
     queue,
     queued,
 } from '../../vendor/chat/offline';
 import { ada, channel, direct, grace, message, network, opened, people, server, show, words } from '../chat';
 
 const flash = vi.spyOn(router, 'flash');
+const reload = vi.spyOn(router, 'reload');
 
 function toasted(type: 'success' | 'error', message: string, replace: Record<string, string> = {}) {
     expect(flash).toHaveBeenCalledWith('toast', { type, message, replace });
@@ -25,8 +28,8 @@ function toasted(type: 'success' | 'error', message: string, replace: Record<str
 async function keptBefore() {
     const ten = direct(10, grace, message(1, grace, 'Kept hello'));
     await keepFor(ada);
-    await keepList([ten, direct(11, grace, null)], people);
-    await keepConversation(opened(ten, [message(1, grace, 'Kept hello')]));
+    await keepList(ada, [ten, direct(11, grace, null)], people);
+    await keepConversation(ada, opened(ten, [message(1, grace, 'Kept hello')]));
 }
 
 /** The messages the page tried to send. */
@@ -131,7 +134,7 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         toasted('success', 'chat.toasts.withdrawn');
         expect(await queued()).toEqual([]);
     });
-    it('stops sending once the session has ended, and keeps what waits', async () => {
+    it('stops sending once the session has ended, keeps what waits, and leads to the sign-in', async () => {
         await keptBefore();
         const requests = server(({ method }) =>
             method === 'post' ? { status: 401, body: { message: 'Unauthenticated.' } } : undefined,
@@ -153,6 +156,7 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         expect(posts(requests)).toHaveLength(1);
         expect((await queued()).map(({ body, refusal }) => [body, refusal])).toEqual([['After the session', null]]);
         expect(screen.getByText(t('chat.offline.waiting'))).toBeTruthy();
+        expect(reload).toHaveBeenCalledTimes(1);
     });
 
     it('forgets a conversation the server no longer shows, with why its message wasn’t sent', async () => {
@@ -186,7 +190,7 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
 describe('what someone else kept in this browser', () => {
     it('neither shows nor sends what they wrote', async () => {
         await keepFor(grace);
-        await queue({
+        await queue(grace, {
             client_ref: 'web:grace-1',
             conversation: 10,
             thread_root: null,
@@ -206,12 +210,56 @@ describe('what someone else kept in this browser', () => {
         expect(posts(requests)).toEqual([]);
         expect(screen.queryByText('Secret of Grace')).toBeNull();
     });
+
+    it('discards a message someone else wrote, even among the reader’s own, and sends only theirs', async () => {
+        await keepFor(ada);
+        await queue(ada, { ...written('web:ada-1', 'From Ada'), written_at: '2026-12-15T10:01:00Z' });
+        await writtenBehindThePage({ ...written('web:grace-1', 'Secret of Grace'), member: ownerKey(grace) });
+        const requests = server(({ method, url }) =>
+            method === 'post' && url.endsWith('/messages')
+                ? { status: 201, body: message(5, ada, 'From Ada', 10) }
+                : undefined,
+        );
+        const row = direct(10, grace, null);
+
+        show('en', { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+
+        await waitFor(async () => expect(await queued()).toEqual([]));
+        expect(posts(requests).map(([config]) => (config.data as { body: string }).body)).toEqual(['From Ada']);
+        expect(screen.queryByText('Secret of Grace')).toBeNull();
+    });
 });
+
+/** A text written offline in conversation 10, without its writer. */
+function written(clientRef: string, body: string) {
+    return {
+        client_ref: clientRef,
+        conversation: 10,
+        thread_root: null,
+        body,
+        written_at: '2026-12-15T10:00:00Z',
+        refusal: null,
+    };
+}
+
+/** Puts `message` in the outbox past the chat's own checks, as another tab of an older version could have. */
+async function writtenBehindThePage(message: Queued) {
+    const stores = await new Promise<IDBDatabase>((resolve) => {
+        const opening = indexedDB.open('laravel-rust-chat');
+        opening.onsuccess = () => resolve(opening.result);
+    });
+    await new Promise((resolve) => {
+        const transaction = stores.transaction('outbox', 'readwrite');
+        transaction.objectStore('outbox').put(message);
+        transaction.oncomplete = resolve;
+    });
+    stores.close();
+}
 
 describe('what the page keeps while it is online', () => {
     it('keeps the list, follows the conversations it kept, and forgets those that are gone', async () => {
         await keptBefore();
-        await keepConversation(opened(direct(11, grace, null), [message(2, grace, 'Eleven')]));
+        await keepConversation(ada, opened(direct(11, grace, null), [message(2, grace, 'Eleven')]));
         server();
         const twelve = direct(12, grace, null);
 
@@ -265,8 +313,8 @@ describe('what the page keeps while it is online', () => {
 
     it('reads what a kept conversation missed since, and forgets one that missed more than a page', async () => {
         await keepFor(ada);
-        await keepConversation(opened(direct(10, grace, null), [message(1, grace, 'Old')]));
-        await keepConversation(opened(direct(11, grace, null), [message(2, grace, 'Older')]));
+        await keepConversation(ada, opened(direct(10, grace, null), [message(1, grace, 'Old')]));
+        await keepConversation(ada, opened(direct(11, grace, null), [message(2, grace, 'Older')]));
         const requests = server(({ url }) => {
             if (url === '/chat/conversations/10/messages?after=1') {
                 return { body: { messages: [message(5, grace, 'New')], has_more: false } };

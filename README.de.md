@@ -420,11 +420,13 @@ Schlüssel, mit dem er gesendet wird, und geht raus, sobald der Server wieder an
 online ist, und nach einer Weile erneut, solange er es nicht ist. Der Schlüssel sorgt dafür, dass er einmal ankommt,
 auch nach einer verlorenen Antwort. Dateien und Sprachnachrichten brauchen eine Verbindung. Was wartet, steht unter den
 Nachrichten und in der Liste und lässt sich zurückziehen; was der Server ablehnt, wartet mit dem Grund, bis es
-verworfen wird. Nur einer der Tabs der lesenden Person sendet zur Zeit; ist die Sitzung abgelaufen, sendet keiner, bis
-die Seite neu geöffnet wird.
+verworfen wird. Nur einer der Tabs der lesenden Person sendet zur Zeit; ist die Sitzung abgelaufen, hört das Senden auf,
+und die Seite führt zur Anmeldung.
 
 Die Seite des Chats liest, behält und sendet nichts, bevor sie das Behaltene der lesenden Person zugeordnet hat: Was ein
-anderes Mitglied, niemand Bekanntes oder sie selbst vor zu langer Zeit behalten hat, vergisst sie zuerst.
+anderes Mitglied, niemand Bekanntes oder sie selbst vor zu langer Zeit behalten hat, vergisst sie zuerst. Jedes
+Schreiben prüft den Eigentümer erneut, sodass ein nach dem Abmelden offener Tab nichts mehr behält, und jede wartende
+Nachricht nennt, wer sie geschrieben hat, und geht nur für diese Person raus.
 
 Was behalten wird, gehört einem Mitglied. Rufe `keepChatOnlyFor` aus `vendor/chat/offline` auf jeder Seite mit dem
 angemeldeten Mitglied auf, auch auf der Anmeldeseite, mit `null`, wenn niemand angemeldet ist, und

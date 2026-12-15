@@ -15,6 +15,7 @@ import {
     keptConversations,
     keptList,
     onOutboxChange,
+    ownerKey,
     queued,
     refuse,
     unqueue,
@@ -111,7 +112,7 @@ async function keepHeard(me: ChatMember, id: number, event: ChatEvent, now: numb
     const kept = await keptConversation(id);
     const after = kept && keptAfter(me, kept, event, now);
     if (after) {
-        await keepConversation(after, now, true);
+        await keepConversation(me, after, now, true);
     }
 }
 
@@ -119,7 +120,7 @@ async function keepHeard(me: ChatMember, id: number, event: ChatEvent, now: numb
  * What is kept of the conversations the page doesn't show, brought up to the newest message the list knows: one
  * request for each that missed messages, and one that missed more than a page is forgotten, to be read when opened.
  */
-async function caughtUpKept(api: ChatApi, rows: ChatRow[], open: number | null) {
+async function caughtUpKept(me: ChatMember, api: ChatApi, rows: ChatRow[], open: number | null) {
     for (const kept of await keptConversations()) {
         const id = kept.conversation.id;
         const row = rows.find((known) => known.conversation.id === id);
@@ -135,7 +136,7 @@ async function caughtUpKept(api: ChatApi, rows: ChatRow[], open: number | null) 
             await forgetConversation(id);
         } else {
             const messages = [...kept.messages.messages, ...missed.messages];
-            await keepConversation({ ...kept, messages: { ...kept.messages, messages } }, Date.now(), true);
+            await keepConversation(me, { ...kept, messages: { ...kept.messages, messages } }, Date.now(), true);
         }
     }
 }
@@ -218,8 +219,8 @@ export function useKeeping({
         const keeping = window.setTimeout(
             () =>
                 afterOwned(async () => {
-                    await keepList(state.rows, Object.values(state.people) as ChatProfiled[]);
-                    await caughtUpKept(api, state.rows, state.open?.id ?? null);
+                    await keepList(me, state.rows, Object.values(state.people) as ChatProfiled[]);
+                    await caughtUpKept(me, api, state.rows, state.open?.id ?? null);
                 }),
             KEEP_PAUSE_MS,
         );
@@ -234,7 +235,10 @@ export function useKeeping({
         const keeping = window.setTimeout(
             () =>
                 afterOwned(() =>
-                    keepConversation({ ...opened, messages: { messages: open.messages, has_more: open.hasMore } }),
+                    keepConversation(me, {
+                        ...opened,
+                        messages: { messages: open.messages, has_more: open.hasMore },
+                    }),
                 ),
             KEEP_PAUSE_MS,
         );
@@ -251,13 +255,21 @@ export function useKeeping({
 }
 
 /**
- * What waits to be sent, in the page's state, and sent in the order it was written while the server answers: at once,
- * when the connection is back, and after a while again while it isn't. What the server refuses waits with the reason
- * until it is discarded; a conversation the server no longer shows is forgotten with it. Nothing is read or sent
- * before `owned` says the outbox is the reader's: what someone else wrote in this browser is never sent in their name.
- * A session that has ended stops sending until the page is opened again.
+ * What `me` wrote that waits to be sent, in the page's state, and sent in the order it was written while the server
+ * answers: at once, when the connection is back, and after a while again while it isn't. What the server refuses waits
+ * with the reason until it is discarded; a conversation the server no longer shows is forgotten with it.
+ *
+ * Nothing is read or sent before `owned` says what is kept is `me`'s, and each message goes only for whoever wrote it:
+ * one by someone else is discarded, never sent in `me`'s name. A session that has ended stops sending and leads to the
+ * sign-in, by visiting the page again.
  */
-export function useOutbox(owned: Promise<boolean>, api: ChatApi, dispatch: Dispatch<Action>, t: Translate) {
+export function useOutbox(
+    me: ChatMember,
+    owned: Promise<boolean>,
+    api: ChatApi,
+    dispatch: Dispatch<Action>,
+    t: Translate,
+) {
     const words = useRef(t);
     useEffect(() => {
         words.current = t;
@@ -272,7 +284,7 @@ export function useOutbox(owned: Promise<boolean>, api: ChatApi, dispatch: Dispa
         function load() {
             quietly(
                 owned.then(async (usable) => {
-                    const waiting = usable ? await queued() : [];
+                    const waiting = usable ? (await queued()).filter(({ member }) => member === ownerKey(me)) : [];
                     if (!stopped) {
                         dispatch({ type: 'queued', queued: waiting });
                     }
@@ -298,6 +310,10 @@ export function useOutbox(owned: Promise<boolean>, api: ChatApi, dispatch: Dispa
                     break;
                 }
                 tried.add(message.client_ref);
+                if (message.member !== ownerKey(me)) {
+                    await unqueue(message.client_ref);
+                    continue;
+                }
                 try {
                     const shown = await api.send(message.conversation, {
                         body: message.body,
@@ -314,13 +330,15 @@ export function useOutbox(owned: Promise<boolean>, api: ChatApi, dispatch: Dispa
                         later();
                         break;
                     }
-                    // A session that ended can't send anything: it waits for the page opened after signing in again.
+                    // A session that ended can't send anything: the page, visited again, leads to the sign-in, and what
+                    // waits goes with the page opened after it.
                     if (refusal.status === 401 || refusal.status === 419) {
                         signedOut = true;
+                        router.reload();
                         break;
                     }
                     const reason = errorText(words.current, refusal);
-                    await refuse(message, reason);
+                    await refuse(me, message, reason);
                     if (refusal.status === 404) {
                         await forgetConversation(message.conversation);
                     }
@@ -379,5 +397,5 @@ export function useOutbox(owned: Promise<boolean>, api: ChatApi, dispatch: Dispa
             stopWatching();
             window.removeEventListener('online', flush);
         };
-    }, [owned, api]);
+    }, [me.kind, me.id, owned, api]);
 }

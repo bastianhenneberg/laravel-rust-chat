@@ -17,6 +17,8 @@ export const KEPT_FOR_MS = 14 * 86_400_000;
 
 /** A message written while the server couldn't be reached, sent once it can, under its key. */
 export interface Queued {
+    /** Who wrote it, as the owner of what is kept is named: it is sent for them alone. */
+    member: string;
     client_ref: string;
     conversation: number;
     thread_root: number | null;
@@ -90,8 +92,28 @@ async function exists(): Promise<boolean> {
     return (await indexedDB.databases()).some((known) => known.name === DATABASE);
 }
 
-function ownerKey(member: ChatMember): string {
+/** How what is kept names a member: its owner, and who wrote what waits. */
+export function ownerKey(member: ChatMember): string {
     return `${member.kind === 'person' ? 'p' : 'a'}:${member.id}`;
+}
+
+/**
+ * Writes into `stores` only while what is kept is `me`'s, checked in the same transaction: a tab left open after its
+ * member signed out, or after someone else took the browser over, keeps nothing more. Returns whether it wrote.
+ */
+async function writeAs(
+    me: ChatMember,
+    stores: string[],
+    write: (transaction: IDBTransaction) => void | Promise<void>,
+): Promise<boolean> {
+    const transaction = (await database()).transaction(['about', ...stores], 'readwrite');
+    const owner = (await done(transaction.objectStore('about').get('owner'))) as Owner | undefined;
+    if (owner?.member !== ownerKey(me)) {
+        return false;
+    }
+    await write(transaction);
+    await committed(transaction);
+    return true;
 }
 
 async function emptied(stores: IDBDatabase) {
@@ -160,19 +182,19 @@ export async function keptList(): Promise<{ rows: ChatRow[]; people: ChatProfile
     } | null;
 }
 
-/** Keeps the list's newest conversations, and who is named in them. */
-export async function keepList(rows: ChatRow[], people: ChatProfiled[]): Promise<void> {
+/** Keeps the list's newest conversations for `me`, and who is named in them. */
+export async function keepList(me: ChatMember, rows: ChatRow[], people: ChatProfiled[]): Promise<void> {
     const kept = rows.slice(0, KEPT_ROWS);
     const named = new Set(
         kept.flatMap((row) =>
             [row.counterpart, row.last_message?.author].flatMap((member) => (member ? [ownerKey(member)] : [])),
         ),
     );
-    const transaction = (await database()).transaction('about', 'readwrite');
-    transaction
-        .objectStore('about')
-        .put({ rows: kept, people: people.filter((person) => named.has(ownerKey(person.member))) }, 'list');
-    await committed(transaction);
+    await writeAs(me, [], (transaction) => {
+        transaction
+            .objectStore('about')
+            .put({ rows: kept, people: people.filter((person) => named.has(ownerKey(person.member))) }, 'list');
+    });
 }
 
 export async function keptConversation(id: number): Promise<ChatOpened | null> {
@@ -192,32 +214,37 @@ export async function keptConversations(): Promise<ChatOpened[]> {
 }
 
 /**
- * Keeps the conversation with its newest messages, as opened last: of the others, only the ones opened last stay.
- * `replacing` keeps it in its place among them, for a change heard while it isn't open.
+ * Keeps the conversation for `me` with its newest messages, as opened last: of the others, only the ones opened last
+ * stay. `replacing` keeps it in its place among them, for a change heard while it isn't open.
  */
-export async function keepConversation(opened: ChatOpened, now = Date.now(), replacing = false): Promise<void> {
+export async function keepConversation(
+    me: ChatMember,
+    opened: ChatOpened,
+    now = Date.now(),
+    replacing = false,
+): Promise<void> {
     const messages = opened.messages.messages.slice(-KEPT_MESSAGES);
     const trimmed: ChatOpened = {
         ...opened,
         messages: { messages, has_more: opened.messages.has_more || messages.length < opened.messages.messages.length },
     };
-    const transaction = (await database()).transaction('conversations', 'readwrite');
-    const store = transaction.objectStore('conversations');
-    const all = (await done(store.getAll())) as KeptConversation[];
-    const before = all.find((known) => known.id === opened.conversation.id);
-    if (replacing && !before) {
-        return;
-    }
-    store.put({
-        id: opened.conversation.id,
-        opened: trimmed,
-        kept_at: replacing && before ? before.kept_at : now,
-    } satisfies KeptConversation);
-    all.filter((known) => known.id !== opened.conversation.id)
-        .sort((one, other) => other.kept_at - one.kept_at)
-        .slice(KEPT_CONVERSATIONS - 1)
-        .forEach((old) => store.delete(old.id));
-    await committed(transaction);
+    await writeAs(me, ['conversations'], async (transaction) => {
+        const store = transaction.objectStore('conversations');
+        const all = (await done(store.getAll())) as KeptConversation[];
+        const before = all.find((known) => known.id === opened.conversation.id);
+        if (replacing && !before) {
+            return;
+        }
+        store.put({
+            id: opened.conversation.id,
+            opened: trimmed,
+            kept_at: replacing && before ? before.kept_at : now,
+        } satisfies KeptConversation);
+        all.filter((known) => known.id !== opened.conversation.id)
+            .sort((one, other) => other.kept_at - one.kept_at)
+            .slice(KEPT_CONVERSATIONS - 1)
+            .forEach((old) => store.delete(old.id));
+    });
 }
 
 export async function forgetConversation(id: number): Promise<void> {
@@ -252,21 +279,26 @@ export async function unsentCount(): Promise<number> {
     return done((await database()).transaction('outbox').objectStore('outbox').count());
 }
 
-async function changeOutbox(change: (store: IDBObjectStore) => void): Promise<void> {
+/** Lets `message`, written by `me`, wait to be sent; returns whether it waits, which it doesn't in another's browser. */
+export async function queue(me: ChatMember, message: Omit<Queued, 'member'>): Promise<boolean> {
+    const waits = await writeAs(me, ['outbox'], (transaction) => {
+        transaction.objectStore('outbox').put({ ...message, member: ownerKey(me) } satisfies Queued);
+    });
+    notifyOutbox();
+    return waits;
+}
+
+export async function unqueue(clientRef: string): Promise<void> {
     const transaction = (await database()).transaction('outbox', 'readwrite');
-    change(transaction.objectStore('outbox'));
+    transaction.objectStore('outbox').delete(clientRef);
     await committed(transaction);
     notifyOutbox();
 }
 
-export function queue(message: Queued): Promise<void> {
-    return changeOutbox((store) => store.put(message));
-}
-
-export function unqueue(clientRef: string): Promise<void> {
-    return changeOutbox((store) => store.delete(clientRef));
-}
-
-export function refuse(message: Queued, refusal: string): Promise<void> {
-    return changeOutbox((store) => store.put({ ...message, refusal }));
+/** Lets `message` wait with why the server refused it, for `me`, who wrote it. */
+export async function refuse(me: ChatMember, message: Queued, refusal: string): Promise<void> {
+    await writeAs(me, ['outbox'], (transaction) => {
+        transaction.objectStore('outbox').put({ ...message, refusal } satisfies Queued);
+    });
+    notifyOutbox();
 }

@@ -43,7 +43,7 @@ export function Composer({
 }) {
     const { t } = useTranslation();
     const api = useApi();
-    const { dispatch, abilities } = useChat();
+    const { state, dispatch, abilities } = useChat();
     const refused = useRefusalToast();
     const [text, setText] = useState(draft ?? '');
     const [files, setFiles] = useState<File[]>([]);
@@ -160,9 +160,12 @@ export function Composer({
         }
     }
 
-    /** Keeps a text written without a connection, to be sent under its key once there is one. */
+    /**
+     * Keeps a text written without a connection, to be sent under its key once there is one. In a tab whose reader no
+     * longer owns what the browser keeps, it stays in the field.
+     */
     async function waitForConnection(writing: Unsent) {
-        await queue({
+        const waits = await queue(state.me, {
             client_ref: writing.ref,
             conversation,
             thread_root: threadRoot,
@@ -170,6 +173,9 @@ export function Composer({
             written_at: new Date().toISOString(),
             refusal: null,
         });
+        if (!waits) {
+            return;
+        }
         unsent.current = null;
         setError(null);
         sentWritten(writing);

@@ -15,6 +15,7 @@ import {
     keptConversations,
     keptList,
     onOutboxChange,
+    ownerKey,
     queue,
     queued,
     refuse,
@@ -23,7 +24,7 @@ import {
 } from '../vendor/chat/offline';
 import { ada, alan, direct, grace, message, opened, people } from './chat';
 
-function waiting(ref: string, writtenAt: string): Queued {
+function waiting(ref: string, writtenAt: string): Omit<Queued, 'member'> {
     return {
         client_ref: ref,
         conversation: 10,
@@ -36,9 +37,9 @@ function waiting(ref: string, writtenAt: string): Queued {
 
 async function keptSomething() {
     await keepFor(ada);
-    await keepList([direct(10, grace, message(1, grace, 'Hello'))], people);
-    await keepConversation(opened(direct(10, grace, null), [message(1, grace, 'Hello')]));
-    await queue(waiting('web:1', '2026-12-15T10:00:00Z'));
+    await keepList(ada, [direct(10, grace, message(1, grace, 'Hello'))], people);
+    await keepConversation(ada, opened(direct(10, grace, null), [message(1, grace, 'Hello')]));
+    await queue(ada, waiting('web:1', '2026-12-15T10:00:00Z'));
 }
 
 describe('what the chat keeps in the browser', () => {
@@ -47,7 +48,7 @@ describe('what the chat keeps in the browser', () => {
         const rows = Array.from({ length: KEPT_ROWS + 5 }, (_, index) => direct(100 + index, grace, null));
         rows[0] = direct(100, alan, message(1, alan, 'Hi'));
 
-        await keepList(rows, people);
+        await keepList(ada, rows, people);
 
         const kept = await keptList();
         expect(kept?.rows).toHaveLength(KEPT_ROWS);
@@ -60,7 +61,7 @@ describe('what the chat keeps in the browser', () => {
         const many = Array.from({ length: KEPT_MESSAGES + 10 }, (_, index) => message(index + 1, grace, `${index}`));
 
         for (let id = 1; id <= KEPT_CONVERSATIONS + 2; id += 1) {
-            await keepConversation(opened(direct(id, grace, null), many), id);
+            await keepConversation(ada, opened(direct(id, grace, null), many), id);
         }
 
         const kept = await keptConversations();
@@ -76,11 +77,11 @@ describe('what the chat keeps in the browser', () => {
 
     it('changes a conversation in its place, and doesn’t keep one it didn’t keep for a change', async () => {
         await keepFor(ada);
-        await keepConversation(opened(direct(1, grace, null), []), 1);
-        await keepConversation(opened(direct(2, grace, null), []), 2);
+        await keepConversation(ada, opened(direct(1, grace, null), []), 1);
+        await keepConversation(ada, opened(direct(2, grace, null), []), 2);
 
-        await keepConversation(opened(direct(1, grace, null), [message(5, grace, 'Later')]), 3, true);
-        await keepConversation(opened(direct(3, grace, null), []), 4, true);
+        await keepConversation(ada, opened(direct(1, grace, null), [message(5, grace, 'Later')]), 3, true);
+        await keepConversation(ada, opened(direct(3, grace, null), []), 4, true);
 
         expect((await keptConversation(1))?.messages.messages.map((kept) => kept.id)).toEqual([5]);
         expect(await keptConversation(3)).toBeNull();
@@ -101,10 +102,37 @@ describe('what the chat keeps in the browser', () => {
         expect(await keptConversation(10)).toBeNull();
     });
 
-    it('forgets what a tab kept without an owner, after its member signed out in another', async () => {
+    it('keeps nothing more for a tab left open after its member signed out in another', async () => {
+        const forGrace = opened(direct(10, ada, null), [message(1, ada, 'For Grace only')]);
         await keepFor(grace);
         await forgetChatInThisBrowser();
-        await keepConversation(opened(direct(10, ada, null), [message(1, ada, 'For Grace only')]), Date.now());
+
+        await keepConversation(grace, forGrace);
+        await keepList(grace, [direct(10, ada, null)], people);
+        expect(await queue(grace, waiting('web:1', '2026-12-15T10:00:00Z'))).toBe(false);
+
+        expect(await keptConversations()).toEqual([]);
+        expect(await keptList()).toBeNull();
+        expect(await queued()).toEqual([]);
+
+        // ...nor for one whose member was replaced by another meanwhile.
+        await keepFor(ada);
+        await keepConversation(grace, forGrace);
+        expect(await keptConversations()).toEqual([]);
+    });
+
+    it('forgets what was kept without an owner before keeping it for anyone', async () => {
+        await keptConversations();
+        const stores = await new Promise<IDBDatabase>((resolve) => {
+            const opening = indexedDB.open('laravel-rust-chat');
+            opening.onsuccess = () => resolve(opening.result);
+        });
+        await new Promise((resolve) => {
+            const transaction = stores.transaction('conversations', 'readwrite');
+            transaction.objectStore('conversations').put({ id: 10, opened: {}, kept_at: Date.now() });
+            transaction.oncomplete = resolve;
+        });
+        stores.close();
 
         await keepFor(ada);
 
@@ -148,16 +176,16 @@ describe('what waits to be sent', () => {
         let changes = 0;
         const stop = onOutboxChange(() => (changes += 1));
 
-        await queue(waiting('web:2', '2026-12-15T10:05:00Z'));
-        await queue(waiting('web:1', '2026-12-15T10:00:00Z'));
-        await refuse(waiting('web:2', '2026-12-15T10:05:00Z'), 'Archived');
+        await queue(ada, waiting('web:2', '2026-12-15T10:05:00Z'));
+        await queue(ada, waiting('web:1', '2026-12-15T10:00:00Z'));
+        await refuse(ada, { ...waiting('web:2', '2026-12-15T10:05:00Z'), member: ownerKey(ada) }, 'Archived');
         await unqueue('web:1');
         stop();
-        await queue(waiting('web:3', '2026-12-15T10:10:00Z'));
+        await queue(ada, waiting('web:3', '2026-12-15T10:10:00Z'));
 
         expect(await queued()).toEqual([
-            { ...waiting('web:2', '2026-12-15T10:05:00Z'), refusal: 'Archived' },
-            waiting('web:3', '2026-12-15T10:10:00Z'),
+            { ...waiting('web:2', '2026-12-15T10:05:00Z'), member: ownerKey(ada), refusal: 'Archived' },
+            { ...waiting('web:3', '2026-12-15T10:10:00Z'), member: ownerKey(ada) },
         ]);
         expect(changes).toBe(4);
     });
