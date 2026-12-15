@@ -17,10 +17,47 @@ import { useChat } from './state';
 
 /** What the side panel shows. */
 export type Panel =
-    | { kind: 'thread'; root: ChatShownMessage }
+    | { kind: 'thread'; root: number }
     | { kind: 'pins' }
     | { kind: 'bookmarks' }
     | { kind: 'search'; q: string };
+
+/** The panel the address names: `?thread=12`, `?panel=pins`, `?panel=bookmarks` or `?panel=search&q=…`. */
+export function panelOf(url: string): Panel | null {
+    const query = new URL(url, 'http://localhost').searchParams;
+    const root = Number(query.get('thread'));
+    if (Number.isSafeInteger(root) && root > 0) {
+        return { kind: 'thread', root };
+    }
+    const q = query.get('q')?.trim() ?? '';
+    switch (query.get('panel')) {
+        case 'pins':
+            return { kind: 'pins' };
+        case 'bookmarks':
+            return { kind: 'bookmarks' };
+        case 'search':
+            return q === '' ? null : { kind: 'search', q };
+        default:
+            return null;
+    }
+}
+
+/** `url` with the address of `panel`, or without a panel's. */
+export function panelUrl(url: string, panel: Panel | null): string {
+    const address = new URL(url, 'http://localhost');
+    for (const name of ['thread', 'panel', 'q']) {
+        address.searchParams.delete(name);
+    }
+    if (panel?.kind === 'thread') {
+        address.searchParams.set('thread', String(panel.root));
+    } else if (panel) {
+        address.searchParams.set('panel', panel.kind);
+        if (panel.kind === 'search') {
+            address.searchParams.set('q', panel.q);
+        }
+    }
+    return `${address.pathname}${address.search}${address.hash}`;
+}
 
 type Listing = 'pins' | 'bookmarks' | 'search';
 
@@ -122,30 +159,35 @@ function Found({
     );
 }
 
-function Thread({ root }: { root: ChatShownMessage }) {
+function Thread({ rootId }: { rootId: number }) {
     const { t } = useTranslation();
     const api = useApi();
     const { state, dispatch } = useChat();
     const refused = useRefusalToast();
+    const [loading, setLoading] = useState(false);
 
     useEffect(() => {
         let shown = true;
-        api.thread(root.id)
+        api.thread(rootId)
             .then((thread) => shown && dispatch({ type: 'thread', thread }))
             .catch(refused);
         return () => {
             shown = false;
             dispatch({ type: 'thread', thread: null });
         };
-    }, [root.id]);
+    }, [rootId]);
 
-    const thread = state.thread?.root.id === root.id ? state.thread : null;
-    const [loading, setLoading] = useState(false);
+    const thread = state.thread?.root.id === rootId ? state.thread : null;
+    // Opened from its address, the root shows once the thread is read; opened from a message on the page, at once.
+    const root = thread?.root ?? state.open?.messages.find((message) => message.id === rootId);
+    if (!root) {
+        return null;
+    }
 
     function earlier(before: number) {
         setLoading(true);
-        api.thread(root.id, before)
-            .then(({ replies }) => dispatch({ type: 'earlier replies', root: root.id, replies }))
+        api.thread(rootId, before)
+            .then(({ replies }) => dispatch({ type: 'earlier replies', root: rootId, replies }))
             .catch(refused)
             .finally(() => setLoading(false));
     }
@@ -153,7 +195,7 @@ function Thread({ root }: { root: ChatShownMessage }) {
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             <ol className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={t('chat.thread.label')}>
-                <MessageItem message={thread?.root ?? root} inThread />
+                <MessageItem message={root} inThread />
                 {thread?.replies.has_more && thread.replies.messages[0] && (
                     <li className="flex justify-center p-2">
                         <Button
@@ -244,7 +286,7 @@ export function SidePanel({ panel, onClose }: { panel: Panel | null; onClose: ()
     switch (panel?.kind) {
         case 'thread':
             title = t('chat.thread.title');
-            body = <Thread root={panel.root} />;
+            body = <Thread rootId={panel.root} />;
             break;
         case 'pins':
             title = t('chat.panels.pins');

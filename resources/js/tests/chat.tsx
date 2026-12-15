@@ -1,4 +1,4 @@
-import { http, usePage } from '@inertiajs/react';
+import { http, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import { act, render } from '@testing-library/react';
 import { vi } from 'vite-plus/test';
@@ -107,11 +107,13 @@ type Request = { method: string; url: string; data?: unknown };
 
 /**
  * Answers the chat's requests with `answer`, which gets each request and returns its status and JSON body; a request
- * it returns nothing for is answered with `204`. The calls are kept for the test to look at.
+ * it returns nothing for is answered with `204`, and the pins of a conversation with none. The calls are kept for the
+ * test to look at.
  */
 export function server(answer: (request: Request) => Answer | undefined = () => undefined) {
     const request = vi.fn(async (config: Request) => {
-        const { status = 200, body = null } = answer(config) ?? { status: 204 };
+        const { status = 200, body = null } =
+            answer(config) ?? (config.url.endsWith('/pins') ? { body: [] } : { status: 204 });
         const data = body === null ? '' : JSON.stringify(body);
         if (status >= 400) {
             throw Object.assign(new Error(`HTTP ${status}`), { response: { status, data, headers: {} } });
@@ -140,13 +142,16 @@ export function channel() {
 
 export type Props = PageProps<'vendor/chat/Index'>;
 
-/** The chat's page in `locale`, with the props an application hands it. */
-export function show(locale: string, props: Partial<Props> = {}) {
-    vi.mocked(usePage).mockReturnValue({
-        url: '/chat',
-        props: { locale, errors: {} },
-    } as unknown as ReturnType<typeof usePage>);
-    const all: Props = {
+/**
+ * The chat's page in `locale` at `url`, with the props an application hands it. A visit on the client, such as opening
+ * a panel at its address, changes the address the page reads and keeps its props.
+ */
+export function show(locale: string, props: Partial<Props> = {}, url = '/chat') {
+    let address = url;
+    vi.mocked(usePage).mockImplementation(
+        () => ({ url: address, props: { locale, errors: {} } }) as unknown as ReturnType<typeof usePage>,
+    );
+    let all: Props = {
         me: { member: ada, abilities: [] },
         conversations: [],
         people,
@@ -156,5 +161,18 @@ export function show(locale: string, props: Partial<Props> = {}) {
         ...props,
     };
     const page = render(<Index {...all} />);
-    return { ...page, visit: (more: Partial<Props>) => page.rerender(<Index {...all} {...more} />) };
+    const goTo = ({ url: next }: { url?: string }) => {
+        address = next ?? address;
+        page.rerender(<Index {...all} />);
+    };
+    vi.spyOn(router, 'push').mockImplementation(goTo);
+    vi.spyOn(router, 'replace').mockImplementation(goTo);
+    return {
+        ...page,
+        address: () => address,
+        visit: (more: Partial<Props>) => {
+            all = { ...all, ...more };
+            page.rerender(<Index {...all} />);
+        },
+    };
 }

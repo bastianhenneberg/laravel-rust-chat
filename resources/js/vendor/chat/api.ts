@@ -1,7 +1,14 @@
 import { http, router } from '@inertiajs/react';
 import { createContext, useContext } from 'react';
 
-import { type ChatMember, type ChatProfiled, type ChatShownMessage, type ChatShownMessages } from '@/wayfinder/pages';
+import {
+    type ChatMember,
+    type ChatOpened,
+    type ChatProfiled,
+    type ChatShownMessage,
+    type ChatShownMessages,
+    type ChatStatused,
+} from '@/wayfinder/pages';
 
 import { type ChatFound, type ChatShownThread } from './answers';
 import { type ToastKey } from './toasts';
@@ -87,7 +94,7 @@ export function chatApi(base: string) {
         bookmarks: () => request<ChatFound>('get', `${base}/bookmarks`),
         search: (q: string) => request<ChatFound>('get', `${base}/search?q=${encodeURIComponent(q)}`),
         people: (q: string) => request<ChatProfiled[]>('get', `${base}/people?q=${encodeURIComponent(q)}`),
-        shown: (id: number) => request<{ profiles: ChatProfiled[] }>('get', conversation(id)),
+        shown: (id: number) => request<Omit<ChatOpened, 'messages'>>('get', conversation(id)),
         draft: (id: number, draft: string | null) => request<null>('put', `${conversation(id)}/draft`, { draft }),
         read: (id: number, upTo: number) => request<unknown>('put', `${conversation(id)}/read`, { up_to: upTo }),
         typing: (id: number) => request<null>('post', `${conversation(id)}/typing`),
@@ -96,7 +103,9 @@ export function chatApi(base: string) {
         group: (title: string | null, members: ChatMember[]) =>
             request<{ id: number }>('post', `${base}/groups`, { title, members: members.map(memberKey) }),
         status: (input: { availability: string; note: string | null; until: string | null } | null) =>
-            input ? request<unknown>('put', `${base}/status`, input) : request<null>('delete', `${base}/status`),
+            input
+                ? request<Omit<ChatStatused, 'member'>>('put', `${base}/status`, input)
+                : request<null>('delete', `${base}/status`),
     };
 }
 

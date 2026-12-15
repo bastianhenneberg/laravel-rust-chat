@@ -1,27 +1,29 @@
-import { router } from '@inertiajs/react';
-import { useEffect, useMemo, useReducer, useState } from 'react';
+import { router, usePage } from '@inertiajs/react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
-import { type PageProps } from '@/wayfinder/pages';
+import { type ChatShownMessage, type PageProps } from '@/wayfinder/pages';
 
 import { Api, chatApi, memberKey, sameMember } from '../../../vendor/chat/api';
 import { PageHeader } from '../../../vendor/chat/frame';
 import { History } from '../../../vendor/chat/history';
 import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
 import { ConversationList } from '../../../vendor/chat/list';
-import { type Panel, SidePanel } from '../../../vendor/chat/panels';
+import { type Panel, panelOf, panelUrl, SidePanel } from '../../../vendor/chat/panels';
 import { useChatEvents, useOnline, useReconnected } from '../../../vendor/chat/realtime';
 import { StartConversation } from '../../../vendor/chat/start';
 import {
     type ChatEvent,
+    type ChatState,
     byKey,
     completed,
     isAbridged,
     nextStatusEnd,
     opening,
     reduce,
+    shown,
     Store,
 } from '../../../vendor/chat/state';
 import { StatusSetting } from '../../../vendor/chat/status';
@@ -29,25 +31,81 @@ import { StatusSetting } from '../../../vendor/chat/status';
 /** The longest a page waits at once for a status to end; a timer of the browser runs out after about 24 days. */
 const A_DAY_MS = 86_400_000;
 
+// Back and Forward mount the page again, from the props its history kept, which are older than what the page heard
+// since. Once a panel's address is left or opened that way, the page starts again from what it held.
+let held: { base: string; opened: number | null; state: ChatState } | null = null;
+let fromHistory = false;
+if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', () => (fromHistory = true));
+}
+
 export default function Index({ me, conversations, people, statuses, opened, base }: PageProps<'vendor/chat/Index'>) {
     const { t } = useTranslation();
     const api = useMemo(() => chatApi(base), [base]);
     const refused = useRefusalToast();
-    const [state, dispatch] = useReducer(reduce, null, () => ({
-        me: me.member,
-        rows: conversations,
-        people: byKey(people),
-        statuses: byKey(statuses),
-        open: opening(opened),
-        thread: null,
-    }));
-    const [panel, setPanel] = useState<Panel | null>(null);
+    const [state, dispatch] = useReducer(reduce, null, (): ChatState => {
+        const kept =
+            fromHistory && held?.base === base && held.opened === (opened?.conversation.id ?? null) ? held.state : null;
+        fromHistory = false;
+        return (
+            kept ?? {
+                me: me.member,
+                rows: conversations,
+                people: byKey([...people, ...(opened?.profiles ?? [])]),
+                statuses: byKey(statuses),
+                open: opening(opened),
+                thread: null,
+            }
+        );
+    });
+    const mounted = useRef({ conversations, people, statuses, opened });
+    const { url } = usePage();
+    const panel = useMemo(() => panelOf(url), [url]);
+    const pushed = useRef(false);
+    const archived = useRef(new Set<number>());
+
+    useEffect(() => {
+        held = { base, opened: state.open?.id ?? null, state };
+    }, [state]);
+
+    /** Opens `next` at its own address, so Back closes it; a panel open already gives way to it. */
+    function showPanel(next: Panel) {
+        const visit = { url: panelUrl(url, next), preserveState: true, preserveScroll: true };
+        if (panel === null) {
+            pushed.current = true;
+            router.push(visit);
+        } else {
+            router.replace(visit);
+        }
+    }
+
+    function closePanel() {
+        if (pushed.current) {
+            pushed.current = false;
+            window.history.back();
+        } else {
+            router.replace({ url: panelUrl(url, null), preserveState: true, preserveScroll: true });
+        }
+    }
     const [q, setQ] = useState('');
     const online = useOnline();
 
-    useEffect(() => dispatch({ type: 'rows', rows: conversations }), [conversations]);
-    useEffect(() => dispatch({ type: 'profiles', profiles: people }), [people]);
-    useEffect(() => dispatch({ type: 'statuses', statuses }), [statuses]);
+    // The props the page mounted with are its state already; these take only what a visit or a reload brings later.
+    useEffect(() => {
+        if (conversations !== mounted.current.conversations) {
+            dispatch({ type: 'rows', rows: conversations });
+        }
+    }, [conversations]);
+    useEffect(() => {
+        if (people !== mounted.current.people) {
+            dispatch({ type: 'profiles', profiles: people });
+        }
+    }, [people]);
+    useEffect(() => {
+        if (statuses !== mounted.current.statuses) {
+            dispatch({ type: 'statuses', statuses });
+        }
+    }, [statuses]);
     useEffect(() => {
         const end = nextStatusEnd(state.statuses);
         if (end === null) {
@@ -60,11 +118,13 @@ export default function Index({ me, conversations, people, statuses, opened, bas
         return () => window.clearTimeout(ending);
     }, [state.statuses]);
     useEffect(() => {
+        if (opened === mounted.current.opened) {
+            return;
+        }
         dispatch({ type: 'opened', opened });
         if (opened) {
             dispatch({ type: 'profiles', profiles: opened.profiles });
         }
-        setPanel((shown) => (shown?.kind === 'thread' || shown?.kind === 'pins' ? null : shown));
     }, [opened]);
 
     function heard(event: ChatEvent) {
@@ -83,7 +143,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
             case 'MessageSent': {
                 const { conversation_id, message } = event.payload;
                 if (!state.rows.some((row) => row.conversation.id === conversation_id)) {
-                    router.reload({ only: ['conversations', 'people', 'statuses'] });
+                    list(conversation_id, shown(message, event.payload.document));
                 } else if (message.author && !state.people[memberKey(message.author)]) {
                     api.shown(conversation_id)
                         .then(({ profiles }) => dispatch({ type: 'profiles', profiles }))
@@ -105,8 +165,55 @@ export default function Index({ me, conversations, people, statuses, opened, bas
         }
     }
 
+    /**
+     * Puts a conversation the list doesn't show yet at its top, with `message` as its newest: one request for the
+     * conversation, and none for one in the archive, which stays there.
+     */
+    function list(id: number, message: ChatShownMessage) {
+        if (archived.current.has(id)) {
+            return;
+        }
+        api.shown(id)
+            .then(({ conversation, membership, members, profiles }) => {
+                if (membership.archived_at !== null) {
+                    archived.current.add(id);
+                    return;
+                }
+                dispatch({ type: 'profiles', profiles });
+                const counterpart =
+                    conversation.kind === 'direct'
+                        ? (members.find((member) => !sameMember(member, me.member)) ?? null)
+                        : null;
+                dispatch({ type: 'listed', row: { conversation, membership, last_message: message, counterpart } });
+            })
+            .catch(refused);
+    }
+
     useChatEvents(me.member, heard);
-    useReconnected(() => router.reload({ only: ['conversations', 'people', 'statuses', 'opened'] }));
+    useReconnected(() => {
+        router.reload({ only: ['conversations', 'people', 'statuses'] });
+        caughtUp().catch(refused);
+    });
+
+    /**
+     * What the open conversation and thread missed while the connection was lost, read after the newest message they
+     * show, so the thread and the older messages read stay open.
+     */
+    async function caughtUp() {
+        const { open, thread } = state;
+        let after = open?.messages.at(-1)?.id ?? 0;
+        let more = open !== null;
+        while (open && more) {
+            const page = await api.after(open.id, after);
+            page.messages.forEach((message) => dispatch({ type: 'sent', message }));
+            after = page.messages.at(-1)?.id ?? after;
+            more = page.has_more && page.messages.length > 0;
+        }
+        if (thread) {
+            const missed = await api.thread(thread.root.id);
+            missed.replies.messages.forEach((message) => dispatch({ type: 'sent', message }));
+        }
+    }
 
     const store = useMemo(() => ({ state, dispatch, abilities: me.abilities }), [state, me.abilities]);
 
@@ -125,7 +232,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                                     onSubmit={(event) => {
                                         event.preventDefault();
                                         if (q.trim() !== '') {
-                                            setPanel({ kind: 'search', q: q.trim() });
+                                            showPanel({ kind: 'search', q: q.trim() });
                                         }
                                     }}
                                 >
@@ -140,7 +247,11 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                                         {t('chat.search.submit')}
                                     </Button>
                                 </form>
-                                <Button type="button" variant="outline" onClick={() => setPanel({ kind: 'bookmarks' })}>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => showPanel({ kind: 'bookmarks' })}
+                                >
                                     {t('chat.panels.bookmarks')}
                                 </Button>
                                 <StatusSetting status={state.statuses[memberKey(me.member)]} />
@@ -149,7 +260,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                         }
                     />
                     <div
-                        className={`grid min-h-[28rem] overflow-hidden rounded-lg border md:h-[calc(100dvh-14rem)] md:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)] ${state.open ? 'h-[calc(100dvh-11rem)]' : ''}`}
+                        className={`grid min-h-[28rem] grid-cols-[minmax(0,1fr)] overflow-hidden rounded-lg border md:h-[calc(100dvh-14rem)] md:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)] ${state.open ? 'h-[calc(100dvh-11rem)]' : ''}`}
                     >
                         <div className={`min-h-0 flex-col border-r ${state.open ? 'hidden md:flex' : 'flex'}`}>
                             <ConversationList
@@ -166,7 +277,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                                     key={opened.conversation.id}
                                     opened={opened}
                                     online={online}
-                                    onPanel={setPanel}
+                                    onPanel={showPanel}
                                 />
                             ) : (
                                 <Empty>
@@ -179,7 +290,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                         </div>
                     </div>
                 </div>
-                <SidePanel panel={panel} onClose={() => setPanel(null)} />
+                <SidePanel panel={panel} onClose={closePanel} />
             </Store.Provider>
         </Api.Provider>
     );

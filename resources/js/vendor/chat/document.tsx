@@ -97,3 +97,44 @@ function Inline({ inline, nameOf }: { inline: ChatInline; nameOf: (member: ChatM
             return <br />;
     }
 }
+
+/** A message's text in one line, as a list shows it: members by name, without the marks it was written with. */
+export function plainText(document: ChatDocument, nameOf: (member: ChatMember) => string, everyone: string): string {
+    const ofInlines = (list: ChatInline[]): string =>
+        list
+            .map((inline) => {
+                switch (inline.type) {
+                    case 'text':
+                    case 'code':
+                        return inline.text;
+                    case 'emphasis':
+                    case 'strong':
+                    case 'strikethrough':
+                    case 'link':
+                        return ofInlines(inline.content);
+                    case 'mention':
+                        return `@${nameOf(inline.member)}`;
+                    case 'everyone':
+                        return `@${everyone}`;
+                    case 'line_break':
+                        return ' ';
+                }
+            })
+            .join('');
+    const ofBlocks = (list: ChatBlock[]): string[] =>
+        list.flatMap((block) => {
+            switch (block.type) {
+                case 'paragraph':
+                    return [ofInlines(block.content)];
+                case 'quote':
+                    return ofBlocks(block.blocks);
+                case 'code':
+                    return [block.text];
+                case 'list':
+                    return block.items.flatMap(ofBlocks);
+                case 'rule':
+                    return [];
+            }
+        });
+    return ofBlocks(document.blocks).join(' ').replace(/\s+/g, ' ').trim();
+}

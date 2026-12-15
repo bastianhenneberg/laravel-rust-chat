@@ -10,9 +10,11 @@ use serde::Serialize;
 
 use super::Profiled;
 use super::conversations::{Shown, shown};
-use super::shown::{ShownMessages, profiled};
+use super::shown::{ShownMessage, ShownMessages, profiled};
 use crate::member::MemberKind;
-use crate::{ChatAbility, ChatUser, ConversationId, ConversationKind, Listed, Member, Shelf, Status};
+use crate::{
+    ChatAbility, ChatUser, Conversation, ConversationId, ConversationKind, Listed, Member, Membership, Shelf, Status,
+};
 
 /// `GET /`: the user's conversations, none of them opened.
 pub(crate) async fn index<U: ChatUser>(user: Authenticated<U>) -> laravel::Result<Page> {
@@ -75,7 +77,9 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
             .into_iter()
             .map(|listed| Row {
                 counterpart: counterparts.get(&listed.conversation.id).copied(),
-                listed,
+                conversation: listed.conversation,
+                membership: listed.membership,
+                last_message: listed.last_message.map(ShownMessage::from),
             })
             .collect(),
         people: profiled(&people).await?,
@@ -161,13 +165,18 @@ struct Me {
     abilities: Vec<ChatAbility>,
 }
 
-/// A conversation in the list, with the other member of a direct one, after whom it is named.
+/// A conversation in the list, with the other member of a direct one, after whom it is named, and its newest message
+/// as a tree, so the list shows its text without the marks it was written with.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(rename = "ChatRow")]
 struct Row {
-    #[serde(flatten)]
-    #[ts(flatten)]
-    listed: Listed,
+    /// The conversation.
+    conversation: Conversation,
+    /// The member's place in it, with their unread counts.
+    membership: Membership,
+    /// Its newest message, without reactions or files.
+    last_message: Option<ShownMessage>,
+    /// The other member of a direct conversation.
     counterpart: Option<Member>,
 }
 

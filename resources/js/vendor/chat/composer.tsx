@@ -9,6 +9,7 @@ import { ChatRefusal, toast, useApi } from './api';
 import { errorText, useRefusalToast, useTranslation } from './i18n';
 import { useChat } from './state';
 import { MicrophoneIcon, PaperclipIcon } from './icons';
+import type { Recording } from './voice';
 
 // The recorder loads only when someone records: most messages are typed.
 const VoiceRecorder = lazy(() => import('./voice'));
@@ -54,6 +55,7 @@ export function Composer({
     const unsent = useRef<Unsent | null>(null);
     const keeping = useRef<Promise<unknown>>(Promise.resolve());
     const lastTyping = useRef(0);
+    const typingRefused = useRef(false);
     const keepsDraft = threadRoot === null;
     const fileInput = useRef<HTMLInputElement>(null);
 
@@ -97,7 +99,15 @@ export function Composer({
         const now = Date.now();
         if (value !== '' && now - lastTyping.current > TYPING_EVERY_MS) {
             lastTyping.current = now;
-            api.typing(conversation).catch(() => undefined);
+            api.typing(conversation)
+                .then(() => (typingRefused.current = false))
+                .catch((refusal: unknown) => {
+                    // Typing is told every few seconds: one toast says it fails, not one each time.
+                    if (!typingRefused.current) {
+                        typingRefused.current = true;
+                        refused(refusal);
+                    }
+                });
         }
     }
 
@@ -110,17 +120,19 @@ export function Composer({
             const message = await api.send(conversation, data);
             inFlight.current = false;
             onSent(message);
-            setError(null);
             if (written !== null) {
+                setError(null);
                 unsent.current = null;
                 sentWritten(written);
             }
-            return true;
+            return null;
         } catch (refusal) {
             const reason = errorText(t, refusal instanceof ChatRefusal ? refusal : new ChatRefusal(0, {}, ''));
-            setError(reason);
+            if (written !== null) {
+                setError(reason);
+            }
             toast('error', 'chat.toasts.refused', { reason });
-            return false;
+            return reason;
         } finally {
             inFlight.current = false;
             setSending(false);
@@ -169,19 +181,21 @@ export function Composer({
         void send(data, writing);
     }
 
-    async function sendVoice(recording: Blob, type: string, durationMs: number) {
+    async function sendVoice({ sound, type, durationMs, ref }: Recording) {
         const data = new FormData();
         const extension = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-        data.append('files[]', new File([recording], `voice.${extension}`, { type }));
+        data.append('files[]', new File([sound], `voice.${extension}`, { type }));
         data.append('voice', '1');
         data.append('duration_ms', String(durationMs));
         if (threadRoot !== null) {
             data.append('thread_root', String(threadRoot));
         }
-        data.append('client_ref', `web:${crypto.randomUUID()}`);
-        if (await send(data, null)) {
+        data.append('client_ref', ref);
+        const refusal = await send(data, null);
+        if (refusal === null) {
             setRecording(false);
         }
+        return refusal;
     }
 
     const id = `chat-composer-${conversation}-${threadRoot ?? 'main'}`;
@@ -189,7 +203,7 @@ export function Composer({
 
     return (
         <form
-            className="grid gap-2 border-t p-3"
+            className="@container grid gap-2 border-t p-3"
             onSubmit={(event) => {
                 event.preventDefault();
                 submit();
@@ -246,7 +260,7 @@ export function Composer({
                 </Suspense>
             ) : (
                 <div className="flex items-center justify-end gap-2">
-                    <p id={`${id}-hint`} className="mr-auto hidden text-xs text-muted-foreground sm:block">
+                    <p id={`${id}-hint`} className="mr-auto hidden text-xs text-muted-foreground @md:block">
                         {t('chat.composer.hint')}
                     </p>
                     <input
@@ -258,12 +272,12 @@ export function Composer({
                     />
                     <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
                         <PaperclipIcon />
-                        <span className="sr-only lg:not-sr-only">{t('chat.composer.attach')}</span>
+                        <span className="sr-only @2xl:not-sr-only">{t('chat.composer.attach')}</span>
                     </Button>
                     {mayRecord && (
                         <Button type="button" variant="outline" onClick={() => setRecording(true)}>
                             <MicrophoneIcon />
-                            <span className="sr-only lg:not-sr-only">{t('chat.voice.record')}</span>
+                            <span className="sr-only @2xl:not-sr-only">{t('chat.voice.record')}</span>
                         </Button>
                     )}
                     <Button type="submit" disabled={sending}>

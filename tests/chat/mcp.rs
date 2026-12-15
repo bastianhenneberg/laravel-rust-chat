@@ -897,3 +897,23 @@ async fn a_streamed_part_takes_a_fixed_number_of_statements(app: Application) ->
     assert_eq!(chat.len(), 2 + 3 + 8 + 2 * usize::from(on_sqlite), "{chat:#?}");
     Ok(())
 }
+
+#[laravel::test(app = create_app)]
+async fn a_note_of_only_spaces_is_no_note(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let token = token(&ada).await?;
+
+    let result = call(
+        &app,
+        &token,
+        "chat_status_set",
+        json!({ "availability": "away", "note": "   " }),
+    )
+    .await;
+
+    assert_eq!(result["isError"], json!(false), "{result}");
+    let note: Option<Option<String>> = db::table("chat_statuses").value("note").await.map(Some)?;
+    assert_eq!(note, Some(None));
+    Ok(())
+}

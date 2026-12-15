@@ -12,13 +12,18 @@ All notable changes to this crate are documented here. The format follows
   with Inertia, and `laravel chat:ui` writes it into the application, with `assert_ui_current` for its tests. The page
   hears new messages and every change on the reader's own channel and who is online on `chat.presence`, through
   `@laravel/echo-react` and `pusher-js` in the application. Changes answer with a toast, except sending, reactions,
-  reading and drafts, whose result shows in the history; errors always do.
+  reading and drafts, whose result shows in the history; errors always do. The side panel has an address of its own
+  (`?thread=12`, `?panel=pins`, `?panel=bookmarks`, `?panel=search&q=…`), which Back closes; the list shows the newest
+  message's text without its marks and members by name (`ChatRow.last_message` comes with its `document`); a
+  reconnected page catches up after the newest message it shows and keeps the thread open; a voice message that wasn't
+  sent stays, with the reason, to be sent again under the same key.
 - A member's status, `PUT` and `DELETE /status`, `chat_status_set` and `chat_status_clear`: available, busy, away or
   do not disturb, with a note of one line and an end, seen only by the member and who shares a conversation with
   them, and heard as `StatusChanged`.
 - `MessageSent`, `MessageEdited` and `MessageAppended` carry the text's `document`, as the routes show it, so a page
-  draws a message it hears without parsing its text; webhooks get it too. A broadcast leaves a text longer than
-  `BROADCAST_TEXT_BYTES` out and says `"abridged": true`, so that it stays within Reverb's limit.
+  draws a message it hears without parsing its text; webhooks get it too. A broadcast leaves a text or a transcript
+  (`MessageTranscribed`) longer than `BROADCAST_TEXT_BYTES` out and says `"abridged": true`, so that it stays within
+  Reverb's limit.
 - A voice message's length, `duration_ms`, which the page measures while recording and the attachment shows.
 - The feature `typescript`: `ts_rs::TS` for the types the routes and pages show, named with a `Chat` prefix.
 - A message with text to a conversation, not to a thread, takes the place of the author's draft there, which it clears

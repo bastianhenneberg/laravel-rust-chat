@@ -16,15 +16,18 @@ import { type ChatAvailability, type ChatStatused } from '@/wayfinder/pages';
 
 import { ChatRefusal, toast, useApi } from './api';
 import { errorText, useTranslation } from './i18n';
+import { useChat } from './state';
 
 const AVAILABILITIES: ChatAvailability[] = ['available', 'busy', 'away', 'do_not_disturb'];
 
+// Only the theme's tokens, so each theme colours them; the shape tells the availabilities apart without colour too.
 const DOT: Record<ChatAvailability | 'offline', string> = {
-    available: 'bg-emerald-500',
-    busy: 'bg-red-500',
-    away: 'bg-amber-500',
-    do_not_disturb: 'bg-red-700',
-    offline: 'bg-muted-foreground/40',
+    available: 'bg-primary',
+    busy: 'bg-destructive',
+    away: 'bg-background border-2 border-primary',
+    do_not_disturb:
+        'bg-destructive after:absolute after:inset-x-0.5 after:top-1/2 after:h-0.5 after:-translate-y-1/2 after:bg-background',
+    offline: 'bg-background border-2 border-muted-foreground/60',
 };
 
 /** What a member shows as: the availability they set, or available while online and offline otherwise. */
@@ -37,11 +40,12 @@ export function shownAvailability(status: ChatStatused | undefined, online: bool
 
 /**
  * A small dot in the colour of an availability, which a reader of the screen hears in words; `decorative` beside the
- * same words in text.
+ * same words in text. `className` places it and keeps it positioned, `relative` unless it says otherwise: do not
+ * disturb draws its bar inside the dot.
  */
 export function StatusDot({
     availability,
-    className = '',
+    className = 'relative',
     decorative = false,
 }: {
     availability: ChatAvailability | 'offline';
@@ -83,6 +87,7 @@ function endOf(end: End, now: Date): string | null {
 export function StatusSetting({ status }: { status: ChatStatused | undefined }) {
     const { t } = useTranslation();
     const api = useApi();
+    const { state, dispatch } = useChat();
     const [open, setOpen] = useState(false);
     const [availability, setAvailability] = useState<ChatAvailability>(status?.availability ?? 'available');
     const [note, setNote] = useState(status?.note ?? '');
@@ -93,7 +98,13 @@ export function StatusSetting({ status }: { status: ChatStatused | undefined }) 
     async function save(input: Parameters<typeof api.status>[0]) {
         setProcessing(true);
         try {
-            await api.status(input);
+            // The answer shows the status at once, without waiting for the broadcast, which may not come.
+            const set = await api.status(input);
+            dispatch({
+                type: 'event',
+                event: { name: 'StatusChanged', payload: { member: state.me, status: set } },
+                now: Date.now(),
+            });
             toast('success', input ? 'chat.toasts.status_set' : 'chat.toasts.status_cleared');
             setErrors({});
             setOpen(false);

@@ -338,68 +338,6 @@ draft: ChatDraft | null,
 joined_at: string, };
 
 /**
- * A message, with the reactions to it and the files sent with it.
- */
-export type ChatMessage = { 
-/**
- * The message's key.
- */
-id: number, 
-/**
- * Its conversation.
- */
-conversation_id: number, 
-/**
- * Who wrote it; nothing for a system message.
- */
-author: ChatMember | null, 
-/**
- * What kind of message it is.
- */
-kind: ChatMessageKind, 
-/**
- * Its text; nothing for a message of only files, and once it was deleted.
- */
-body: ChatBody | null, 
-/**
- * The message whose thread it replies in.
- */
-thread_root_id: number | null, 
-/**
- * How many replies its thread has.
- */
-thread_reply_count: number, 
-/**
- * When the newest reply in its thread was sent.
- */
-thread_last_reply_at: string | null, 
-/**
- * When its text last changed.
- */
-edited_at: string | null, 
-/**
- * When it was deleted: it stays as a tombstone, without its text, so its thread keeps its place.
- */
-deleted_at: string | null, 
-/**
- * The key its author gave it, under which sending it again finds it. It goes out with the message, so that the
- * author's page can replace what it showed while sending; it finds only the author's own messages.
- */
-client_ref: string | null, 
-/**
- * When it was sent.
- */
-created_at: string, 
-/**
- * The reactions, by emoji in the order they were first given.
- */
-reactions: Array<ChatReactions>, 
-/**
- * The files sent with it, in the order they were sent; none once it was deleted.
- */
-attachments: Array<ChatAttachment>, };
-
-/**
  * What kind of message it is.
  */
 export type ChatMessageKind = "text" | "system" | "transcript" | "voice";
@@ -458,9 +396,10 @@ members: Array<ChatMember>, };
 export type ChatRole = "owner" | "member";
 
 /**
- * A conversation in the list, with the other member of a direct one, after whom it is named.
+ * A conversation in the list, with the other member of a direct one, after whom it is named, and its newest message
+ * as a tree, so the list shows its text without the marks it was written with.
  */
-export type ChatRow = { counterpart: ChatMember | null, 
+export type ChatRow = { 
 /**
  * The conversation.
  */
@@ -472,7 +411,11 @@ membership: ChatMembership,
 /**
  * Its newest message, without reactions or files.
  */
-last_message: ChatMessage | null, };
+last_message: ChatShownMessage | null, 
+/**
+ * The other member of a direct conversation.
+ */
+counterpart: ChatMember | null, };
 
 /**
  * A message with its text as a tree.

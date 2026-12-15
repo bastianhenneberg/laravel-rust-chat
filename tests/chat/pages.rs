@@ -70,6 +70,42 @@ async fn the_page_lists_the_conversations_and_shows_who_they_are_with(app: Appli
 }
 
 #[laravel::test(app = web::create_app)]
+async fn the_counterpart_is_the_other_one_whoever_opened_the_conversation(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    open_direct(grace.member(), ada.member()).await?;
+
+    for (me, other) in [(&ada, &grace), (&grace, &ada)] {
+        app.get("/chat")
+            .acting_as(me)
+            .await
+            .assert_inertia()
+            .first("conversations", |row| row.equals("counterpart", person(other)).etc());
+    }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn an_opened_group_comes_with_the_status_of_each_member(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let (group, _) = group_with(&ada, &[&grace]).await?;
+    set_status(grace.member(), Status::new(Availability::Busy)).await?;
+
+    app.get(format!("/chat/conversations/{group}"))
+        .acting_as(&ada)
+        .await
+        .assert_inertia()
+        .equals(
+            "statuses",
+            json!([{ "member": person(&grace), "availability": "busy", "note": null, "until": null }]),
+        );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
 async fn an_opened_conversation_comes_with_its_newest_messages_as_a_document(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::using("Ada").await?;

@@ -68,8 +68,8 @@ function Attachment({ attachment, voice }: { attachment: ChatAttachment; voice: 
         );
     }
     return (
-        <a href={url} className="flex items-center gap-2 rounded-md border p-2 text-sm hover:bg-accent">
-            <bdi className="truncate font-medium">{attachment.name}</bdi>
+        <a href={url} className="flex min-w-0 items-center gap-2 rounded-md border p-2 text-sm hover:bg-accent">
+            <bdi className="min-w-0 truncate font-medium">{attachment.name}</bdi>
             <span className="shrink-0 text-muted-foreground">{size(attachment.size, locale)}</span>
         </a>
     );
@@ -154,7 +154,7 @@ export function MessageItem({
             aria-label={t('chat.message.from', { name })}
         >
             <MemberAvatar profile={message.author ? state.people[memberKey(message.author)] : undefined} name={name} />
-            <div className="grid min-w-0 flex-1 gap-1">
+            <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
                 <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="font-medium">
                         <bdi>{name}</bdi>
@@ -249,10 +249,11 @@ export function MessageItem({
                         </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                        <div className="flex gap-1 p-1">
+                        <div className="grid grid-cols-3 gap-1 p-1">
                             {QUICK_REACTIONS.map((emoji) => (
                                 <DropdownMenuItem
                                     key={emoji}
+                                    className="justify-center"
                                     aria-label={t('chat.reactions.add', { emoji })}
                                     onSelect={() => void react(emoji)}
                                 >

@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useConnectionStatus, useEcho } from '@laravel/echo-react';
+import { within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
@@ -22,10 +23,29 @@ describe('the page’s channel', () => {
         expect(new Set(heard.map(([name]) => name))).toEqual(new Set(['chat.members.person.1']));
     });
 
-    it('reads again what the page shows once the connection is back after it was lost', () => {
+    it('catches up once the connection is back after it was lost, and keeps the thread open', async () => {
         const reload = vi.spyOn(router, 'reload');
-        server();
-        const page = show('en');
+        const root = message(10, grace, 'Hallo');
+        const missed = message(11, grace, 'Verpasst');
+        const reply = { ...message(12, grace, 'Im Faden verpasst'), thread_root_id: 10 };
+        let threadReads = 0;
+        const requests = server(({ url }) => {
+            if (url === '/chat/conversations/10/messages?after=10') {
+                return { body: { messages: [missed], has_more: false } };
+            }
+            if (url === '/chat/messages/10/thread') {
+                threadReads += 1;
+                return { body: { root, replies: { messages: threadReads > 1 ? [reply] : [], has_more: false } } };
+            }
+            return undefined;
+        });
+        const row = direct(10, grace, root);
+        const page = show(
+            'de',
+            { conversations: [row], opened: opened(row, [root]) },
+            '/chat/conversations/10?thread=10',
+        );
+        const thread = await page.findByRole('dialog', { name: words('de')('chat.thread.title') });
         expect(reload).not.toHaveBeenCalled();
 
         vi.mocked(useConnectionStatus).mockReturnValue('reconnecting');
@@ -33,7 +53,12 @@ describe('the page’s channel', () => {
         vi.mocked(useConnectionStatus).mockReturnValue('connected');
         page.visit({});
 
-        expect(reload).toHaveBeenCalledWith({ only: ['conversations', 'people', 'statuses', 'opened'] });
+        expect(await within(thread).findByText('Im Faden verpasst')).toBeTruthy();
+        expect(page.getByRole('list', { name: words('de')('chat.history.label') }).textContent).toContain('Verpasst');
+        expect(reload).toHaveBeenCalledWith({ only: ['conversations', 'people', 'statuses'] });
+        expect(requests.mock.calls.map(([config]) => config.url)).toContain('/chat/conversations/10/messages?after=10');
+        expect(page.getByRole('dialog', { name: words('de')('chat.thread.title') })).toBe(thread);
+        expect(page.address()).toBe('/chat/conversations/10?thread=10');
     });
 
     it('reads a long message from the routes when its broadcast leaves the text out', async () => {
@@ -90,5 +115,45 @@ describe('the page’s channel', () => {
         });
 
         expect(page.getByText('Die Rechnungen sind bezahlt')).toBeTruthy();
+    });
+
+    it('reads a long transcript from the routes when its broadcast leaves it out', async () => {
+        const transcript = 'Bezahlt '.repeat(1_000).trim();
+        const voice = {
+            ...message(9, grace, ''),
+            kind: 'voice' as const,
+            body: null,
+            document: null,
+            attachments: [
+                {
+                    id: 4,
+                    message_id: 9,
+                    name: 'voice.webm',
+                    media_type: 'video/webm',
+                    size: 10,
+                    transcript: null,
+                    duration_ms: 7250,
+                    created_at: '2026-12-14T09:00:00Z',
+                },
+            ],
+        };
+        const heard = { ...voice, attachments: [{ ...voice.attachments[0], transcript }] };
+        server(({ url }) =>
+            url === '/chat/conversations/10/messages?after=8'
+                ? { body: { messages: [heard], has_more: false } }
+                : undefined,
+        );
+        const row = direct(10, grace, voice);
+        const page = show('de', { conversations: [row], opened: opened(row, [voice]) });
+
+        channel().emit('MessageTranscribed', {
+            conversation_id: 10,
+            message_id: 9,
+            attachment_id: 4,
+            transcript: null as unknown as string,
+            abridged: true,
+        });
+
+        expect(await page.findByText(transcript)).toBeTruthy();
     });
 });

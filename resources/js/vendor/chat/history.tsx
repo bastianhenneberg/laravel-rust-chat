@@ -3,11 +3,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { type ChatOpened, type ChatShownMessage } from '@/wayfinder/pages';
+import { type ChatOpened } from '@/wayfinder/pages';
 
-import { ChatRefusal, memberKey, sameMember, toast, useApi } from './api';
+import { memberKey, sameMember, useApi } from './api';
 import { Composer } from './composer';
-import { errorText, useTranslation } from './i18n';
+import { useRefusalToast, useTranslation } from './i18n';
 import { useTitle } from './list';
 import { MessageItem } from './message';
 import { useChat } from './state';
@@ -33,10 +33,11 @@ export function History({
 }: {
     opened: ChatOpened;
     online: Set<string>;
-    onPanel: (panel: { kind: 'thread'; root: ChatShownMessage } | { kind: 'pins' }) => void;
+    onPanel: (panel: { kind: 'thread'; root: number } | { kind: 'pins' }) => void;
 }) {
     const { t, tc } = useTranslation();
     const api = useApi();
+    const refused = useRefusalToast();
     const { state, dispatch } = useChat();
     const titleOf = useTitle(state.people);
     const open = state.open;
@@ -63,16 +64,23 @@ export function History({
     useEffect(() => {
         api.pins(id)
             .then((pins) => dispatch({ type: 'pins', conversation: id, ids: pins.map((pin) => pin.id) }))
-            .catch(() => dispatch({ type: 'pins', conversation: id, ids: [] }));
+            .catch((error: unknown) => {
+                dispatch({ type: 'pins', conversation: id, ids: [] });
+                refused(error);
+            });
     }, [id]);
 
     useEffect(() => {
         function readUpToLast() {
             if (last > read.current && document.visibilityState === 'visible') {
+                const before = read.current;
                 read.current = last;
                 api.read(id, last)
                     .then(() => dispatch({ type: 'read', conversation: id }))
-                    .catch(() => undefined);
+                    .catch((error: unknown) => {
+                        read.current = before;
+                        refused(error);
+                    });
             }
         }
         readUpToLast();
@@ -104,9 +112,7 @@ export function History({
             const page = await api.older(id, first.id);
             dispatch({ type: 'older', conversation: id, messages: page.messages, hasMore: page.has_more });
         } catch (error) {
-            toast('error', 'chat.toasts.refused', {
-                reason: errorText(t, error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '')),
-            });
+            refused(error);
         } finally {
             setLoading(false);
         }
@@ -185,7 +191,7 @@ export function History({
                             <MessageItem
                                 key={message.id}
                                 message={message}
-                                onThread={(root) => onPanel({ kind: 'thread', root })}
+                                onThread={(root) => onPanel({ kind: 'thread', root: root.id })}
                             />
                         ))}
                     </ol>

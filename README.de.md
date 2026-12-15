@@ -251,13 +251,14 @@ aus lässt Reverb Abonnenten flüstern, und auf einem privaten oder Presence-Kan
 in `chat.presence` ist, könnte allen, die online sind, dann alles schicken, ohne Namen und an der Drossel vorbei.
 
 Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
-oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf; die Seiten von `chat:ui`
-lesen neu, was sie zeigen.
+oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf. Die Seiten von `chat:ui`
+tun das für die offene Unterhaltung, lesen die neuesten Antworten des offenen Fadens und die Liste neu und behalten
+den Faden und die älteren Nachrichten, die sie zeigten.
 
-Eine Übertragung, die mehr als `BROADCAST_TEXT_BYTES` (4 000 Bytes) einer Nachricht trüge, lässt Text, Dokument und den
-`body` der Nachricht weg und sagt `"abridged": true`: Reverb nimmt in einem Aufruf von Haus aus 10 000 Bytes
-(`REVERB_MAX_REQUEST_SIZE`), und der Text einer Nachricht darf 8 000 Zeichen haben. Eine Seite, die so eine hört, liest
-die Nachricht über die Routen; Listener und Webhooks bekommen das ganze Ereignis.
+Eine Übertragung, die mehr als `BROADCAST_TEXT_BYTES` (4 000 Bytes) einer Nachricht oder Abschrift trüge, lässt Text,
+Dokument, Abschrift und den `body` der Nachricht weg und sagt `"abridged": true`: Reverb nimmt in einem Aufruf von Haus
+aus 10 000 Bytes (`REVERB_MAX_REQUEST_SIZE`), der Text einer Nachricht darf 8 000 Zeichen haben und eine Abschrift mehr.
+Eine Seite, die so eine hört, liest die Nachricht über die Routen; Listener und Webhooks bekommen das ganze Ereignis.
 
 ## Status
 
@@ -268,6 +269,11 @@ beide senden `StatusChanged` auf den eigenen Kanal des Mitglieds und die Kanäle
 teilen. Ein Status ist kein Verzeichnis: Nur das Mitglied und wer eine Unterhaltung mit ihm teilt, sehen ihn, auf der
 Seite und in `statuses_for`; sonst erfährt niemand, dass einer gesetzt ist. Für die Notiz gelten die Regeln für den
 Text einer Nachricht: Ein Zeichen, das Text umdreht, oder ein Steuerzeichen ergibt `422`.
+
+Die Seite von `chat:ui` zeigt eine Erreichbarkeit als Punkt allein in den Tokens des Themes, den auch ohne Farbe die
+Form unterscheidet: erreichbar gefüllt in `primary`, abwesend ein Ring in `primary`, beschäftigt gefüllt in
+`destructive`, nicht stören `destructive` mit einem Balken, offline ein Ring in `muted-foreground`. Wer den Bildschirm
+vorlesen lässt, hört den Namen.
 
 ## Dateien und Sprachnachrichten
 

@@ -424,10 +424,10 @@ pub(crate) async fn unread<U: ChatUser>(user: Authenticated<U>) -> laravel::Resu
     Ok(Json(crate::unread_of(user.member()).await?).into_response())
 }
 
-/// How many people a search for whom to mention or add finds at most.
 /// The longest voice message, in milliseconds: an hour.
 const MAX_VOICE_MS: u32 = 60 * 60 * 1000;
 
+/// How many people a search for whom to mention or add finds at most.
 const PEOPLE_FOUND: usize = 20;
 
 /// Whom to find.

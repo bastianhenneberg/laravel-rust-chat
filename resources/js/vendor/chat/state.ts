@@ -5,7 +5,6 @@ import {
     type ChatDocument,
     type ChatEmoji,
     type ChatMember,
-    type ChatMessage,
     type ChatOpened,
     type ChatProfiled,
     type ChatRow,
@@ -19,6 +18,9 @@ import {
 
 import { type ChatApi, memberKey, sameMember } from './api';
 import { type ChatShownThread } from './answers';
+
+/** A message as an event brings it, with its text as a tree beside it. */
+type ChatMessage = Omit<ChatShownMessage, 'document'>;
 
 // What the page holds of the chat, and how each change it hears of, on the reader's own channel or in the answer to
 // its own request, changes it. A change may arrive twice, once in the answer and once on the channel: each is applied
@@ -36,7 +38,13 @@ export interface ChatEvents {
         abridged?: true;
     };
     MessageDeleted: { conversation_id: number; message_id: number; deleted_by: ChatMember; by_moderator: boolean };
-    MessageTranscribed: { conversation_id: number; message_id: number; attachment_id: number; transcript: string };
+    MessageTranscribed: {
+        conversation_id: number;
+        message_id: number;
+        attachment_id: number;
+        transcript: string;
+        abridged?: true;
+    };
     ReactionChanged: {
         conversation_id: number;
         message_id: number;
@@ -99,6 +107,7 @@ export type Action =
     | { type: 'pins'; conversation: number; ids: number[] }
     | { type: 'profiles'; profiles: ChatProfiled[] }
     | { type: 'rows'; rows: ChatRow[] }
+    | { type: 'listed'; row: ChatRow }
     | { type: 'statuses'; statuses: ChatStatused[] }
     | { type: 'statuses ended'; now: number }
     | { type: 'opened'; opened: ChatOpened | null }
@@ -134,9 +143,7 @@ function each(state: ChatState, id: number, change: (message: ChatShownMessage) 
             replies: { ...state.thread.replies, messages: changed(state.thread.replies.messages) },
         },
         rows: state.rows.map((row) =>
-            row.last_message?.id === id
-                ? { ...row, last_message: change({ ...row.last_message, document: null }) }
-                : row,
+            row.last_message?.id === id ? { ...row, last_message: change(row.last_message) } : row,
         ),
     };
 }
@@ -191,16 +198,19 @@ export function nextStatusEnd(statuses: Record<string, ChatStatused>): number | 
     return ends.length > 0 ? Math.min(...ends) : null;
 }
 
-type Abridged = Extract<ChatEvent, { name: 'MessageSent' | 'MessageEdited' | 'MessageAppended' }>;
+type Abridged = Extract<
+    ChatEvent,
+    { name: 'MessageSent' | 'MessageEdited' | 'MessageAppended' | 'MessageTranscribed' }
+>;
 
-/** Whether the broadcast left the message's text out, as it does for a long one. */
+/** Whether the broadcast left the message's text or transcript out, as it does for a long one. */
 export function isAbridged(event: ChatEvent): event is Abridged {
     return 'abridged' in event.payload && event.payload.abridged === true;
 }
 
 /**
- * The event as if its broadcast had held the message's whole text, which the page reads from the routes. Nothing for
- * text added to a message the page doesn't show.
+ * The event as if its broadcast had held the message's whole text or transcript, which the page reads from the
+ * routes. Nothing for a message the page doesn't show.
  */
 export async function completed(api: ChatApi, state: ChatState, event: Abridged): Promise<ChatEvent | null> {
     const conversation = event.payload.conversation_id;
@@ -212,6 +222,16 @@ export async function completed(api: ChatApi, state: ChatState, event: Abridged)
     const thread = root === null ? null : await api.thread(root);
     const read = thread ? [thread.root, ...thread.replies.messages] : (await api.after(conversation, id - 1)).messages;
     const message = read.find((candidate) => candidate.id === id);
+    if (event.name === 'MessageTranscribed') {
+        const attachment_id = event.payload.attachment_id;
+        const transcript = message?.attachments.find((attachment) => attachment.id === attachment_id)?.transcript;
+        return transcript
+            ? {
+                  name: event.name,
+                  payload: { conversation_id: conversation, message_id: id, attachment_id, transcript },
+              }
+            : null;
+    }
     if (message?.body == null || message.document === null) {
         return null;
     }
@@ -306,6 +326,13 @@ export function reduce(state: ChatState, action: Action): ChatState {
             return { ...state, people: { ...state.people, ...byKey(action.profiles) } };
         case 'rows':
             return { ...state, rows: action.rows };
+        case 'listed': {
+            const listed = state.rows.find((row) => row.conversation.id === action.row.conversation.id);
+            if (listed && (listed.last_message?.id ?? 0) >= (action.row.last_message?.id ?? 0)) {
+                return state;
+            }
+            return { ...state, rows: [action.row, ...state.rows.filter((row) => row !== listed)] };
+        }
         case 'statuses':
             return { ...state, statuses: byKey(action.statuses) };
         case 'statuses ended':

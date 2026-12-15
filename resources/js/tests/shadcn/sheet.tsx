@@ -1,14 +1,23 @@
 import { type ComponentProps, type ReactNode } from 'react';
 
+// Like shadcn's sheet, it closes with a button named Close.
 export function Sheet({
     open,
+    onOpenChange,
     children,
 }: {
     open: boolean;
     onOpenChange?: (open: boolean) => void;
     children: ReactNode;
 }) {
-    return open ? children : null;
+    return open ? (
+        <>
+            {children}
+            <button type="button" onClick={() => onOpenChange?.(false)}>
+                Close
+            </button>
+        </>
+    ) : null;
 }
 
 export function SheetContent({

@@ -242,13 +242,14 @@ lets subscribers whisper by default, and on a private or presence channel it can
 `chat.presence` could send everyone online anything, in nobody's name and past the throttle.
 
 A channel keeps nothing for who isn't listening: a page that reconnects, after a restart of Reverb or a network that
-dropped, catches up with `GET /conversations/{c}/messages?after={last}`; the pages of `chat:ui` read again what they
-show.
+dropped, catches up with `GET /conversations/{c}/messages?after={last}`. The pages of `chat:ui` do so for the open
+conversation, read the open thread's newest replies and the list again, and keep the thread and the older messages
+they showed.
 
-A broadcast that would carry more than `BROADCAST_TEXT_BYTES` (4 000 bytes) of a message leaves out the text, the
-document and the message's `body` and says `"abridged": true`: Reverb takes 10 000 bytes in one call by default
-(`REVERB_MAX_REQUEST_SIZE`), and a message's text may hold 8 000 characters. A page that hears one reads the message
-from the routes; listeners and webhooks get the whole event.
+A broadcast that would carry more than `BROADCAST_TEXT_BYTES` (4 000 bytes) of a message or a transcript leaves out
+the text, the document, the transcript and the message's `body` and says `"abridged": true`: Reverb takes 10 000 bytes
+in one call by default (`REVERB_MAX_REQUEST_SIZE`), a message's text may hold 8 000 characters and a transcript more.
+A page that hears one reads the message from the routes; listeners and webhooks get the whole event.
 
 ## Status
 
@@ -258,6 +259,10 @@ answers with it, `DELETE /status` takes it back and answers `204`; both broadcas
 channel and the channels of who shares a conversation with them. A status is no directory: only the member and who
 shares a conversation with them see it, on the page and in `statuses_for`; nobody else learns that one is set. The
 note keeps the rules of a message's text: a character that turns text around or a control character answers `422`.
+
+The page of `chat:ui` shows an availability as a dot in the theme's tokens alone, which the shape tells apart without
+colour too: available filled in `primary`, away a ring in `primary`, busy filled in `destructive`, do not disturb
+`destructive` with a bar, offline a ring in `muted-foreground`. A reader of the screen hears its name.
 
 ## Files and voice messages
 

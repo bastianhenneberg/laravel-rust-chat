@@ -18,7 +18,18 @@ vi.mock('@laravel/echo-react', () => ({
     usePresenceChannel: vi.fn(() => ({ channel: () => null, leave: vi.fn(), leaveChannel: vi.fn() })),
 }));
 
-for (const method of ['visit', 'get', 'post', 'put', 'patch', 'delete', 'reload', 'flash'] as const) {
+for (const method of [
+    'visit',
+    'get',
+    'post',
+    'put',
+    'patch',
+    'delete',
+    'reload',
+    'flash',
+    'push',
+    'replace',
+] as const) {
     vi.spyOn(router, method).mockImplementation(() => undefined);
 }
 

@@ -2,9 +2,10 @@ import { Link } from '@inertiajs/react';
 
 import { Badge } from '@/components/ui/badge';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { type ChatProfiled, type ChatRow, type ChatStatused } from '@/wayfinder/pages';
+import { type ChatMember, type ChatProfiled, type ChatRow, type ChatStatused } from '@/wayfinder/pages';
 
 import { memberKey, useApi } from './api';
+import { plainText } from './document';
 import { useTranslation } from './i18n';
 import { MemberAvatar, useNames } from './people';
 import { StatusDot, shownAvailability } from './status';
@@ -18,7 +19,11 @@ export function useTitle(people: Record<string, ChatProfiled>) {
         (row.counterpart ? nameOf(row.counterpart) : t(`chat.kinds.${row.conversation.kind}`));
 }
 
-function preview(row: ChatRow, { t, tc }: ReturnType<typeof useTranslation>): string {
+function preview(
+    row: ChatRow,
+    { t, tc }: ReturnType<typeof useTranslation>,
+    nameOf: (member: ChatMember) => string,
+): string {
     if (row.membership.draft) {
         return t('chat.list.draft', { text: row.membership.draft });
     }
@@ -31,6 +36,9 @@ function preview(row: ChatRow, { t, tc }: ReturnType<typeof useTranslation>): st
     }
     if (message.kind === 'voice') {
         return t('chat.voice.message');
+    }
+    if (message.document) {
+        return plainText(message.document, nameOf, t('chat.everyone'));
     }
     return message.body ?? tc('chat.list.files', message.attachments.length);
 }
@@ -52,6 +60,7 @@ export function ConversationList({
     const { t } = translation;
     const api = useApi();
     const titleOf = useTitle(people);
+    const nameOf = useNames(people);
 
     if (rows.length === 0) {
         return (
@@ -99,7 +108,7 @@ export function ConversationList({
                                         <bdi>{title}</bdi>
                                     </span>
                                     <span className="truncate text-sm text-muted-foreground">
-                                        <bdi>{preview(row, translation)}</bdi>
+                                        <bdi>{preview(row, translation, nameOf)}</bdi>
                                     </span>
                                 </span>
                                 {unread > 0 && (
