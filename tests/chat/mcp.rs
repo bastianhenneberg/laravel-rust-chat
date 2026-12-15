@@ -672,6 +672,60 @@ async fn an_agents_upload_address_names_the_agent_and_sends_as_it(app: Applicati
 }
 
 #[laravel::test(app = create_app)]
+async fn an_agents_file_and_export_addresses_name_the_agent_and_hand_out_to_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let disk = storage::fake("local")?;
+    disk.put("chat/plan.pdf", b"%PDF".to_vec()).await?;
+    let ada = User::admin("Ada").await?;
+    let assistant = User::admin("Assistant").await?;
+    let direct = laravel_rust_chat::open_direct(ada.member(), ASSISTANT).await?;
+    let file = NewAttachment::stored(
+        "local",
+        "chat/plan.pdf",
+        FileName::parse("plan.pdf")?,
+        "application/pdf",
+        4,
+    );
+    send(
+        direct.id,
+        ada.member(),
+        NewMessage::text(body("The plan")).with_attachments(vec![file]),
+    )
+    .await?;
+    let attachment: i64 = db::table("chat_attachments").value("id").await?.unwrap();
+    let token = token(&assistant).await?;
+
+    let shown = done(
+        &app,
+        &token,
+        "chat_attachment_get",
+        json!({ "conversation": direct.id.get(), "attachment": attachment }),
+    )
+    .await;
+    let file_url = shown["url"].as_str().unwrap().to_owned();
+    let exported = done(&app, &token, "chat_export", json!({})).await;
+    let export_url = exported["download_url"].as_str().unwrap().to_owned();
+
+    // Each address names the agent, never the person with the account's id, and is handed out to the agent.
+    for url in [&file_url, &export_url] {
+        assert!(url.contains("/a%3A1?"), "{url}");
+        assert!(!url.contains(&format!("/p%3A{}?", assistant.id)), "{url}");
+    }
+    let downloaded = app.get(&file_url).await;
+    downloaded.assert_ok();
+    assert_eq!(downloaded.text(), "%PDF");
+    assert_eq!(exported["export"]["member"], json!({ "kind": "agent", "id": 1 }));
+    let path = export_url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.find('/').map(|at| rest[at..].to_owned()))
+        .unwrap_or_default();
+    app.get(&path).await.assert_ok();
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
 async fn files_are_sent_through_an_upload_address_as_its_member(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _disk = storage::fake("local")?;

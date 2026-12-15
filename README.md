@@ -174,6 +174,11 @@ one of the MCP call, and `None` in a request without one, such as in the browser
 use laravel_rust_api_tokens::current_token;
 
 impl ChatAccount for User {
+    fn member(&self) -> Member {
+        // A person is `p:<id>`; an agent with an account of its own would be `Member::Agent(id)`.
+        Member::Person(self.id)
+    }
+
     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
         let permission = /* the permission for `ability` */;
         // Through a token, the super powers only with the area `super_admin`; `permissions()` holds the roles'.
@@ -207,9 +212,9 @@ conversation or a context's channel first takes its turn as every opening does, 
 
 A file never passes through MCP itself: its addresses are signed for one member, such as `p:12` or `a:3`, and need no
 session; `ChatUser::account` finds the account they name, and a member who left since is refused. An application whose
-AI agents have accounts of their own, such as service accounts, makes `ChatUser::Account` a type that is either, so
-that an agent's address sends and downloads as the agent. A tool's description is one of `MESSAGES` (`chat_tool_…`), which `ChatHolder::translate_tool`
-translates.
+AI agents have accounts of their own, such as service accounts, makes `ChatUser::Account` a type that is either, so that
+an agent's address sends and downloads as the agent. A tool's description is one of `MESSAGES` (`chat_tool_…`), which
+`ChatHolder::translate_tool` translates.
 
 ## Webhooks
 

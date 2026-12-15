@@ -13,7 +13,7 @@ import { QueuedMessages } from './queued';
 import { MessageDocument } from './document';
 import { useRefusalToast, useTranslation } from './i18n';
 import { MessageItem } from './message';
-import { useMentionNames, useNames } from './people';
+import { AgentBadge, useMentionNames, useNames } from './people';
 import { useChat } from './state';
 
 /** What the side panel shows. */
@@ -96,8 +96,9 @@ function Found({
         <ul className="grid gap-3 p-4">
             {messages.map((message) => (
                 <li key={message.id} className="grid gap-1 rounded-md border p-3">
-                    <span className="text-sm font-medium">
+                    <span className="flex items-center gap-2 text-sm font-medium">
                         <bdi>{nameOf(message.author)}</bdi>
+                        <AgentBadge member={message.author} />
                     </span>
                     {message.document ? (
                         <MessageDocument document={message.document} nameOf={mentionedIn(message)} />

@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vite-plus/test';
 
 import { type ChatMember } from '@/wayfinder/pages';
@@ -38,5 +39,41 @@ describe.each(['de', 'en'])('an AI agent (%s)', (locale) => {
         });
         expect(within(fromAssistant).getByText(t('chat.agent'))).toBeTruthy();
         expect(within(fromGrace).queryByText(t('chat.agent'))).toBeNull();
+    });
+
+    it('carries its badge among the messages found, and a person carries none', async () => {
+        server(({ url }) =>
+            url.startsWith('/chat/search')
+                ? {
+                      body: {
+                          messages: [message(5, assistant, 'The invoice is paid'), message(4, grace, 'Which invoice?')],
+                          has_more: false,
+                          authors: everyone,
+                      },
+                  }
+                : undefined,
+        );
+        show(locale, { people: everyone, conversations: [direct(10, assistant, null)] });
+
+        await userEvent.type(screen.getByRole('searchbox', { name: t('chat.search.label') }), 'invoice{Enter}');
+        const panel = await screen.findByRole('dialog', { name: t('chat.search.title') });
+        const fromAssistant = (await within(panel).findByText('The invoice is paid')).closest('li');
+        const fromGrace = within(panel).getByText('Which invoice?').closest('li');
+        expect(within(fromAssistant!).getByText(t('chat.agent'))).toBeTruthy();
+        expect(within(fromGrace!).queryByText(t('chat.agent'))).toBeNull();
+    });
+
+    it('carries its badge among the people found to start a conversation with', async () => {
+        server(({ url }) =>
+            url.startsWith('/chat/people') ? { body: [everyone[everyone.length - 1], people[0]] } : undefined,
+        );
+        show(locale, { people: everyone });
+
+        await userEvent.click(screen.getByRole('button', { name: t('chat.start.open') }));
+        await userEvent.type(await screen.findByLabelText(t('chat.start.search')), 'As');
+        const found = (await screen.findByText('Assistant')).closest('li');
+        expect(within(found!).getByText(t('chat.agent'))).toBeTruthy();
+        const person = screen.getByText(people[0].name).closest('li');
+        expect(within(person!).queryByText(t('chat.agent'))).toBeNull();
     });
 });

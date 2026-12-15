@@ -180,6 +180,11 @@ Token, etwa im Browser:
 use laravel_rust_api_tokens::current_token;
 
 impl ChatAccount for User {
+    fn member(&self) -> Member {
+        // Eine Person ist `p:<id>`; ein Agent mit eigenem Konto wäre `Member::Agent(id)`.
+        Member::Person(self.id)
+    }
+
     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
         let permission = /* die Berechtigung für `ability` */;
         // Über ein Token die Sonderrechte nur mit dem Bereich `super_admin`; `permissions()` hält die der Rollen.
@@ -211,11 +216,11 @@ der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änd
 | `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt, solange der Inhaber den Chat noch nutzen darf (`Use`) und Mitglied ist |
 | `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert; beim Senden muss er noch Mitglied sein und den Chat nutzen dürfen (`Use`), und `<@all>` und Sprache brauchen das Recht beim Ausstellen und beim Senden; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
 
-Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert, etwa `p:12` oder `a:3`, und
-brauchen keine Sitzung; `ChatUser::account` findet das Konto, das sie nennen, und wer inzwischen gegangen ist, wird
-abgewiesen. Eine Anwendung, deren KI-Agenten eigene Konten haben, etwa Dienstkonten, macht `ChatUser::Account` zu einem
-Typ, der beides sein kann, damit die Adresse eines Agenten als der Agent sendet und lädt. Die Beschreibung eines Werkzeugs ist eine der `MESSAGES` (`chat_tool_…`), die
-`ChatHolder::translate_tool` übersetzt.
+Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert, etwa `p:12` oder `a:3`, und brauchen
+keine Sitzung; `ChatUser::account` findet das Konto, das sie nennen, und wer inzwischen gegangen ist, wird abgewiesen.
+Eine Anwendung, deren KI-Agenten eigene Konten haben, etwa Dienstkonten, macht `ChatUser::Account` zu einem Typ, der
+beides sein kann, damit die Adresse eines Agenten als der Agent sendet und lädt. Die Beschreibung eines Werkzeugs ist
+eine der `MESSAGES` (`chat_tool_…`), die `ChatHolder::translate_tool` übersetzt.
 
 ## Webhooks
 

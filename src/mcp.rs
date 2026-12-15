@@ -57,9 +57,9 @@ use crate::{
 /// }
 /// ```
 ///
-/// The tools ask [`ChatAccount::may`] of this account, not of the token. An application whose tokens let someone do less
-/// than in the browser, such as one where a super admin holds their super powers only through a token that opens an
-/// area for them, answers there as the token of the current request lets them act: with
+/// The tools ask [`ChatAccount::may`] of this account, not of the token. An application whose tokens let someone do
+/// less than in the browser, such as one where a super admin holds their super powers only through a token that opens
+/// an area for them, answers there as the token of the current request lets them act: with
 /// `laravel_rust_api_tokens::current_token()`, which is the token of the MCP call.
 ///
 /// An AI agent is an account of its own, such as a service account, whose [`ChatAccount::member`] is

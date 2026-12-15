@@ -1,7 +1,7 @@
 //! The addresses the chat's MCP tools hand out to a client without a session: a file to download, and a message with
-//! files to send. Each is signed for one member, a person or an agent, and lasts five minutes; the signature alone opens it, and when it is
-//! used, the account must still be allowed to use the chat and be a member of the conversation. An upload address
-//! sends one message: posting to it again answers with the message it sent.
+//! files to send. Each is signed for one member, a person or an agent, and lasts five minutes; the signature alone
+//! opens it, and when it is used, the account must still be allowed to use the chat and be a member of the
+//! conversation. An upload address sends one message: posting to it again answers with the message it sent.
 //!
 //! The routes are those of `routes::<U>`, which find the member's account through [`ChatUser::account`], and an
 //! address is signed for the routes of [`ChatHolder::User`]: when the two types differ, no address is found, and the
