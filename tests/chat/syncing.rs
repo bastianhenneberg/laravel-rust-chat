@@ -249,9 +249,12 @@ async fn archiving_a_context_locks_the_openings_first(_app: Application) -> lara
     archive_context(&project()).await?;
 
     let statements = statements.lock().unwrap();
+    // SQLite takes its write lock first, with an update that changes nothing; the first read is the openings' lock.
     let first = statements
         .iter()
-        .position(|(_, sql)| sql.contains("chat_conversations") || sql.contains("chat_locks"))
+        .position(|(_, sql)| {
+            sql.starts_with("select") && (sql.contains("chat_conversations") || sql.contains("chat_locks"))
+        })
         .unwrap_or_else(|| panic!("nothing read: {statements:#?}"));
     let (driver, sql) = &statements[first];
     assert!(
