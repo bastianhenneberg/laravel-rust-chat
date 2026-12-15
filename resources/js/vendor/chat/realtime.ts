@@ -71,7 +71,7 @@ export function useReconnected(on: () => void) {
  */
 export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (error: unknown) => void): () => void {
     const told = useRef(refused);
-    const now = useRef(() => {});
+    const beatAtOnce = useRef(() => {});
     useEffect(() => {
         told.current = refused;
     });
@@ -92,7 +92,7 @@ export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (erro
                 }
             });
         }
-        now.current = () => {
+        beatAtOnce.current = () => {
             last = 0;
             beat();
         };
@@ -106,5 +106,5 @@ export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (erro
             window.removeEventListener('pagehide', api.leave);
         };
     }, [api]);
-    return useCallback(() => now.current(), []);
+    return useCallback(() => beatAtOnce.current(), []);
 }

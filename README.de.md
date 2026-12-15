@@ -278,18 +278,20 @@ vorlesen lässt, hört den Namen.
 ### Wer online ist
 
 Ob ein Mitglied online ist, folgt der Regel seines Status: Nur es selbst und wer eine Unterhaltung mit ihm teilt,
-erfahren es, in `online_of` und als `PresenceChanged` auf ihren eigenen Kanälen; eine Liste aller, die online sind,
-gibt es nicht. Eine Seite, die zu sehen ist, sagt es mit `PUT /presence` alle 30 Sekunden und sofort, wenn sie wieder
-zu sehen ist; eine verborgene Seite sagt nichts. Das Mitglied ist `ONLINE_SECONDS` (2 Minuten) nach dem Herzschlag
-online, der geschrieben wurde, und ein Herzschlag wird höchstens einmal in `BEAT_SECONDS` (einer Minute) geschrieben
-und weitergesagt: Eine Seite, die den ganzen Tag offen ist, kostet ein Schreiben und einen Broadcast pro Minute. Wird
-die Seite geschlossen, sagt sie es mit `DELETE /presence`, und wer von dem Mitglied hört, sieht es sofort offline;
-sonst läuft seine Zeit ab. Eine andere Seite des Mitglieds, die zu sehen ist, hört das und schlägt sofort, sodass es
-online bleibt, wenn einer von zwei Tabs geschlossen wird. Auch ein Abschied zählt höchstens einmal pro Minute, und der
+erfahren es, in `online_of` und als `PresenceChanged` auf ihren eigenen Kanälen; eine Liste aller, die online sind, gibt
+es nicht. Eine Seite, die zu sehen ist, sagt es mit `PUT /presence` alle 30 Sekunden und sofort, wenn sie wieder zu
+sehen ist; eine verborgene Seite sagt nichts. Das Mitglied ist `ONLINE_SECONDS` (2 Minuten) nach dem Herzschlag online,
+der geschrieben wurde, und ein Herzschlag wird höchstens einmal in `BEAT_SECONDS` (einer Minute) geschrieben und
+weitergesagt: Eine Seite, die den ganzen Tag offen ist, kostet ein Schreiben und einen Broadcast pro Minute. Wird die
+Seite geschlossen, sagt sie es mit `DELETE /presence`, und wer von dem Mitglied hört, sieht es sofort offline; sonst
+läuft seine Zeit ab. Eine andere Seite des Mitglieds, die zu sehen ist, hört das und schlägt sofort, sodass es online
+bleibt, wenn einer von zwei Tabs geschlossen wird. Auch ein Abschied zählt höchstens einmal pro Minute, und der
 Herzschlag danach wird sofort geschrieben: Eine Seite, die kommt und geht, wird höchstens dreimal pro Minute
-weitergesagt. Beide Routen nehmen zusammen 10 Aufrufe pro Minute an. Die Tabelle hält eine Zeile je Mitglied, wann es
-zuletzt zu sehen war und sich zuletzt verabschiedet hat, und keinen Verlauf. Ein Agent hat keine Seite und ist nie
-online; ein MCP-Werkzeug dafür gibt es nicht.
+weitergesagt. `PresenceChanged` sagt mit `at`, wann die Seite es gesagt hat: Broadcasts können in anderer Reihenfolge
+ankommen, und die Seite behält danach das Neueste, sodass ein Abschied, der nach dem später geschriebenen Herzschlag
+ankommt, nichts ändert. Beide Routen nehmen zusammen 10 Aufrufe pro Minute an. Die Tabelle hält eine Zeile je Mitglied,
+wann es zuletzt zu sehen war und sich zuletzt verabschiedet hat, und keinen Verlauf. Ein Agent hat keine Seite und ist
+nie online; ein MCP-Werkzeug dafür gibt es nicht.
 
 Der Herzschlag wird über den Broadcaster weitergesagt, in der Queue: Lass eine laufen. Mit der Queue `sync` scheitert
 bei ausgefallenem Broadcaster jeder Herzschlag, der geschrieben wird, so wie das Senden einer Nachricht; die Seite sagt

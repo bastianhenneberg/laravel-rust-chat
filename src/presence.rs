@@ -52,7 +52,7 @@ pub async fn beat(member: Member) -> laravel::Result<()> {
     if renewed == 0 && !started {
         return Ok(());
     }
-    told(member, Some(online_until(now)?)).await
+    told(member, Some(online_until(now)?), now).await
 }
 
 /// Says `member`'s page was closed: they are offline at once for who shares a conversation with them.
@@ -73,7 +73,7 @@ pub async fn leave(member: Member) -> laravel::Result<()> {
     if left == 0 {
         return Ok(());
     }
-    told(member, None).await
+    told(member, None, now).await
 }
 
 /// Until when those among `members` who share a conversation with `viewer`, `viewer` included, are online, for each of
@@ -112,10 +112,11 @@ fn online_until(seen_at: Timestamp) -> laravel::Result<Timestamp> {
     Ok(seen_at.checked_add(SignedDuration::from_secs(ONLINE_SECONDS))?)
 }
 
-async fn told(member: Member, until: Option<Timestamp>) -> laravel::Result<()> {
+async fn told(member: Member, until: Option<Timestamp>, at: Timestamp) -> laravel::Result<()> {
     PresenceChanged {
         member,
         until,
+        at,
         recipients: audience_of(member).await?,
     }
     .dispatch()

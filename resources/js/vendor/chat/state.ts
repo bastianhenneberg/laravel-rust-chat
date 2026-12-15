@@ -74,7 +74,7 @@ export interface ChatEvents {
         member: ChatMember;
         status: { availability: ChatAvailability; note: ChatStatusNote | null; until: string | null } | null;
     };
-    PresenceChanged: { member: ChatMember; until: string | null };
+    PresenceChanged: { member: ChatMember; until: string | null; at: string };
 }
 
 export type ChatEvent = { [Name in keyof ChatEvents]: { name: Name; payload: ChatEvents[Name] } }[keyof ChatEvents];
@@ -97,6 +97,8 @@ export interface ChatState {
     statuses: Record<string, ChatStatused>;
     /** Who is online, until when unless their page says so again, by `memberKey`. */
     online: Record<string, ChatOnline>;
+    /** When each member's page last said it was there or went, as the events say, by `memberKey`. */
+    said: Record<string, number>;
     open: Open | null;
     thread: ChatShownThread | null;
 }
@@ -199,6 +201,17 @@ function hasEnded({ until }: { until: string | null }, now: number): boolean {
 
 function unended<T extends { until: string | null }>(all: Record<string, T>, now: number): Record<string, T> {
     return Object.fromEntries(Object.entries(all).filter(([, one]) => !hasEnded(one, now)));
+}
+
+/**
+ * Whether the page heard something later of the member than `presence` says. Broadcasts may arrive out of order: a
+ * goodbye of one tab can come after the beat another tab wrote after it. A goodbye in the same millisecond as a beat
+ * came first, as the beat after a goodbye is written at once.
+ */
+export function isOutdated({ said }: Pick<ChatState, 'said'>, presence: ChatEvents['PresenceChanged']): boolean {
+    const last = said[memberKey(presence.member)] ?? -Infinity;
+    const at = Date.parse(presence.at);
+    return at < last || (at === last && presence.until === null);
 }
 
 /** When the next status ends by itself, or the next one who is online goes offline, if one does. */
@@ -472,14 +485,18 @@ function heard(state: ChatState, event: ChatEvent, now: number): ChatState {
             return { ...state, statuses };
         }
         case 'PresenceChanged': {
+            if (isOutdated(state, event.payload)) {
+                return state;
+            }
             const key = memberKey(event.payload.member);
+            const said = { ...state.said, [key]: Date.parse(event.payload.at) };
             const online = { ...state.online };
             if (event.payload.until) {
                 online[key] = { member: event.payload.member, until: event.payload.until };
             } else {
                 delete online[key];
             }
-            return { ...state, online };
+            return { ...state, online, said };
         }
         case 'MembersChanged':
             return event.payload.removed.some((member) => sameMember(member, state.me))

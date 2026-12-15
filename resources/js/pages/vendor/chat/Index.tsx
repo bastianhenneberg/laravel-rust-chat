@@ -20,6 +20,7 @@ import {
     byKey,
     completed,
     isAbridged,
+    isOutdated,
     nextEnd,
     opening,
     reduce,
@@ -65,6 +66,7 @@ export default function Index({
                 people: byKey([...people, ...(opened?.profiles ?? [])]),
                 statuses: byKey(statuses),
                 online: byKey(onlineNow),
+                said: {},
                 open: opening(opened),
                 thread: null,
             }
@@ -171,7 +173,11 @@ export default function Index({
             }
             case 'PresenceChanged':
                 // Another of the reader's pages said goodbye: this one says they are still there once it is seen.
-                if (event.payload.until === null && sameMember(event.payload.member, me.member)) {
+                if (
+                    event.payload.until === null &&
+                    sameMember(event.payload.member, me.member) &&
+                    !isOutdated(state, event.payload)
+                ) {
                     beatNow();
                 }
                 break;

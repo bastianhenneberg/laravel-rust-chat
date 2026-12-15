@@ -35,15 +35,42 @@ describe.each(['de', 'en'])('who is online (%s)', (locale) => {
         expect(dot(0).getByRole('img', { name: t('chat.status.available') })).toBeTruthy();
         expect(dot(1).getByRole('img', { name: t('chat.status.offline') })).toBeTruthy();
 
-        channel().emit('PresenceChanged', { member: alan, until: '2026-12-15T10:01:00Z' });
+        channel().emit('PresenceChanged', { member: alan, until: '2026-12-15T10:01:00Z', at: '2026-12-15T10:00:00Z' });
         expect(dot(1).getByRole('img', { name: t('chat.status.available') })).toBeTruthy();
 
         await act(() => vi.advanceTimersByTimeAsync(60_000));
         expect(dot(1).getByRole('img', { name: t('chat.status.offline') })).toBeTruthy();
         expect(dot(0).getByRole('img', { name: t('chat.status.available') })).toBeTruthy();
 
-        channel().emit('PresenceChanged', { member: grace, until: null });
+        channel().emit('PresenceChanged', { member: grace, until: null, at: '2026-12-15T10:01:00Z' });
         expect(dot(0).getByRole('img', { name: t('chat.status.offline') })).toBeTruthy();
+    });
+
+    it('keeps what it heard last of someone by when their page said it, not by when it arrived', () => {
+        vi.useFakeTimers({ now: new Date('2026-12-15T10:00:00Z'), shouldAdvanceTime: true });
+        server();
+        show(locale, { conversations: [direct(10, grace, null)] });
+        const dot = () =>
+            within(within(screen.getByRole('navigation', { name: t('chat.list.label') })).getAllByRole('link')[0]);
+        const online = () => dot().queryByRole('img', { name: t('chat.status.available') }) !== null;
+
+        channel().emit('PresenceChanged', {
+            member: grace,
+            until: '2026-12-15T10:02:00Z',
+            at: '2026-12-15T10:00:00.500Z',
+        });
+        channel().emit('PresenceChanged', { member: grace, until: null, at: '2026-12-15T10:00:00.400Z' });
+        expect(online()).toBe(true);
+        channel().emit('PresenceChanged', { member: grace, until: null, at: '2026-12-15T10:00:00.500Z' });
+        expect(online()).toBe(true);
+        channel().emit('PresenceChanged', { member: grace, until: null, at: '2026-12-15T10:00:00.600Z' });
+        expect(online()).toBe(false);
+        channel().emit('PresenceChanged', {
+            member: grace,
+            until: '2026-12-15T10:02:00Z',
+            at: '2026-12-15T10:00:00.600Z',
+        });
+        expect(online()).toBe(true);
     });
 });
 
@@ -112,14 +139,16 @@ describe('the page’s beat', () => {
             requests.mock.calls.filter(([{ method, url }]) => method === 'put' && url === '/chat/presence').length;
         expect(beats()).toBe(1);
 
-        channel().emit('PresenceChanged', { member: grace, until: null });
-        channel().emit('PresenceChanged', { member: ada, until: '2026-12-15T10:02:00Z' });
+        channel().emit('PresenceChanged', { member: grace, until: null, at: '2026-12-15T10:00:00Z' });
+        channel().emit('PresenceChanged', { member: ada, until: '2026-12-15T10:02:00Z', at: '2026-12-15T10:00:00Z' });
         expect(beats()).toBe(1);
-        channel().emit('PresenceChanged', { member: ada, until: null });
+        channel().emit('PresenceChanged', { member: ada, until: null, at: '2026-12-15T10:00:00Z' });
+        expect(beats()).toBe(1);
+        channel().emit('PresenceChanged', { member: ada, until: null, at: '2026-12-15T10:00:01Z' });
         expect(beats()).toBe(2);
 
         seen('hidden');
-        channel().emit('PresenceChanged', { member: ada, until: null });
+        channel().emit('PresenceChanged', { member: ada, until: null, at: '2026-12-15T10:00:30Z' });
         expect(beats()).toBe(2);
         seen('visible');
         expect(beats()).toBe(3);

@@ -54,7 +54,7 @@ async fn a_beat_is_written_and_told_once_a_minute(app: Application) -> laravel::
         .assert_broadcasted_times::<PresenceChanged>(1)
         .assert_broadcasted_where::<PresenceChanged>(|event| {
             event.channels == both
-                && event.payload == json!({ "member": { "kind": "person", "id": ada.id }, "until": until })
+                && event.payload == json!({ "member": { "kind": "person", "id": ada.id }, "until": until, "at": first })
         });
 
     app.travel(1.seconds());
@@ -137,6 +137,7 @@ async fn who_left_the_only_shared_conversation_sees_and_is_seen_no_more(_app: Ap
 #[laravel::test(app = web::create_app)]
 async fn a_closed_page_is_offline_at_once(app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
+    app.freeze_second();
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
     open_direct(ada.member(), grace.member()).await?;
@@ -148,6 +149,7 @@ async fn a_closed_page_is_offline_at_once(app: Application) -> laravel::Result<(
 
     beat(ada.member()).await?;
     beat(grace.member()).await?;
+    let left = laravel::now().timestamp();
     send(&app, "DELETE", "/chat/presence", Some(&ada), None)
         .await
         .assert_no_content();
@@ -161,7 +163,7 @@ async fn a_closed_page_is_offline_at_once(app: Application) -> laravel::Result<(
     ];
     broadcasts.assert_broadcasted_where::<PresenceChanged>(|event| {
         event.channels == both
-            && event.payload == json!({ "member": { "kind": "person", "id": ada.id }, "until": null })
+            && event.payload == json!({ "member": { "kind": "person", "id": ada.id }, "until": null, "at": left })
     });
     Ok(())
 }

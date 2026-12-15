@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
@@ -166,15 +166,19 @@ function Thread({ rootId, onGone }: { rootId: number; onGone: () => void }) {
     const { state, dispatch } = useChat();
     const refused = useRefusalToast();
     const [loading, setLoading] = useState(false);
+    const gone = useRef(onGone);
+    useEffect(() => {
+        gone.current = onGone;
+    });
 
     useEffect(() => {
         let shown = true;
         api.thread(rootId)
             .then((thread) => shown && dispatch({ type: 'thread', thread }))
             .catch((error: unknown) => {
-                refused(error);
                 if (shown) {
-                    onGone();
+                    refused(error);
+                    gone.current();
                 }
             });
         return () => {

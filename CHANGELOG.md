@@ -19,7 +19,8 @@ All notable changes to this crate are documented here. The format follows
   sent stays, with the reason, to be sent again under the same key.
 - Who is online, `PUT` and `DELETE /presence`, `online_of` and `PresenceChanged`: by the rule of the status, only to
   who shares a conversation with the member, written at most once a minute, online for two minutes after; a goodbye
-  counts at most once a minute, and another tab that is seen beats at once when one closes; the channel
+  counts at most once a minute, and another tab that is seen beats at once when one closes; `at` says when, so a page
+  keeps the latest of broadcasts that arrive out of order; the channel
   `chat.presence`, whose members everyone on it saw, is gone.
 - A member's status, `PUT` and `DELETE /status`, `chat_status_set` and `chat_status_clear`: available, busy, away or
   do not disturb, with a note of one line and an end, seen only by the member and who shares a conversation with

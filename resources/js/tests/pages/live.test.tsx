@@ -244,6 +244,31 @@ describe.each(['de', 'en'])('what the page hears (%s)', (locale) => {
 
         expect(page.address()).toBe('/chat/conversations/10?thread=5');
         expect(await screen.findByRole('dialog', { name: t('chat.thread.title') })).toBeTruthy();
+        expect(flash).not.toHaveBeenCalled();
+    });
+
+    it('closes a thread that isn’t there at the address the page has by then', async () => {
+        let answered: (value: void) => void = () => undefined;
+        const answers = new Promise<void>((resolve) => (answered = resolve));
+        const requests = server(({ url }) =>
+            url === '/chat/messages/99/thread' ? { status: 404, body: { message: 'Not Found' } } : undefined,
+        );
+        const answer = requests.getMockImplementation()!;
+        requests.mockImplementation(async (config) => {
+            await answers;
+            return answer(config);
+        });
+        const row = direct(10, grace, null);
+        const page = show(
+            locale,
+            { conversations: [row], opened: opened(row, []) },
+            '/chat/conversations/10?thread=99',
+        );
+
+        act(() => push({ url: '/chat/conversations/10?thread=99&from=list' }));
+        await act(async () => answered());
+
+        await waitFor(() => expect(page.address()).toBe('/chat/conversations/10?from=list'));
     });
 
     it('asks again after a while, and after a reconnect, whether a conversation is still in the archive', async () => {

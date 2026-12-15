@@ -258,6 +258,9 @@ pub struct PresenceChanged {
     pub member: Member,
     /// Until when they are online unless their page says so again; nothing once it was closed.
     pub until: Option<Timestamp>,
+    /// When their page said it: the beat that was written, or the goodbye. Broadcasts may arrive out of order, so a
+    /// page keeps what it heard last by this, not by when it heard it.
+    pub at: Timestamp,
     /// Who hears of it: the member and who shares a conversation with them when it happened.
     #[event(skip)]
     pub recipients: Vec<Member>,

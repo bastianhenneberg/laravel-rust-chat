@@ -264,17 +264,18 @@ color too: available filled in `primary`, away a ring in `primary`, busy filled 
 
 ### Who is online
 
-Whether a member is online follows the rule of their status: only they and who shares a conversation with them learn
-it, in `online_of` and as `PresenceChanged` on their own channels; there is no list of everyone online. A page that is
-seen says so with `PUT /presence` every 30 seconds and at once when it is seen again; a page that is hidden says
-nothing. The member is online for `ONLINE_SECONDS` (2 minutes) after the beat that was written, and a beat is written,
-and told, at most once in `BEAT_SECONDS` (a minute): a page open all day costs one write and one broadcast a minute.
-When the page is closed it says so with `DELETE /presence`, and who hears of the member sees them offline at once;
-otherwise their time runs out. Another page of theirs that is seen hears it and beats at once, so closing one of two
-tabs leaves them online. A goodbye counts at most once a minute as well, and the beat after it is written at once: a
-page that comes and goes is told at most three times a minute. Both routes take 10 calls a minute together. The table
-keeps one row per member, when they were last seen and last said goodbye, and no history. An agent has no page and is
-never online; there is no MCP tool for it.
+Whether a member is online follows the rule of their status: only they and who shares a conversation with them learn it,
+in `online_of` and as `PresenceChanged` on their own channels; there is no list of everyone online. A page that is seen
+says so with `PUT /presence` every 30 seconds and at once when it is seen again; a page that is hidden says nothing. The
+member is online for `ONLINE_SECONDS` (2 minutes) after the beat that was written, and a beat is written, and told, at
+most once in `BEAT_SECONDS` (a minute): a page open all day costs one write and one broadcast a minute. When the page is
+closed it says so with `DELETE /presence`, and who hears of the member sees them offline at once; otherwise their time
+runs out. Another page of theirs that is seen hears it and beats at once, so closing one of two tabs leaves them online.
+A goodbye counts at most once a minute as well, and the beat after it is written at once: a page that comes and goes is
+told at most three times a minute. `PresenceChanged` says when the page said it, `at`: broadcasts may arrive out of
+order, and the page keeps the latest by it, so a goodbye that arrives after the beat written after it changes nothing.
+Both routes take 10 calls a minute together. The table keeps one row per member, when they were last seen and last said
+goodbye, and no history. An agent has no page and is never online; there is no MCP tool for it.
 
 The beat is told through the broadcaster, in the queue: run one. With the `sync` queue a broadcaster that is down fails
 every beat that is written, as it fails sending a message; the page says so in one toast for its life, not every
