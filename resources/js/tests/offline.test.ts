@@ -101,6 +101,16 @@ describe('what the chat keeps in the browser', () => {
         expect(await keptConversation(10)).toBeNull();
     });
 
+    it('forgets what a tab kept without an owner, after its member signed out in another', async () => {
+        await keepFor(grace);
+        await forgetChatInThisBrowser();
+        await keepConversation(opened(direct(10, ada, null), [message(1, ada, 'For Grace only')]), Date.now());
+
+        await keepFor(ada);
+
+        expect(await keptConversations()).toEqual([]);
+    });
+
     it('lets the application keep it for the one signed in, and forget it for anyone else or nobody', async () => {
         expect(await keepChatOnlyFor(null)).toBe(false);
         expect(await unsentCount()).toBe(0);
@@ -114,6 +124,12 @@ describe('what the chat keeps in the browser', () => {
 
         await keptSomething();
         expect(await keepChatOnlyFor(null)).toBe(true);
+        expect(await unsentCount()).toBe(0);
+
+        // ...and after two weeks without the chat, even for the one it was kept for.
+        await keptSomething();
+        expect(await keepChatOnlyFor(ada, Date.now() + KEPT_FOR_MS - 1000)).toBe(false);
+        expect(await keepChatOnlyFor(ada, Date.now() + 2 * KEPT_FOR_MS)).toBe(true);
         expect(await unsentCount()).toBe(0);
     });
 

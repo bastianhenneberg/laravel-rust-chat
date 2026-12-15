@@ -100,14 +100,20 @@ async function emptied(stores: IDBDatabase) {
     await committed(transaction);
 }
 
+/** Whether what `owner` kept may stay for `member` at `now`: kept for them, and not too long ago. */
+function keptFor(owner: Owner | undefined, member: ChatMember, now: number): owner is Owner {
+    return owner?.member === ownerKey(member) && now - owner.seen_at <= KEPT_FOR_MS;
+}
+
 /**
- * Makes what is kept `me`'s: what another member, or `me` too long ago, kept goes first. The chat's page calls it
- * before it reads or keeps anything.
+ * Makes what is kept `me`'s: what another member, nobody known, or `me` too long ago, kept goes first. A tab still
+ * open after its member signed out may have kept something again, without an owner. The chat's page calls it before
+ * it reads, keeps or sends anything.
  */
 export async function keepFor(me: ChatMember, now = Date.now()): Promise<void> {
     const stores = await database();
     const owner = (await done(stores.transaction('about').objectStore('about').get('owner'))) as Owner | undefined;
-    if (owner && (owner.member !== ownerKey(me) || now - owner.seen_at > KEPT_FOR_MS)) {
+    if (!keptFor(owner, me, now)) {
         await emptied(stores);
         notifyOutbox();
     }
@@ -117,17 +123,18 @@ export async function keepFor(me: ChatMember, now = Date.now()): Promise<void> {
 }
 
 /**
- * Lets the chat keep what it kept only for `member`, the one signed in now: for anyone else, or nobody, the browser
- * forgets all of it. The application calls it with every page, the sign-in page among them. Returns whether it forgot.
+ * Lets the chat keep what it kept only for `member`, the one signed in now, and not longer than it keeps anything: for
+ * anyone else, or nobody, the browser forgets all of it. The application calls it with every page, the sign-in page
+ * among them. Returns whether it forgot.
  */
-export async function keepChatOnlyFor(member: ChatMember | null): Promise<boolean> {
+export async function keepChatOnlyFor(member: ChatMember | null, now = Date.now()): Promise<boolean> {
     if (!(await exists())) {
         return false;
     }
     const owner = (await done((await database()).transaction('about').objectStore('about').get('owner'))) as
         | Owner
         | undefined;
-    if (member && owner?.member === ownerKey(member)) {
+    if (member && keptFor(owner, member, now)) {
         return false;
     }
     await forgetChatInThisBrowser();

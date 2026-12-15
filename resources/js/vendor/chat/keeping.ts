@@ -143,7 +143,7 @@ async function caughtUpKept(api: ChatApi, rows: ChatRow[], open: number | null) 
 /**
  * Keeps what the page shows for `me` while the server answers, and shows what was kept when it doesn't: at once when
  * the page opens without a connection, and for every conversation opened from the page then. Returns what keeps up
- * what is kept with an event the page heard.
+ * what is kept with an event the page heard, and whether what the browser kept is `me`'s by now, for the outbox.
  */
 export function useKeeping({
     me,
@@ -162,7 +162,7 @@ export function useKeeping({
     opened: ChatOpened | null;
     dispatch: Dispatch<Action>;
     t: Translate;
-}): (event: ChatEvent) => void {
+}): { heard: (event: ChatEvent) => void; owned: Promise<boolean> } {
     const [owned] = useState(() =>
         keepFor(me).then(
             () => true,
@@ -241,20 +241,23 @@ export function useKeeping({
         return () => window.clearTimeout(keeping);
     }, [opened, state.open?.messages]);
 
-    return (event: ChatEvent) => {
+    const heard = (event: ChatEvent) => {
         if ('conversation_id' in event.payload) {
             const id = event.payload.conversation_id;
             afterOwned(() => keepHeard(me, id, event, Date.now()));
         }
     };
+    return { heard, owned };
 }
 
 /**
  * What waits to be sent, in the page's state, and sent in the order it was written while the server answers: at once,
  * when the connection is back, and after a while again while it isn't. What the server refuses waits with the reason
- * until it is discarded.
+ * until it is discarded; a conversation the server no longer shows is forgotten with it. Nothing is read or sent
+ * before `owned` says the outbox is the reader's: what someone else wrote in this browser is never sent in their name.
+ * A session that has ended stops sending until the page is opened again.
  */
-export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate) {
+export function useOutbox(owned: Promise<boolean>, api: ChatApi, dispatch: Dispatch<Action>, t: Translate) {
     const words = useRef(t);
     useEffect(() => {
         words.current = t;
@@ -264,8 +267,17 @@ export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate
         let retry: number | undefined;
         let delay = FIRST_RETRY_MS;
 
+        let signedOut = false;
+
         function load() {
-            quietly(queued().then((waiting) => stopped || dispatch({ type: 'queued', queued: waiting })));
+            quietly(
+                owned.then(async (usable) => {
+                    const waiting = usable ? await queued() : [];
+                    if (!stopped) {
+                        dispatch({ type: 'queued', queued: waiting });
+                    }
+                }),
+            );
         }
 
         function later() {
@@ -297,13 +309,21 @@ export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate
                     sent += 1;
                 } catch (error) {
                     const refusal = error instanceof ChatRefusal ? error : new ChatRefusal(0, {}, '');
-                    // Without an answer, a session to sign in to again, or a server that can't take it now, it waits.
-                    if ([0, 401, 419, 429].includes(refusal.status) || refusal.status >= 500) {
+                    // Without an answer, or from a server that can't take it now, it waits and tries again.
+                    if (refusal.status === 0 || refusal.status === 429 || refusal.status >= 500) {
                         later();
+                        break;
+                    }
+                    // A session that ended can't send anything: it waits for the page opened after signing in again.
+                    if (refusal.status === 401 || refusal.status === 419) {
+                        signedOut = true;
                         break;
                     }
                     const reason = errorText(words.current, refusal);
                     await refuse(message, reason);
+                    if (refusal.status === 404) {
+                        await forgetConversation(message.conversation);
+                    }
                     toast('error', 'chat.toasts.refused', {
                         reason: words.current('chat.offline.not_sent', { reason }),
                     });
@@ -321,7 +341,7 @@ export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate
 
         function flush() {
             window.clearTimeout(retry);
-            if (stopped || !navigator.onLine) {
+            if (stopped || signedOut || !navigator.onLine) {
                 return;
             }
             if (running) {
@@ -329,9 +349,10 @@ export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate
                 return;
             }
             running = true;
+            const sendIfOwned = () => owned.then((usable) => (usable ? sendAll() : undefined));
             const round = navigator.locks
-                ? navigator.locks.request(SENDING_LOCK, { ifAvailable: true }, (lock) => lock && sendAll())
-                : sendAll();
+                ? navigator.locks.request(SENDING_LOCK, { ifAvailable: true }, (lock) => lock && sendIfOwned())
+                : sendIfOwned();
             void round
                 .catch(() => undefined)
                 .finally(() => {
@@ -358,5 +379,5 @@ export function useOutbox(api: ChatApi, dispatch: Dispatch<Action>, t: Translate
             stopWatching();
             window.removeEventListener('online', flush);
         };
-    }, [api]);
+    }, [owned, api]);
 }

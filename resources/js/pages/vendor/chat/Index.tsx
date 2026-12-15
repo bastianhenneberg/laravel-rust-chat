@@ -151,8 +151,8 @@ export default function Index({
     }, [opened]);
 
     const reachable = useReachable();
-    const keepHeard = useKeeping({ me: me.member, url, api, state, opened, dispatch, t });
-    useOutbox(api, dispatch, t);
+    const keeping = useKeeping({ me: me.member, url, api, state, opened, dispatch, t });
+    useOutbox(keeping.owned, api, dispatch, t);
     const unsent = useMemo(() => {
         const counted: Record<number, number> = {};
         state.queued.forEach(({ conversation }) => (counted[conversation] = (counted[conversation] ?? 0) + 1));
@@ -171,7 +171,7 @@ export default function Index({
 
     function apply(event: ChatEvent) {
         dispatch({ type: 'event', event, now: Date.now() });
-        keepHeard(event);
+        keeping.heard(event);
         switch (event.name) {
             case 'MessageSent': {
                 const { conversation_id, message } = event.payload;

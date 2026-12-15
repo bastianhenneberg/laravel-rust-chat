@@ -11,7 +11,7 @@ use laravel::http::client::{self, Request};
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, Endpoint, EndpointId, Member, NewMessage, SignedWebhooks, WebhookDelivery, WebhookSecret,
+    ChatUser, ClientRef, Endpoint, EndpointId, Member, NewMessage, SignedWebhooks, WebhookDelivery, WebhookSecret,
     WebhookSubscribers, add_members, delete, open_direct, remove_member, send,
 };
 use serde_json::{Value, json};
@@ -214,6 +214,34 @@ async fn a_new_message_is_sent_signed_to_the_endpoints_of_who_hears_of_it(app: A
         .filter(|request| request.url().ends_with("/ada") && is_about_a_message(request))
         .count();
     assert_eq!(to_ada, 1, "Grace's message, not her own");
+    Ok(())
+}
+
+// The key an author gave a message is theirs: a webhook tells the message to someone else, without it.
+#[laravel::test(app = create_app)]
+async fn a_webhook_carries_no_key_of_the_author(_app: Application) -> laravel::Result<()> {
+    let http = client::fake();
+    let _broadcasts = laravel::broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    subscribe(ASSISTANT, HOOK).await?;
+    let direct = open_direct(ada.member(), ASSISTANT).await?;
+
+    send(
+        direct.id,
+        ada.member(),
+        NewMessage::text(body("Are the invoices paid?")).with_client_ref(ClientRef::parse("web:1")?),
+    )
+    .await?;
+
+    let told: Vec<Value> = http
+        .sent()
+        .iter()
+        .filter(|request| request.url() == HOOK && is_about_a_message(request))
+        .map(payload)
+        .collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["data"]["message"]["body"], json!("Are the invoices paid?"));
+    assert_eq!(told[0]["data"]["message"]["client_ref"], Value::Null);
     Ok(())
 }
 

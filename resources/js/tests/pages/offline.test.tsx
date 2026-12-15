@@ -10,6 +10,7 @@ import {
     keptConversation,
     keptConversations,
     keptList,
+    queue,
     queued,
 } from '../../vendor/chat/offline';
 import { ada, channel, direct, grace, message, network, opened, people, server, show, words } from '../chat';
@@ -26,6 +27,11 @@ async function keptBefore() {
     await keepFor(ada);
     await keepList([ten, direct(11, grace, null)], people);
     await keepConversation(opened(ten, [message(1, grace, 'Kept hello')]));
+}
+
+/** The messages the page tried to send. */
+function posts(requests: ReturnType<typeof server>) {
+    return requests.mock.calls.filter(([config]) => config.method === 'post' && config.url.endsWith('/messages'));
 }
 
 /** A visit Inertia is about to make, as a link of the page starts it. */
@@ -125,6 +131,45 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         toasted('success', 'chat.toasts.withdrawn');
         expect(await queued()).toEqual([]);
     });
+    it('stops sending once the session has ended, and keeps what waits', async () => {
+        await keptBefore();
+        const requests = server(({ method }) =>
+            method === 'post' ? { status: 401, body: { message: 'Unauthenticated.' } } : undefined,
+        );
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        network(false);
+        await userEvent.type(
+            screen.getByRole('textbox', { name: t('chat.composer.label') }),
+            'After the session{Enter}',
+        );
+        await screen.findByText(t('chat.offline.waiting'));
+
+        network(true);
+        await waitFor(() => expect(posts(requests)).toHaveLength(1));
+        network(true);
+
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(posts(requests)).toHaveLength(1);
+        expect((await queued()).map(({ body, refusal }) => [body, refusal])).toEqual([['After the session', null]]);
+        expect(screen.getByText(t('chat.offline.waiting'))).toBeTruthy();
+    });
+
+    it('forgets a conversation the server no longer shows, with why its message wasn’t sent', async () => {
+        await keptBefore();
+        server(({ method }) => (method === 'post' ? { status: 404, body: { message: 'Not Found' } } : undefined));
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        network(false);
+        await userEvent.type(screen.getByRole('textbox', { name: t('chat.composer.label') }), 'Too late{Enter}');
+        await screen.findByText(t('chat.offline.waiting'));
+
+        network(true);
+
+        await waitFor(async () => expect((await queued())[0]?.refusal).not.toBeNull());
+        expect(await keptConversation(10)).toBeNull();
+    });
+
     it('shows what was kept since, when the page came from an earlier visit', async () => {
         await keptBefore();
         server();
@@ -135,6 +180,31 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
 
         await waitFor(() => expect(screen.queryByText('From the cache')).toBeNull());
         expect(screen.getByText(t('chat.none_open'))).toBeTruthy();
+    });
+});
+
+describe('what someone else kept in this browser', () => {
+    it('neither shows nor sends what they wrote', async () => {
+        await keepFor(grace);
+        await queue({
+            client_ref: 'web:grace-1',
+            conversation: 10,
+            thread_root: null,
+            body: 'Secret of Grace',
+            written_at: '2026-12-15T10:00:00Z',
+            refusal: null,
+        });
+        const requests = server(({ method, url }) =>
+            method === 'post' && url.endsWith('/messages') ? { status: 201, body: null } : undefined,
+        );
+        const row = direct(10, grace, null);
+
+        show('en', { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+
+        await waitFor(async () => expect(await queued()).toEqual([]));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(posts(requests)).toEqual([]);
+        expect(screen.queryByText('Secret of Grace')).toBeNull();
     });
 });
 

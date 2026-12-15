@@ -480,7 +480,8 @@ edited_at: string | null,
 deleted_at: string | null, 
 /**
  * The key its author gave it, under which sending it again finds it: only for the author, who reads it with their
- * own messages; nobody else reads it, and no broadcast carries it.
+ * own messages. No other member reads it, and neither a broadcast nor a webhook carries it; the application's own
+ * listeners get the whole event, the key included.
  */
 client_ref: string | null, 
 /**

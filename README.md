@@ -397,7 +397,10 @@ server. A text written then waits in the browser, under the key it is sent with,
 again: right away, when the browser is online again, and after a while again while it isn't. The key makes it arrive
 once, even after an answer that was lost. Files and voice messages need a connection. What waits shows below the
 messages and in the list, and can be taken back; what the server refuses waits with the reason until it is discarded.
-Only one of the reader's tabs sends at a time.
+Only one of the reader's tabs sends at a time; after the session has ended, none sends until the page is opened again.
+
+The chat's page itself reads, keeps and sends nothing before it has made what is kept the reader's: what another member,
+nobody known, or the reader too long ago kept, it forgets first.
 
 What is kept belongs to one member. Call `keepChatOnlyFor` from `vendor/chat/offline` with the member signed in on
 every page, the sign-in page among them, with `null` when nobody is, and `forgetChatInThisBrowser` when the reader
