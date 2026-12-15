@@ -433,7 +433,10 @@ signs out; `unsentCount` says beforehand how many messages would go with it. Ans
 A conversation opened without a connection needs the page itself: a service worker of the application answers a
 navigation to the chat's routes from its cache when the network fails. The pages bring none, as an application has
 one service worker for all its pages. One kept copy of the page serves every address of the chat: the page opens the
-conversation the browser's address names from what it kept, whatever address the copy was taken at.
+conversation the browser's address names from what it kept, whatever address the copy was taken at, and the list for
+one it didn't keep. A worker that serves the copy marks it with `<meta name="chat-offline-copy">` in its head: the page
+then starts from what it kept even where the browser has a network but the server gives no answer. A page the server
+served keeps what it loaded when the connection goes later.
 
 ## Privacy (GDPR)
 

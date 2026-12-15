@@ -4,7 +4,7 @@ import { type Dispatch, useEffect, useRef, useState } from 'react';
 import { type ChatMember, type ChatOpened, type ChatProfiled, type ChatRow } from '@/wayfinder/pages';
 
 import { type ChatApi, ChatRefusal, toast } from './api';
-import { isReachable, onReachability } from './connection';
+import { answered, isReachable, onReachability } from './connection';
 import { errorText, type Translate } from './i18n';
 import {
     forgetConversation,
@@ -57,6 +57,17 @@ function openedAddress(): string {
     const [navigation] = performance.getEntriesByType('navigation');
 
     return navigation ? new URL(navigation.name).pathname : window.location.pathname;
+}
+
+/**
+ * Whether the service worker served this document from its copy, because the server gave no answer: then the page
+ * starts without a connection, even where the browser has a network. Asked once, at the start: the mark goes with it.
+ */
+function servedFromCopy(): boolean {
+    const mark = document.querySelector('meta[name="chat-offline-copy"]');
+    mark?.remove();
+
+    return mark !== null;
 }
 
 function conversationAt(api: ChatApi, path: string): number | null {
@@ -158,7 +169,8 @@ async function caughtUpKept(me: ChatMember, api: ChatApi, rows: ChatRow[], open:
 
 /**
  * Keeps what the page shows for `me` while the server answers, and shows what was kept when it doesn't: at once when
- * the page opens without a connection, and for every conversation opened from the page then. Returns what keeps up
+ * the page opens without a connection or from the service worker's copy, and for every conversation opened from the
+ * page then. A page the server served keeps what it loaded when the connection goes later. Returns what keeps up
  * what is kept with an event the page heard, and whether what the browser kept is `me`'s by now, for the outbox.
  */
 export function useKeeping({
@@ -189,6 +201,9 @@ export function useKeeping({
     const afterOwned = (keep: () => Promise<unknown>) => quietly(owned.then((usable) => (usable ? keep() : undefined)));
 
     useEffect(() => {
+        if (servedFromCopy()) {
+            answered(0);
+        }
         if (isReachable()) {
             return;
         }

@@ -461,7 +461,10 @@ Eine Unterhaltung ohne Verbindung zu öffnen braucht die Seite selbst: Ein Servi
 einen Seitenaufruf der Routen des Chats aus seinem Cache, wenn das Netz ausfällt. Die Seiten bringen keinen mit, weil
 eine Anwendung einen Service Worker für alle ihre Seiten hat. Eine behaltene Kopie der Seite dient jeder Adresse des
 Chats: Die Seite öffnet die Unterhaltung, die die Adresse des Browsers nennt, aus dem Behaltenen, unter welcher Adresse
-die Kopie auch genommen wurde.
+die Kopie auch genommen wurde, und die Liste bei einer, die sie nicht behalten hat. Ein Worker, der die Kopie
+ausliefert, markiert sie mit `<meta name="chat-offline-copy">` im Kopf: Die Seite beginnt dann mit dem Behaltenen, auch
+wenn der Browser ein Netz hat, der Server aber nicht antwortet. Eine Seite, die der Server geliefert hat, behält, was
+sie geladen hat, wenn die Verbindung später wegfällt.
 
 ## Datenschutz (DSGVO)
 

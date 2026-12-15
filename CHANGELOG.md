@@ -26,7 +26,9 @@ All notable changes to this crate are documented here. The format follows
 - `archive_context` and `unarchive_context` take the lock all openings share first: an opening of the channel at the
   same time no longer leaves an open channel for a record that is gone.
 - The page, opened without a connection at a conversation's address from a copy of another address, opens that
-  conversation from what the browser kept, instead of the list.
+  conversation from what the browser kept, instead of the list, and the list for one it didn't keep, instead of the
+  conversation of the copy. A copy marked `<meta name="chat-offline-copy">` by the application's service worker starts
+  from what was kept also where the browser has a network but the server gives no answer.
 - On a narrow screen the header of a conversation shows its whole name: the way back is an arrow, named for who
   doesn't see it, and the pinned messages a pin with their number.
 - Without a connection the page shows nobody as online or offline, the reader included, and the reader's status can't

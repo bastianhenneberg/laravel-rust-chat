@@ -15,6 +15,7 @@ import {
     queue,
     queued,
 } from '../../vendor/chat/offline';
+import { answered } from '../../vendor/chat/connection';
 import { ada, channel, direct, grace, message, network, opened, people, server, show, words } from '../chat';
 
 const flash = vi.spyOn(router, 'flash');
@@ -108,6 +109,40 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         await waitFor(() => toasted('error', 'chat.toasts.refused', { reason: t('chat.offline.not_kept') }));
         await waitFor(() => expect(page.address()).toBe('/chat'));
         expect(screen.queryByRole('list', { name: t('chat.history.label') })).toBeNull();
+    });
+
+    it('starts from what was kept when the service worker served its copy, though the browser has a network', async () => {
+        await keptBefore();
+        server();
+        const mark = document.createElement('meta');
+        mark.name = 'chat-offline-copy';
+        document.head.append(mark);
+        openedAt('/chat/conversations/10');
+
+        const page = show(locale, { conversations: [] }, '/chat');
+
+        expect(await screen.findByRole('status')).toHaveProperty('textContent', t('chat.offline.banner'));
+        const history = await screen.findByRole('list', { name: t('chat.history.label') });
+        expect(within(history).getByText('Kept hello')).toBeTruthy();
+        expect(page.address()).toBe('/chat/conversations/10');
+        expect(document.querySelector('meta[name="chat-offline-copy"]')).toBeNull();
+    });
+
+    it('keeps what the server served when a request goes unanswered later', async () => {
+        await keptBefore();
+        server();
+        const fresh = direct(10, grace, message(5, grace, 'Fresh news'));
+        openedAt('/chat/conversations/10');
+
+        const page = show(locale, { conversations: [fresh] }, '/chat');
+        await screen.findByText('Fresh news');
+        act(() => answered(0));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        act(() => answered(200));
+
+        expect(screen.getByText('Fresh news')).toBeTruthy();
+        expect(screen.queryByText('Kept hello')).toBeNull();
+        expect(page.address()).toBe('/chat');
     });
 
     it.each(['/chat/conversations/10/messages', '/chat/conversations/1e1', '/crm/conversations/10'])(
