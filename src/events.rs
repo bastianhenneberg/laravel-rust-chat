@@ -12,6 +12,7 @@ use std::fmt;
 
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -247,6 +248,21 @@ pub struct StatusChanged {
     pub recipients: Vec<Member>,
 }
 
+/// A member's page said they are there, or that it was closed: it goes to them and to everyone who shares a
+/// conversation with them, each on their own channel.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct PresenceChanged {
+    /// Who it is.
+    pub member: Member,
+    /// Until when they are online unless their page says so again; nothing once it was closed.
+    pub until: Option<Timestamp>,
+    /// Who hears of it: the member and who shares a conversation with them when it happened.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
 /// The events of a conversation go to the own channels of their recipients.
 macro_rules! heard_by_their_recipients {
     ($($event:ty),*) => {
@@ -266,7 +282,8 @@ heard_by_their_recipients!(
     ReactionChanged,
     PinChanged,
     MembersChanged,
-    StatusChanged
+    StatusChanged,
+    PresenceChanged
 );
 
 /// The most a message's broadcast holds with its text or transcript.

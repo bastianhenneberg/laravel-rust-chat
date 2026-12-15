@@ -221,15 +221,14 @@ this for a test or a development machine.
 
 | Channel | Who may listen | What it carries |
 |---|---|---|
-| `private-chat.members.person.{id}` | That person alone, while they may `Use` the chat | Everything in their conversations: messages, edits, deletions, transcripts, reactions, pins, members, typing; and `ReadUpTo`, how far they read |
-| `presence-chat.presence` | Everyone who may `Use` the chat | Who is online, as `{"kind": "person", "id": 12}` and nothing more |
+| `private-chat.members.person.{id}` | That person alone, while they may `Use` the chat | Everything in their conversations: messages, edits, deletions, transcripts, reactions, pins, members, typing; `ReadUpTo`, how far they read; and the status of who shares a conversation with them and whether they are online |
 
 A conversation has no channel of its own. Reverb checks who may listen only when a page subscribes: a member who left
 or was removed would go on hearing a conversation's channel on a page still open. So each change reads the
 conversation's members after its lock and goes to each of their own channels; who left before it isn't among them and
 hears nothing more, however long their page stays open. That costs one call to Reverb for every 100 members; a group of
 100 measured 2 ms more at the 95th percentile than one channel. Nor does anyone see who has a conversation open, which
-would tell who read what.
+would tell who read what. Nor is there a channel of everyone online, whose members everyone listening would see.
 
 Typing goes through the server, `POST /conversations/{c}/typing`, which broadcasts `Typing` with the member the session
 names to the other members and keeps nothing; a browser can't type in someone else's name. An application's bell is a
@@ -238,8 +237,7 @@ carries its `client_ref`, the key its author's page sent it under, so that page 
 sending; for anyone else the key is of no use, as it finds only the author's own messages.
 
 The chat sends nothing from browser to browser: run Reverb with `REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM=none`. Reverb
-lets subscribers whisper by default, and on a private or presence channel it can't name the sender, so whoever is on
-`chat.presence` could send everyone online anything, in nobody's name and past the throttle.
+lets subscribers whisper by default, and on a private channel it can't name the sender, past the throttle.
 
 A channel keeps nothing for who isn't listening: a page that reconnects, after a restart of Reverb or a network that
 dropped, catches up with `GET /conversations/{c}/messages?after={last}`. The pages of `chat:ui` do so for the open
@@ -261,8 +259,19 @@ shares a conversation with them see it, on the page and in `statuses_for`; nobod
 note keeps the rules of a message's text: a character that turns text around or a control character answers `422`.
 
 The page of `chat:ui` shows an availability as a dot in the theme's tokens alone, which the shape tells apart without
-colour too: available filled in `primary`, away a ring in `primary`, busy filled in `destructive`, do not disturb
+color too: available filled in `primary`, away a ring in `primary`, busy filled in `destructive`, do not disturb
 `destructive` with a bar, offline a ring in `muted-foreground`. A reader of the screen hears its name.
+
+### Who is online
+
+Whether a member is online follows the rule of their status: only they and who shares a conversation with them learn
+it, in `online_of` and as `PresenceChanged` on their own channels; there is no list of everyone online. A page that is
+seen says so with `PUT /presence` every 30 seconds and at once when it is seen again; a page that is hidden says
+nothing. The member is online for `ONLINE_SECONDS` (2 minutes) after the beat that was written, and a beat is written,
+and told, at most once in `BEAT_SECONDS` (a minute): a page open all day costs one write and one broadcast a minute.
+When the page is closed it says so with `DELETE /presence`, and who hears of the member sees them offline at once;
+otherwise their time runs out. Both routes take 10 calls a minute together. The table keeps one row per member, when
+they were last seen, and no history. An agent has no page and is never online; there is no MCP tool for it.
 
 ## Files and voice messages
 
@@ -314,7 +323,7 @@ from the crate's Rust types, whose names begin with `Chat`; run it after `larave
 JSON beside the props is in `vendor/chat/answers.ts`, which a test of the crate keeps to the Rust types.
 
 New messages, edits, reactions, transcripts, typing, statuses and who is online arrive over the reader's own channel
-and `chat.presence` (see [Real time](#real-time)), through
+(see [Real time](#real-time)), through
 [`@laravel/echo-react`](https://www.npmjs.com/package/@laravel/echo-react), which brings `laravel-echo`, and
 [`pusher-js`](https://www.npmjs.com/package/pusher-js) for Reverb's protocol. Both are MIT, maintained by Laravel and
 Pusher, and what the framework's broadcasting guide uses; the pages need them because nothing else in an Inertia
@@ -379,8 +388,8 @@ name of its message in `MESSAGES`. Without the feature the crate brings no Inert
 ## Limitations
 
 - One application database: the tables have no column for a tenant.
-- Someone who may no longer `Use` the chat, or whose account is barred, keeps their own channel and `chat.presence` on
-  a page still open until it reconnects: Reverb has no way yet to end a subscription from the server. They hear only
+- Someone who may no longer `Use` the chat, or whose account is barred, keeps their own channel on a page still open
+  until it reconnects: Reverb has no way yet to end a subscription from the server. They hear only
   what happens in conversations they are still a member of; remove them from those, too.
 - A webhook asks whether its member is still a member, and whether the message is still there, just before it is
   sent, not under a lock: a member who leaves in that moment can still hear of it once.
@@ -391,7 +400,7 @@ name of its message in `MESSAGES`. Without the feature the crate brings no Inert
   (PostgreSQL, MySQL, MariaDB); with 50 ms more in `may`, 3.3 to 4.1 s; with 1.1 s more, a call ends after 30 s with
   `503`. Over the routes the application is asked before the lock, and an opening waited at most 0.3 to 0.6 s. Keep
   these answers fast.
-- Read receipts per person, thumbnails, deleting old messages and calls come later.
+- Read receipts per person, thumbnails, deleting old messages, calls and a status that appears offline come later.
 
 ## Developing
 

@@ -10,6 +10,7 @@ import {
     type ChatRow,
     type ChatShownMessage,
     type ChatShownMessages,
+    type ChatOnline,
     type ChatStatused,
     type ChatStatusNote,
     type ChatAvailability,
@@ -73,6 +74,7 @@ export interface ChatEvents {
         member: ChatMember;
         status: { availability: ChatAvailability; note: ChatStatusNote | null; until: string | null } | null;
     };
+    PresenceChanged: { member: ChatMember; until: string | null };
 }
 
 export type ChatEvent = { [Name in keyof ChatEvents]: { name: Name; payload: ChatEvents[Name] } }[keyof ChatEvents];
@@ -93,6 +95,8 @@ export interface ChatState {
     rows: ChatRow[];
     people: Record<string, ChatProfiled>;
     statuses: Record<string, ChatStatused>;
+    /** Who is online, until when unless their page says so again, by `memberKey`. */
+    online: Record<string, ChatOnline>;
     open: Open | null;
     thread: ChatShownThread | null;
 }
@@ -109,7 +113,8 @@ export type Action =
     | { type: 'rows'; rows: ChatRow[] }
     | { type: 'listed'; row: ChatRow }
     | { type: 'statuses'; statuses: ChatStatused[] }
-    | { type: 'statuses ended'; now: number }
+    | { type: 'online'; online: ChatOnline[] }
+    | { type: 'ended'; now: number }
     | { type: 'opened'; opened: ChatOpened | null }
     | { type: 'read'; conversation: number }
     | { type: 'draft'; conversation: number; draft: string | null }
@@ -187,14 +192,20 @@ function known(state: ChatState, id: number): boolean {
     return shownOn(state, id) !== undefined;
 }
 
-/** Whether a status's time ran out: it ends by itself, and no event says so. */
-function hasEnded(status: ChatStatused, now: number): boolean {
-    return status.until !== null && Date.parse(status.until) <= now;
+/** Whether a status's or someone's being online ran out: it ends by itself, and no event says so. */
+function hasEnded({ until }: { until: string | null }, now: number): boolean {
+    return until !== null && Date.parse(until) <= now;
 }
 
-/** When the next of `statuses` ends by itself, if one does. */
-export function nextStatusEnd(statuses: Record<string, ChatStatused>): number | null {
-    const ends = Object.values(statuses).flatMap((status) => (status.until ? [Date.parse(status.until)] : []));
+function unended<T extends { until: string | null }>(all: Record<string, T>, now: number): Record<string, T> {
+    return Object.fromEntries(Object.entries(all).filter(([, one]) => !hasEnded(one, now)));
+}
+
+/** When the next status ends by itself, or the next one who is online goes offline, if one does. */
+export function nextEnd({ statuses, online }: Pick<ChatState, 'statuses' | 'online'>): number | null {
+    const ends = [...Object.values(statuses), ...Object.values(online)].flatMap(({ until }) =>
+        until ? [Date.parse(until)] : [],
+    );
     return ends.length > 0 ? Math.min(...ends) : null;
 }
 
@@ -335,12 +346,13 @@ export function reduce(state: ChatState, action: Action): ChatState {
         }
         case 'statuses':
             return { ...state, statuses: byKey(action.statuses) };
-        case 'statuses ended':
+        case 'online':
+            return { ...state, online: byKey(action.online) };
+        case 'ended':
             return {
                 ...state,
-                statuses: Object.fromEntries(
-                    Object.entries(state.statuses).filter(([, status]) => !hasEnded(status, action.now)),
-                ),
+                statuses: unended(state.statuses, action.now),
+                online: unended(state.online, action.now),
             };
         case 'opened':
             // The page's first render already holds what it opened; only a visit brings another.
@@ -458,6 +470,16 @@ function heard(state: ChatState, event: ChatEvent, now: number): ChatState {
                 delete statuses[key];
             }
             return { ...state, statuses };
+        }
+        case 'PresenceChanged': {
+            const key = memberKey(event.payload.member);
+            const online = { ...state.online };
+            if (event.payload.until) {
+                online[key] = { member: event.payload.member, until: event.payload.until };
+            } else {
+                delete online[key];
+            }
+            return { ...state, online };
         }
         case 'MembersChanged':
             return event.payload.removed.some((member) => sameMember(member, state.me))

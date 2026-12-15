@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use laravel::db::{self, FromRow, col};
 use laravel::inertia::Page;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use super::Profiled;
@@ -67,6 +68,11 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
         .into_iter()
         .map(|(member, status)| Statused { member, status })
         .collect();
+    let online = crate::online_of(me, &shown_people)
+        .await?
+        .into_iter()
+        .map(|(member, until)| Online { member, until })
+        .collect();
 
     let page = IndexPage {
         me: Me {
@@ -84,6 +90,7 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
             .collect(),
         people: profiled(&people).await?,
         statuses,
+        online,
         opened,
         base: route!(index::<U>)?,
     };
@@ -150,6 +157,8 @@ struct IndexPage {
     people: Vec<Profiled>,
     /// The statuses of the people the page shows who share a conversation with the reader, the reader's own included.
     statuses: Vec<Statused>,
+    /// Who among the people the page shows is online, by the same rule as their statuses.
+    online: Vec<Online>,
     /// The conversation opened, with its newest messages.
     opened: Option<Opened>,
     /// Where the chat's routes are, which the page's requests start with.
@@ -188,6 +197,15 @@ struct Statused {
     #[serde(flatten)]
     #[ts(flatten)]
     status: Status,
+}
+
+/// A member who is online, and until when unless their page says so again.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(rename = "ChatOnline")]
+struct Online {
+    member: Member,
+    #[ts(type = "string")]
+    until: Timestamp,
 }
 
 /// The conversation opened: as [`Shown`], with its newest messages.

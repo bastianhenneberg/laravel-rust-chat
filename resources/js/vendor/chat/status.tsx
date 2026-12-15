@@ -20,7 +20,7 @@ import { useChat } from './state';
 
 const AVAILABILITIES: ChatAvailability[] = ['available', 'busy', 'away', 'do_not_disturb'];
 
-// Only the theme's tokens, so each theme colours them; the shape tells the availabilities apart without colour too.
+// Only the theme's tokens, so each theme colors them; the shape tells the availabilities apart without color too.
 const DOT: Record<ChatAvailability | 'offline', string> = {
     available: 'bg-primary',
     busy: 'bg-destructive',
@@ -39,7 +39,7 @@ export function shownAvailability(status: ChatStatused | undefined, online: bool
 }
 
 /**
- * A small dot in the colour of an availability, which a reader of the screen hears in words; `decorative` beside the
+ * A small dot in the color of an availability, which a reader of the screen hears in words; `decorative` beside the
  * same words in text. `className` places it and keeps it positioned, `relative` unless it says otherwise: do not
  * disturb draws its bar inside the dot.
  */

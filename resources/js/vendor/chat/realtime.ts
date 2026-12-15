@@ -1,14 +1,18 @@
-import { useConnectionStatus, useEcho, usePresenceChannel } from '@laravel/echo-react';
-import { useEffect, useRef, useState } from 'react';
+import { useConnectionStatus, useEcho } from '@laravel/echo-react';
+import { useEffect, useRef } from 'react';
 
 import { type ChatMember } from '@/wayfinder/pages';
 
-import { memberKey } from './api';
+import { type ChatApi, ChatRefusal } from './api';
 import { type ChatEvent, type ChatEvents } from './state';
 
-// What the page hears: every change in the reader's conversations on their own channel, and who is online on the
-// chat's presence channel. The application configures Echo once for all its pages, in `app.tsx`; the names start with
-// a dot, so they are heard as the server broadcasts them, whatever namespace the application gives Echo.
+// What the page hears: every change in the reader's conversations, and who among the people they share a conversation
+// with is online, on their own channel. The application configures Echo once for all its pages, in `app.tsx`; the
+// names start with a dot, so they are heard as the server broadcasts them, whatever namespace the application gives
+// Echo.
+
+/** How often a page that is seen says so; the server writes it at most once a minute. */
+export const BEAT_MS = 30_000;
 
 function useEvent<Name extends keyof ChatEvents>(
     channel: string,
@@ -39,6 +43,7 @@ export function useChatEvents(me: ChatMember, on: (event: ChatEvent) => void) {
     useEvent(channel, 'MembersChanged', heard);
     useEvent(channel, 'Typing', heard);
     useEvent(channel, 'StatusChanged', heard);
+    useEvent(channel, 'PresenceChanged', heard);
 }
 
 /**
@@ -56,24 +61,43 @@ export function useReconnected(on: () => void) {
     }, [status]);
 }
 
-/** Who is online now, by `memberKey`. */
-export function useOnline(): Set<string> {
-    const [online, setOnline] = useState<Set<string>>(() => new Set());
-    const { channel } = usePresenceChannel('chat.presence');
-
+/**
+ * Says the reader is there while the page is seen, at once when it is seen again, and that they went when it is
+ * closed. A page that is hidden says nothing, and its reader goes offline when their time runs out.
+ */
+export function usePresence(api: Pick<ChatApi, 'beat' | 'leave'>, refused: (error: unknown) => void) {
+    const told = useRef(refused);
     useEffect(() => {
-        const presence = channel();
-        presence
-            ?.here((members: ChatMember[]) => setOnline(new Set(members.map(memberKey))))
-            .joining((member: ChatMember) => setOnline((known) => new Set(known).add(memberKey(member))))
-            .leaving((member: ChatMember) =>
-                setOnline((known) => {
-                    const left = new Set(known);
-                    left.delete(memberKey(member));
-                    return left;
-                }),
+        told.current = refused;
+    });
+    useEffect(() => {
+        let last = 0;
+        let failing = false;
+        function beat() {
+            if (document.visibilityState !== 'visible' || Date.now() - last < BEAT_MS / 2) {
+                return;
+            }
+            last = Date.now();
+            api.beat().then(
+                () => (failing = false),
+                (error: unknown) => {
+                    // Another of the reader's pages beats as well: theirs said it already.
+                    const throttled = error instanceof ChatRefusal && error.status === 429;
+                    if (!failing && !throttled) {
+                        told.current(error);
+                    }
+                    failing = true;
+                },
             );
-    }, [channel]);
-
-    return online;
+        }
+        beat();
+        const beating = window.setInterval(beat, BEAT_MS);
+        document.addEventListener('visibilitychange', beat);
+        window.addEventListener('pagehide', api.leave);
+        return () => {
+            window.clearInterval(beating);
+            document.removeEventListener('visibilitychange', beat);
+            window.removeEventListener('pagehide', api.leave);
+        };
+    }, [api]);
 }

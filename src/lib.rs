@@ -59,6 +59,7 @@ mod message;
 mod messages;
 mod pins;
 mod preferences;
+mod presence;
 mod provider;
 mod reactions;
 mod reading;
@@ -91,7 +92,7 @@ pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
     BROADCAST_TEXT_BYTES, Change, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent,
-    MessageTranscribed, PinChanged, ReactionChanged, ReadUpTo, StatusChanged, Typing,
+    MessageTranscribed, PinChanged, PresenceChanged, ReactionChanged, ReadUpTo, StatusChanged, Typing,
 };
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
@@ -101,6 +102,7 @@ pub use message::{ClientRef, Message, MessageId, MessageKind, NewMessage, Reacti
 pub use messages::*;
 pub use pins::{MAX_BOOKMARKS, MAX_PINS, bookmark, pin, unbookmark, unpin};
 pub use preferences::{Preferences, membership_of, save_draft, set_preferences};
+pub use presence::{BEAT_SECONDS, ONLINE_SECONDS, beat, leave, online_of};
 pub use provider::ChatServiceProvider;
 pub use reactions::{MAX_REACTIONS, react, unreact};
 pub use reading::{Unread, mark_read, unread_of};
@@ -125,6 +127,9 @@ use laravel::prelude::*;
 /// How often a member may say they are typing.
 const TYPING_PER_MINUTE: u32 = 30;
 
+/// How often a member's pages may say they are there or gone; a page beats about twice a minute while it is seen.
+const PRESENCE_PER_MINUTE: u32 = 10;
+
 /// The chat's routes for the accounts `U`, answered as JSON, for an application to mount under a prefix of its choice:
 ///
 /// ```ignore
@@ -138,7 +143,7 @@ const TYPING_PER_MINUTE: u32 = 30;
 /// message with files.
 pub fn routes<U: ChatUser>(route: &mut Router) {
     use ChatAbility::{CreateChannels, CreateGroups, Use};
-    use http::{Allows, attachments, conversations, messages, status};
+    use http::{Allows, attachments, conversations, messages, presence, status};
 
     route
         .middleware(Authenticate)
@@ -194,6 +199,12 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
                 route.get("/people", messages::people::<U>);
                 route.put("/status", status::update::<U>);
                 route.delete("/status", status::destroy::<U>);
+                route
+                    .put("/presence", presence::update::<U>)
+                    .middleware(Throttle::per_minute(PRESENCE_PER_MINUTE).bucket("chat.presence"));
+                route
+                    .delete("/presence", presence::destroy::<U>)
+                    .middleware(Throttle::per_minute(PRESENCE_PER_MINUTE).bucket("chat.presence"));
                 route.get("/attachments/{attachment}", attachments::show::<U>);
                 route
                     .get("/attachments/{attachment}/file/{viewer}", attachments::file::<U>)
@@ -227,13 +238,12 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
 ///
 /// - `chat.members.person.{id}` (private): everything that happens in the person's conversations, and what concerns
 ///   them alone, such as how far they read.
-/// - `chat.presence` (presence): who is online, as `{ "kind": "person", "id": 12 }` and nothing more.
 ///
-/// Each is for accounts that [may use](ChatAbility::Use) the chat. A conversation has no channel of its own: Reverb
+/// It is for accounts that [may use](ChatAbility::Use) the chat. There is no channel of everyone online either: who
+/// is online goes, as `PresenceChanged`, to who shares a conversation with them, as their status does. A conversation has no channel of its own: Reverb
 /// checks who may listen only when a page subscribes, so a member who left would go on hearing it. Each change goes
 /// to the members it reads after its lock instead, and who left isn't among them. Who has a conversation open isn't
 /// shown either, which would tell who read what.
 pub fn channels<U: ChatUser>(channel: &mut Channels) {
     channel.private("chat.members.person.{person}", http::channels::person::<U>);
-    channel.presence("chat.presence", http::channels::presence::<U>);
 }

@@ -9,6 +9,7 @@ import {
     type ChatProfiled,
     type ChatRow,
     type ChatShownMessage,
+    type ChatOnline,
     type ChatStatused,
     type PageProps,
 } from '@/wayfinder/pages';
@@ -156,6 +157,7 @@ export function show(locale: string, props: Partial<Props> = {}, url = '/chat') 
         conversations: [],
         people,
         statuses: [] as ChatStatused[],
+        online: [] as ChatOnline[],
         opened: null,
         base: '/chat',
         ...props,

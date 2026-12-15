@@ -348,6 +348,11 @@ export type ChatMessageKind = "text" | "system" | "transcript" | "voice";
 export type ChatNotify = "all" | "mentions" | "none";
 
 /**
+ * A member who is online, and until when unless their page says so again.
+ */
+export type ChatOnline = { member: ChatMember, until: string, };
+
+/**
  * The conversation opened: as [`Shown`], with its newest messages.
  */
 export type ChatOpened = { messages: ChatShownMessages, profiles: Array<ChatProfiled>, context_link: ChatContextLink | null, 
@@ -548,6 +553,8 @@ export type VendorChatIndex = {
     people: Array<ChatProfiled>;
     /** The statuses of the people the page shows who share a conversation with the reader, the reader's own included. */
     statuses: Array<ChatStatused>;
+    /** Who among the people the page shows is online, by the same rule as their statuses. */
+    online: Array<ChatOnline>;
     /** The conversation opened, with its newest messages. */
     opened: ChatOpened | null;
     /** Where the chat's routes are, which the page's requests start with. */

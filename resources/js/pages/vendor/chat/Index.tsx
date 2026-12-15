@@ -12,7 +12,7 @@ import { History } from '../../../vendor/chat/history';
 import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
 import { ConversationList } from '../../../vendor/chat/list';
 import { type Panel, panelOf, panelUrl, SidePanel } from '../../../vendor/chat/panels';
-import { useChatEvents, useOnline, useReconnected } from '../../../vendor/chat/realtime';
+import { useChatEvents, usePresence, useReconnected } from '../../../vendor/chat/realtime';
 import { StartConversation } from '../../../vendor/chat/start';
 import {
     type ChatEvent,
@@ -20,7 +20,7 @@ import {
     byKey,
     completed,
     isAbridged,
-    nextStatusEnd,
+    nextEnd,
     opening,
     reduce,
     shown,
@@ -39,7 +39,15 @@ if (typeof window !== 'undefined') {
     window.addEventListener('popstate', () => (fromHistory = true));
 }
 
-export default function Index({ me, conversations, people, statuses, opened, base }: PageProps<'vendor/chat/Index'>) {
+export default function Index({
+    me,
+    conversations,
+    people,
+    statuses,
+    online: onlineNow,
+    opened,
+    base,
+}: PageProps<'vendor/chat/Index'>) {
     const { t } = useTranslation();
     const api = useMemo(() => chatApi(base), [base]);
     const refused = useRefusalToast();
@@ -53,12 +61,13 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                 rows: conversations,
                 people: byKey([...people, ...(opened?.profiles ?? [])]),
                 statuses: byKey(statuses),
+                online: byKey(onlineNow),
                 open: opening(opened),
                 thread: null,
             }
         );
     });
-    const mounted = useRef({ conversations, people, statuses, opened });
+    const mounted = useRef({ conversations, people, statuses, onlineNow, opened });
     const { url } = usePage();
     const panel = useMemo(() => panelOf(url), [url]);
     const pushed = useRef(false);
@@ -88,7 +97,8 @@ export default function Index({ me, conversations, people, statuses, opened, bas
         }
     }
     const [q, setQ] = useState('');
-    const online = useOnline();
+    const online = useMemo(() => new Set(Object.keys(state.online)), [state.online]);
+    usePresence(api, refused);
 
     // The props the page mounted with are its state already; these take only what a visit or a reload brings later.
     useEffect(() => {
@@ -107,16 +117,21 @@ export default function Index({ me, conversations, people, statuses, opened, bas
         }
     }, [statuses]);
     useEffect(() => {
-        const end = nextStatusEnd(state.statuses);
+        if (onlineNow !== mounted.current.onlineNow) {
+            dispatch({ type: 'online', online: onlineNow });
+        }
+    }, [onlineNow]);
+    useEffect(() => {
+        const end = nextEnd({ statuses: state.statuses, online: state.online });
         if (end === null) {
             return;
         }
         const ending = window.setTimeout(
-            () => dispatch({ type: 'statuses ended', now: Date.now() }),
+            () => dispatch({ type: 'ended', now: Date.now() }),
             Math.min(Math.max(0, end - Date.now()), A_DAY_MS),
         );
         return () => window.clearTimeout(ending);
-    }, [state.statuses]);
+    }, [state.statuses, state.online]);
     useEffect(() => {
         if (opened === mounted.current.opened) {
             return;
@@ -156,7 +171,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
                 if (removed.some((member) => sameMember(member, me.member)) && state.open?.id === conversation_id) {
                     router.visit(base);
                 } else if (added.length > 0) {
-                    router.reload({ only: ['conversations', 'people', 'statuses'] });
+                    router.reload({ only: ['conversations', 'people', 'statuses', 'online'] });
                 }
                 break;
             }
@@ -191,7 +206,7 @@ export default function Index({ me, conversations, people, statuses, opened, bas
 
     useChatEvents(me.member, heard);
     useReconnected(() => {
-        router.reload({ only: ['conversations', 'people', 'statuses'] });
+        router.reload({ only: ['conversations', 'people', 'statuses', 'online'] });
         caughtUp().catch(refused);
     });
 

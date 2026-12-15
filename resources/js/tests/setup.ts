@@ -15,7 +15,6 @@ vi.mock('@inertiajs/react', async (importOriginal) => ({
 vi.mock('@laravel/echo-react', () => ({
     useEcho: vi.fn(),
     useConnectionStatus: vi.fn(() => 'connected'),
-    usePresenceChannel: vi.fn(() => ({ channel: () => null, leave: vi.fn(), leaveChannel: vi.fn() })),
 }));
 
 for (const method of [

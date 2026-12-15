@@ -18,6 +18,7 @@ mod order;
 mod pages;
 mod pins;
 mod preferences;
+mod presence;
 mod reactions;
 mod realtime;
 mod requests;

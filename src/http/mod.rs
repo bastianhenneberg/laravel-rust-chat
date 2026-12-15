@@ -10,6 +10,7 @@ pub(crate) mod conversations;
 pub(crate) mod messages;
 #[cfg(feature = "ui")]
 pub(crate) mod pages;
+pub(crate) mod presence;
 pub(crate) mod shown;
 #[cfg(feature = "mcp")]
 pub(crate) mod signed;

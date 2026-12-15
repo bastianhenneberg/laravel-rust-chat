@@ -221,7 +221,7 @@ pub async fn statuses_for(viewer: Member, members: &[Member]) -> laravel::Result
 
 /// The condition that the columns `member_kind` and `member_id` hold a member who shares a conversation with
 /// `viewer`: one subquery for each kind of member, so the statuses come in one statement.
-fn sharing_a_conversation_with(viewer: Member) -> Condition {
+pub(crate) fn sharing_a_conversation_with(viewer: Member) -> Condition {
     let of_kind = |kind: MemberKind| {
         let members = db::table("chat_members")
             .filter(col("conversation_id").is_in(conversations_of(viewer)))
@@ -243,6 +243,17 @@ fn conversations_of(member: Member) -> db::Builder {
 
 /// Tells `member` and everyone who shares a conversation with them that their status is now `status`.
 async fn changed(member: Member, status: Option<Status>) -> laravel::Result<()> {
+    StatusChanged {
+        member,
+        status,
+        recipients: audience_of(member).await?,
+    }
+    .dispatch()
+    .await
+}
+
+/// `member` and everyone who shares a conversation with them: who hears of their status and whether they are online.
+pub(crate) async fn audience_of(member: Member) -> laravel::Result<Vec<Member>> {
     let rows: Vec<MemberColumns> = db::table("chat_members")
         .filter(col("conversation_id").is_in(conversations_of(member)))
         .filter(col("left_at").is_null())
@@ -253,13 +264,7 @@ async fn changed(member: Member, status: Option<Status>) -> laravel::Result<()> 
     recipients.push(member);
     recipients.sort_unstable();
     recipients.dedup();
-    StatusChanged {
-        member,
-        status,
-        recipients,
-    }
-    .dispatch()
-    .await
+    Ok(recipients)
 }
 
 #[derive(Debug, FromRow)]

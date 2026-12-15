@@ -1,8 +1,6 @@
 //! Who may listen to the chat's channels.
 
-use laravel::broadcast;
 use laravel::prelude::*;
-use serde_json::json;
 
 use crate::{ChatAbility, ChatUser};
 
@@ -13,13 +11,4 @@ pub(crate) async fn person<U: ChatUser>(
     user: Authenticated<U>,
 ) -> laravel::Result<bool> {
     Ok(person == user.auth_id().to_string() && user.may(ChatAbility::Use).await?)
-}
-
-/// Who is online: everyone who may use the chat, shown as their kind and key.
-pub(crate) async fn presence<U: ChatUser>(user: Authenticated<U>) -> laravel::Result<Option<broadcast::Member>> {
-    if !user.may(ChatAbility::Use).await? {
-        return Ok(None);
-    }
-    let member = user.member();
-    Ok(Some(broadcast::Member::new(member.to_string(), json!(member))?))
 }

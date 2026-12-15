@@ -44,6 +44,20 @@ async function request<T>(method: Method, url: string, data?: unknown): Promise<
     }
 }
 
+/**
+ * A request that outlives the page, for its goodbye when it is closed: Inertia's client can't keep one alive, so it
+ * sends the XSRF token itself, from the cookie Inertia reads it from.
+ */
+function lastRequest(method: Method, url: string) {
+    const token = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/)?.[1];
+    void fetch(url, {
+        method,
+        keepalive: true,
+        headers: { Accept: 'application/json', ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}) },
+        // Nobody is left to tell when it fails: who hears of the member lets them go when their time runs out.
+    }).catch(() => undefined);
+}
+
 function refusal(error: unknown): ChatRefusal {
     const response = (error as { response?: { status: number; data: string } }).response;
     if (!response) {
@@ -98,6 +112,8 @@ export function chatApi(base: string) {
         draft: (id: number, draft: string | null) => request<null>('put', `${conversation(id)}/draft`, { draft }),
         read: (id: number, upTo: number) => request<unknown>('put', `${conversation(id)}/read`, { up_to: upTo }),
         typing: (id: number) => request<null>('post', `${conversation(id)}/typing`),
+        beat: () => request<null>('put', `${base}/presence`),
+        leave: () => lastRequest('delete', `${base}/presence`),
         direct: (member: ChatMember) =>
             request<{ id: number }>('post', `${base}/directs`, { member: memberKey(member) }),
         group: (title: string | null, members: ChatMember[]) =>

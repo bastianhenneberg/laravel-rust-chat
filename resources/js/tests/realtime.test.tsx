@@ -55,7 +55,7 @@ describe('the page’s channel', () => {
 
         expect(await within(thread).findByText('Im Faden verpasst')).toBeTruthy();
         expect(page.getByRole('list', { name: words('de')('chat.history.label') }).textContent).toContain('Verpasst');
-        expect(reload).toHaveBeenCalledWith({ only: ['conversations', 'people', 'statuses'] });
+        expect(reload).toHaveBeenCalledWith({ only: ['conversations', 'people', 'statuses', 'online'] });
         expect(requests.mock.calls.map(([config]) => config.url)).toContain('/chat/conversations/10/messages?after=10');
         expect(page.getByRole('dialog', { name: words('de')('chat.thread.title') })).toBe(thread);
         expect(page.address()).toBe('/chat/conversations/10?thread=10');

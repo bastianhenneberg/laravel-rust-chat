@@ -103,6 +103,8 @@ fn every_route(c: ConversationId, m: MessageId) -> Vec<Route> {
             Some(json!({ "availability": "asleep" })),
         ),
         route("DELETE", "/chat/status".into(), false, None),
+        route("PUT", "/chat/presence".into(), false, None),
+        route("DELETE", "/chat/presence".into(), false, None),
         // No attachment is sent here: that a member's file stays hidden from others, `files.rs` shows.
         route("GET", "/chat/attachments/1".into(), false, None),
         route("GET", "/chat/attachments/1/file/1".into(), false, None),

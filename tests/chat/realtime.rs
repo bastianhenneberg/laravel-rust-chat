@@ -210,12 +210,12 @@ async fn a_conversation_has_no_channel_to_listen_to(app: Application) -> laravel
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_persons_channel_is_theirs_alone_and_presence_shows_only_who(app: Application) -> laravel::Result<()> {
+async fn a_persons_channel_is_theirs_alone_and_nobody_hears_everyone_online(app: Application) -> laravel::Result<()> {
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
     let barred = User::may_do("Barred", &[]).await?;
 
-    listen(&app, Some(&barred), "presence-chat.presence")
+    listen(&app, Some(&ada), "presence-chat.presence")
         .await
         .assert_forbidden();
     listen(
@@ -234,9 +234,5 @@ async fn a_persons_channel_is_theirs_alone_and_presence_shows_only_who(app: Appl
     listen(&app, Some(&ada), &format!("private-chat.members.person.0{}", ada.id))
         .await
         .assert_forbidden();
-    let present = listen(&app, Some(&ada), "presence-chat.presence").await;
-    present.assert_ok();
-    let data: serde_json::Value = serde_json::from_str(present.json()["channel_data"].as_str().unwrap())?;
-    assert_eq!(data["user_info"], json!({ "kind": "person", "id": ada.id }));
     Ok(())
 }

@@ -229,15 +229,15 @@ woandershin zeigt, nichts Neues erreicht. Keine Weiterleitung wird verfolgt, kei
 
 | Kanal | Wer zuhören darf | Was er trägt |
 |---|---|---|
-| `private-chat.members.person.{id}` | Nur diese Person, solange sie den Chat nutzen darf | Alles aus ihren Unterhaltungen: Nachrichten, Änderungen, Löschungen, Transkripte, Reaktionen, Pins, Mitglieder, Tippen; dazu `ReadUpTo`, wie weit sie gelesen hat |
-| `presence-chat.presence` | Alle, die den Chat nutzen dürfen | Wer online ist, als `{"kind": "person", "id": 12}` und sonst nichts |
+| `private-chat.members.person.{id}` | Nur diese Person, solange sie den Chat nutzen darf | Alles aus ihren Unterhaltungen: Nachrichten, Änderungen, Löschungen, Transkripte, Reaktionen, Pins, Mitglieder, Tippen; `ReadUpTo`, wie weit sie gelesen hat; und der Status derer, die eine Unterhaltung mit ihr teilen, und ob sie online sind |
 
 Eine Unterhaltung hat keinen eigenen Kanal. Reverb prüft nur beim Abonnieren, wer zuhören darf: Ein Mitglied, das
 ausgetreten ist oder entfernt wurde, hörte den Kanal einer Unterhaltung auf einer noch offenen Seite weiter. Deshalb
 liest jede Änderung die Mitglieder der Unterhaltung nach ihrer Sperre und geht an deren eigene Kanäle; wer vorher
 gegangen ist, ist nicht darunter und hört nichts mehr, wie lange seine Seite auch offen bleibt. Das kostet einen Aufruf
 an Reverb je 100 Mitglieder; eine Gruppe von 100 maß im 95. Perzentil 2 ms mehr als ein Kanal. Wer eine Unterhaltung
-offen hat, sieht so auch niemand, was verriete, wer was gelesen hat.
+offen hat, sieht so auch niemand, was verriete, wer was gelesen hat. Einen Kanal aller, die online sind, gibt es auch
+nicht: Seine Mitglieder sähen alle, die zuhören.
 
 Tippen läuft über den Server, `POST /conversations/{c}/typing`, der `Typing` mit dem Mitglied aus der Sitzung an die
 anderen Mitglieder sendet und nichts speichert; ein Browser kann nicht im Namen eines anderen tippen. Die Glocke einer
@@ -247,8 +247,8 @@ gesendet hat, damit diese Seite ersetzen kann, was sie beim Senden zeigte; allen
 er findet nur die eigenen Nachrichten des Autors.
 
 Der Chat schickt nichts von Browser zu Browser: Reverb läuft mit `REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM=none`. Von sich
-aus lässt Reverb Abonnenten flüstern, und auf einem privaten oder Presence-Kanal kann es den Absender nicht nennen; wer
-in `chat.presence` ist, könnte allen, die online sind, dann alles schicken, ohne Namen und an der Drossel vorbei.
+aus lässt Reverb Abonnenten flüstern, und auf einem privaten Kanal kann es den Absender nicht nennen, an der Drossel
+vorbei.
 
 Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
 oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf. Die Seiten von `chat:ui`
@@ -274,6 +274,19 @@ Die Seite von `chat:ui` zeigt eine Erreichbarkeit als Punkt allein in den Tokens
 Form unterscheidet: erreichbar gefüllt in `primary`, abwesend ein Ring in `primary`, beschäftigt gefüllt in
 `destructive`, nicht stören `destructive` mit einem Balken, offline ein Ring in `muted-foreground`. Wer den Bildschirm
 vorlesen lässt, hört den Namen.
+
+### Wer online ist
+
+Ob ein Mitglied online ist, folgt der Regel seines Status: Nur es selbst und wer eine Unterhaltung mit ihm teilt,
+erfahren es, in `online_of` und als `PresenceChanged` auf ihren eigenen Kanälen; eine Liste aller, die online sind,
+gibt es nicht. Eine Seite, die zu sehen ist, sagt es mit `PUT /presence` alle 30 Sekunden und sofort, wenn sie wieder
+zu sehen ist; eine verborgene Seite sagt nichts. Das Mitglied ist `ONLINE_SECONDS` (2 Minuten) nach dem Herzschlag
+online, der geschrieben wurde, und ein Herzschlag wird höchstens einmal in `BEAT_SECONDS` (einer Minute) geschrieben
+und weitergesagt: Eine Seite, die den ganzen Tag offen ist, kostet ein Schreiben und einen Broadcast pro Minute. Wird
+die Seite geschlossen, sagt sie es mit `DELETE /presence`, und wer von dem Mitglied hört, sieht es sofort offline;
+sonst läuft seine Zeit ab. Beide Routen nehmen zusammen 10 Aufrufe pro Minute an. Die Tabelle hält eine Zeile je
+Mitglied, wann es zuletzt zu sehen war, und keinen Verlauf. Ein Agent hat keine Seite und ist nie online; ein
+MCP-Werkzeug dafür gibt es nicht.
 
 ## Dateien und Sprachnachrichten
 
@@ -328,7 +341,7 @@ fehl, wenn die Dateien älter als das Crate sind. Die Seiten lesen ihre Props au
 ein Test des Crates bei den Rust-Typen hält.
 
 Neue Nachrichten, Änderungen, Reaktionen, Abschriften, Tippen, Status und wer online ist, kommen über den eigenen Kanal
-und `chat.presence` an (siehe [Echtzeit](#echtzeit)), mit
+an (siehe [Echtzeit](#echtzeit)), mit
 [`@laravel/echo-react`](https://www.npmjs.com/package/@laravel/echo-react), das `laravel-echo` mitbringt, und
 [`pusher-js`](https://www.npmjs.com/package/pusher-js) für Reverbs Protokoll. Beide stehen unter MIT, werden von
 Laravel und Pusher gepflegt und sind, was die Broadcasting-Anleitung des Frameworks verwendet; die Seiten brauchen sie,
@@ -397,8 +410,8 @@ gibt den Typen `ts_rs::TS`.
 ## Grenzen
 
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
-- Wer den Chat nicht mehr nutzen darf oder gesperrt wird, behält auf einer noch offenen Seite seinen eigenen Kanal
-  und `chat.presence`, bis sie sich neu verbindet: Reverb kann ein Abonnement noch nicht vom Server aus beenden. Er
+- Wer den Chat nicht mehr nutzen darf oder gesperrt wird, behält auf einer noch offenen Seite seinen eigenen Kanal,
+  bis sie sich neu verbindet: Reverb kann ein Abonnement noch nicht vom Server aus beenden. Er
   hört nur, was in Unterhaltungen geschieht, deren Mitglied er noch ist; auch aus denen gehört er entfernt.
 - Ein Webhook fragt, ob sein Mitglied noch Mitglied ist und ob es die Nachricht noch gibt, kurz vor dem Senden, nicht
   unter einer Sperre: Wer genau in diesem Moment geht, kann noch einmal davon hören.
@@ -409,7 +422,8 @@ gibt den Typen `ts_rs::TS`.
   wartete jede höchstens 0,9 bis 1,5 s (PostgreSQL, MySQL, MariaDB); mit 50 ms mehr in `may` 3,3 bis 4,1 s; mit 1,1 s
   mehr endet ein Aufruf nach 30 s mit `503`. Über die Routen fragt der Chat die Anwendung vor der Sperre, und eine
   Öffnung wartete höchstens 0,3 bis 0,6 s. Halte diese Antworten schnell.
-- Lesebestätigungen je Person, Vorschaubilder, das Löschen alter Nachrichten und Anrufe kommen später.
+- Lesebestätigungen je Person, Vorschaubilder, das Löschen alter Nachrichten, Anrufe und ein Status, der offline
+  erscheint, kommen später.
 
 ## Entwickeln
 

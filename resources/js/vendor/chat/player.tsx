@@ -13,7 +13,7 @@ export function clock(milliseconds: number): string {
 }
 
 /**
- * A voice message's player, in the theme's colours: play and pause, how far it played and how long it is. The
+ * A voice message's player, in the theme's colors: play and pause, how far it played and how long it is. The
  * browser's own player shows no length for a recording a browser made, which doesn't say it itself, so the length is
  * the one measured while recording, or else what the browser reads from the file.
  */

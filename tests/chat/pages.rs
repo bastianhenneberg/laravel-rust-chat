@@ -6,10 +6,13 @@ use std::path::{Path, PathBuf};
 
 use laravel::broadcast;
 use laravel::testing::prelude::*;
-use laravel_rust_chat::{Availability, ChatAbility, ChatUser, Status, assert_ui_current, open_direct, set_status};
+use laravel_rust_chat::{
+    Availability, ChatAbility, ChatUser, ONLINE_SECONDS, Status, assert_ui_current, beat, open_direct, set_status,
+};
 use serde_json::{Value, json};
 
 use crate::common::{queries, recording, said};
+use crate::presence::in_seconds;
 use crate::routes::group_with;
 use crate::web::{self, User};
 
@@ -106,6 +109,33 @@ async fn an_opened_group_comes_with_the_status_of_each_member(app: Application) 
 }
 
 #[laravel::test(app = web::create_app)]
+async fn the_page_says_who_is_online_among_who_shares_a_conversation(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    app.freeze_second();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let stranger = User::using("Stranger").await?;
+    let direct = open_direct(ada.member(), grace.member()).await?;
+    said(direct.id, grace.member(), "Hello").await?;
+    beat(grace.member()).await?;
+
+    app.get(format!("/chat/conversations/{}", direct.id))
+        .acting_as(&ada)
+        .await
+        .assert_inertia()
+        .equals(
+            "online",
+            json!([{ "member": person(&grace), "until": in_seconds(ONLINE_SECONDS)? }]),
+        );
+    app.get("/chat")
+        .acting_as(&stranger)
+        .await
+        .assert_inertia()
+        .equals("online", json!([]));
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
 async fn an_opened_conversation_comes_with_its_newest_messages_as_a_document(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::using("Ada").await?;
@@ -160,6 +190,7 @@ async fn the_page_takes_a_fixed_number_of_statements(app: Application) -> larave
         let direct = open_direct(ada.member(), other.member()).await?;
         said(direct.id, other.member(), "Hi").await?;
         set_status(other.member(), Status::new(Availability::Away)).await?;
+        beat(other.member()).await?;
         last = Some(direct.id);
     }
     group_with(&ada, &[]).await?;
@@ -175,11 +206,11 @@ async fn the_page_takes_a_fixed_number_of_statements(app: Application) -> larave
         .assert_ok();
     let show = queries(&statements);
 
-    // The list takes five: the conversations with their last messages (three), the other member of each direct one,
-    // and the statuses. An opened conversation adds five: the conversation, its members, which show the reader's
-    // membership, and its newest messages with their reactions and files.
-    assert_eq!(index.len(), 5, "{index:#?}");
-    assert_eq!(show.len(), 10, "{show:#?}");
+    // The list takes six: the conversations with their last messages (three), the other member of each direct one,
+    // the statuses and who is online. An opened conversation adds five: the conversation, its members, which show the
+    // reader's membership, and its newest messages with their reactions and files.
+    assert_eq!(index.len(), 6, "{index:#?}");
+    assert_eq!(show.len(), 11, "{show:#?}");
     Ok(())
 }
 
