@@ -9,6 +9,7 @@ use laravel::db::{self, Driver, col, values};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 
+use crate::application::Application;
 use crate::messages::CONVERSATION_ARCHIVED;
 use crate::refused::refused;
 use crate::rows::{ConversationRow, MemberRow};
@@ -40,8 +41,9 @@ pub(crate) async fn locked_if_there(id: ConversationId) -> laravel::Result<Optio
         .await
 }
 
-/// The conversation's members now, who hear of a change of it: read after its lock, so that who left before the change
-/// doesn't hear of it.
+/// The conversation's members now who hear of a change of it: read after its lock, so that who left before the change
+/// doesn't hear of it, and as the application's [`ChatDirectory::who_may_hear`](crate::ChatDirectory::who_may_hear)
+/// lets them.
 pub(crate) async fn recipients(conversation: ConversationId) -> laravel::Result<Vec<Member>> {
     let members: Vec<MemberRow> = db::table("chat_members")
         .filter(col("conversation_id").eq(conversation))
@@ -49,7 +51,13 @@ pub(crate) async fn recipients(conversation: ConversationId) -> laravel::Result<
         .order_by(col("id").asc())
         .get()
         .await?;
-    Ok(members.iter().map(MemberRow::member).collect())
+    hearing(members.iter().map(MemberRow::member).collect()).await
+}
+
+/// Who of `members` hear of a change, as the application's
+/// [`ChatDirectory::who_may_hear`](crate::ChatDirectory::who_may_hear) says.
+pub(crate) async fn hearing(members: Vec<Member>) -> laravel::Result<Vec<Member>> {
+    laravel::resolve::<Application>().await?.who_may_hear(members).await
 }
 
 /// The conversation of the message `id`; `404` when it isn't there.

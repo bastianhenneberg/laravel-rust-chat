@@ -24,8 +24,15 @@ export interface Queued {
     thread_root: number | null;
     body: string;
     written_at: string;
+    /**
+     * Its place in the order it was written, in this browser: two written in the same millisecond keep it too. None in
+     * what an earlier version kept, which goes first.
+     */
+    sequence?: number;
     /** Why the server refused it, in the reader's words; it waits to be discarded then. */
     refusal: string | null;
+    /** Refused as its thread's first message is gone: it waits to be discarded, or sent into the conversation. */
+    thread_gone?: true;
 }
 
 interface KeptConversation {
@@ -268,7 +275,9 @@ export function onOutboxChange(listener: () => void): () => void {
 export async function queued(): Promise<Queued[]> {
     const stores = await database();
     const all = (await done(stores.transaction('outbox').objectStore('outbox').getAll())) as Queued[];
-    return all.sort((one, other) => one.written_at.localeCompare(other.written_at));
+    return all.sort(
+        (one, other) => (one.sequence ?? 0) - (other.sequence ?? 0) || one.written_at.localeCompare(other.written_at),
+    );
 }
 
 /** How many messages wait to be sent, without opening what was never kept. */
@@ -280,9 +289,12 @@ export async function unsentCount(): Promise<number> {
 }
 
 /** Lets `message`, written by `me`, wait to be sent; returns whether it waits, which it doesn't in another's browser. */
-export async function queue(me: ChatMember, message: Omit<Queued, 'member'>): Promise<boolean> {
-    const waits = await writeAs(me, ['outbox'], (transaction) => {
-        transaction.objectStore('outbox').put({ ...message, member: ownerKey(me) } satisfies Queued);
+export async function queue(me: ChatMember, message: Omit<Queued, 'member' | 'sequence'>): Promise<boolean> {
+    const waits = await writeAs(me, ['outbox'], async (transaction) => {
+        const outbox = transaction.objectStore('outbox');
+        const before = (await done(outbox.getAll())) as Queued[];
+        const sequence = Math.max(0, ...before.map((waiting) => waiting.sequence ?? 0)) + 1;
+        outbox.put({ ...message, member: ownerKey(me), sequence } satisfies Queued);
     });
     notifyOutbox();
     return waits;
@@ -295,10 +307,24 @@ export async function unqueue(clientRef: string): Promise<void> {
     notifyOutbox();
 }
 
-/** Lets `message` wait with why the server refused it, for `me`, who wrote it. */
-export async function refuse(me: ChatMember, message: Queued, refusal: string): Promise<void> {
+/**
+ * Lets `message` wait with why the server refused it, for `me`, who wrote it; `threadGone` when it was refused as its
+ * thread's first message is gone.
+ */
+export async function refuse(me: ChatMember, message: Queued, refusal: string, threadGone = false): Promise<void> {
     await writeAs(me, ['outbox'], (transaction) => {
-        transaction.objectStore('outbox').put({ ...message, refusal } satisfies Queued);
+        transaction
+            .objectStore('outbox')
+            .put({ ...message, refusal, ...(threadGone ? { thread_gone: true } : {}) } satisfies Queued);
+    });
+    notifyOutbox();
+}
+
+/** Lets `message`, refused as its thread is gone, wait to be sent into the conversation instead, for `me`. */
+export async function intoConversation(me: ChatMember, message: Queued): Promise<void> {
+    const { thread_gone: _gone, ...rest } = message;
+    await writeAs(me, ['outbox'], (transaction) => {
+        transaction.objectStore('outbox').put({ ...rest, thread_root: null, refusal: null } satisfies Queued);
     });
     notifyOutbox();
 }

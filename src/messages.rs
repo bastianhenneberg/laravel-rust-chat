@@ -86,6 +86,9 @@ laravel_rust_support::messages! {
     ONLY_OWNERS_ARCHIVE = "Only an owner of the conversation can archive it.";
     /// The refusal of archiving or deleting a direct conversation for both of its members.
     DIRECT_STAYS = "A direct conversation can only be archived for yourself.";
+    /// The refusal of bringing back the channel of a context by an owner or a moderator who may no longer open it, as
+    /// when the context was deleted.
+    CHANNEL_STAYS_ARCHIVED = "You can't bring back the channel of a record you may no longer open.";
     /// The refusal of `<@all>` by someone the application doesn't let mention everyone.
     MENTION_EVERYONE_NOT_ALLOWED = "You can't mention everyone in a conversation.";
     /// The refusal of a voice message by someone the application doesn't let send one.

@@ -4,6 +4,35 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.2.1 – 2026-12-15
+
+### Added
+
+- `ChatDirectory::who_may_hear(members)`: who of a change's members still hears of it, asked once for all of them. An
+  account switched off, or one that lost the right to use the chat, hears nothing more on a page it kept open, which
+  Reverb keeps connected. Its default lets everyone hear, as before.
+- `opened_channels_after(after, kind, limit)`: the contexts of the channels opened, one page at a time and of one kind
+  if asked, for an application with many channels.
+- `CHANNEL_STAYS_ARCHIVED`, the refusal of bringing back a context's channel by someone who may no longer open it.
+- A message written offline in a thread that is gone since waits in its conversation, which the page offers to send it
+  into. Run `laravel chat:ui`.
+
+### Changed
+
+- `unarchive` and `unarchive_as_moderator` bring back the channel of a context only while who does it may open the
+  context; `unarchive_context` brings it back always. Until now an owner brought back a channel whose record was
+  deleted, and it could be written in again.
+- `archive_context` and `unarchive_context` take the lock all openings share first: an opening of the channel at the
+  same time no longer leaves an open channel for a record that is gone.
+- The page, opened without a connection at a conversation's address from a copy of another address, opens that
+  conversation from what the browser kept, instead of the list.
+- On a narrow screen the header of a conversation shows its whole name: the way back is an arrow, named for who
+  doesn't see it, and the pinned messages a pin with their number.
+- Without a connection the page shows nobody as online or offline, the reader included, and the reader's status can't
+  be set.
+- A tab whose reader signed out elsewhere says so when something is written, keeps it in the field and loads again.
+- What waits to be sent goes in the order it was written, also two in the same millisecond.
+
 ## 0.2.0 – 2026-12-15
 
 ### Breaking

@@ -410,8 +410,8 @@ heard_by_their_recipients!(
 /// The most a message's broadcast holds with its text or transcript.
 ///
 /// Reverb takes 10 000 bytes in one call by default, the names of up to 100 channels among them, and Pusher as much in
-/// one event; a message's text or a transcript alone may be longer. Above this the broadcast leaves the text out and says
-/// `"abridged": true`, and a page that hears it reads the message from the routes. Listeners get the whole event
+/// one event; a message's text or a transcript alone may be longer. Above this the broadcast leaves the text out and
+/// says `"abridged": true`, and a page that hears it reads the message from the routes. Listeners get the whole event
 /// either way.
 pub const BROADCAST_TEXT_BYTES: usize = 4_000;
 

@@ -147,6 +147,19 @@ pub trait ChatDirectory: Send + Sync + 'static {
     /// It runs under the lock all openings share when the MCP tools `chat_direct_open` and `chat_channel_open` call it:
     /// keep it fast.
     fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
+
+    /// Which of `members` still hear of what happens in their conversations, all in one go: an account that was
+    /// switched off, or that lost the right to use the chat, is left out. The chat asks it once for each change it
+    /// broadcasts, and leaves out who it leaves out.
+    ///
+    /// Reverb asks who may listen on a member's channel only when a page subscribes to it. A page that was open when
+    /// its account was switched off stays connected until it is closed or loses its connection, but with this, it
+    /// hears nothing more: no message, no name, no status. Without it, everyone a change is for hears of it.
+    ///
+    /// It runs in the transaction of every change of a conversation: keep it to one read.
+    fn who_may_hear(&self, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+        std::future::ready(Ok(members.to_vec()))
+    }
 }
 
 /// How the application shows a context: its title and where it is.
@@ -261,6 +274,7 @@ trait AnyDirectory: Send + Sync {
     fn profiles<'a>(&'a self, members: &'a [Member]) -> Answer<'a, HashMap<Member, Profile>>;
     fn search<'a>(&'a self, viewer: Member, text: &'a str, limit: usize) -> Answer<'a, Vec<(Member, Profile)>>;
     fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
+    fn who_may_hear<'a>(&'a self, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
 }
 
 impl<T: ChatDirectory> AnyDirectory for T {
@@ -274,6 +288,10 @@ impl<T: ChatDirectory> AnyDirectory for T {
 
     fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
         Box::pin(ChatDirectory::reachable(self, by, members))
+    }
+
+    fn who_may_hear<'a>(&'a self, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
+        Box::pin(ChatDirectory::who_may_hear(self, members))
     }
 }
 
@@ -380,6 +398,17 @@ impl Application {
             Some(directory) if !members.is_empty() => directory.profiles(members).await,
             _ => Ok(HashMap::new()),
         }
+    }
+
+    /// Which of `members` hear of a change, in their order; all of them without a directory.
+    pub(crate) async fn who_may_hear(&self, mut members: Vec<Member>) -> laravel::Result<Vec<Member>> {
+        if let Some(directory) = &self.directory
+            && !members.is_empty()
+        {
+            let hearing = directory.who_may_hear(&members).await?;
+            members.retain(|member| hearing.contains(member));
+        }
+        Ok(members)
     }
 
     /// The people and agents found for `text`; none without a directory.

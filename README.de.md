@@ -46,6 +46,7 @@ providers.add(ChatServiceProvider::new());
 | `channel_of(&context)` | Der Kanal eines Bezugs, wenn er eröffnet wurde: nur, ob es ihn gibt, damit die Seite eines Datensatzes einen Weg dorthin zeigt; wer beitreten darf, sagt weiter `ChatContext::may_open` |
 | `sync_channel(&context)`, `SyncChannel::of(context)` | Gleicht den Kanal eines Bezugs mit dem Bezug ab: Wer daran teilnimmt und nie dazugehörte, tritt bei; eine Person, der `may_open` es jetzt verweigert, wird herausgenommen und kommt zurück, sobald sie teilnimmt oder ihn wieder öffnen darf; gefragt wird einmal über `ChatContext::who_may_open`. Wer den Kanal verlassen hat, kommt nicht von selbst zurück; Agenten bleiben, und ein archivierter Kanal bleibt, wie er ist. Die Anwendung startet den Job aus ihren eigenen Ereignissen, etwa wenn jemand ins Team eines Projekts kommt |
 | `channels_of(member)`, `opened_channels()` | Die Bezüge der Kanäle, in denen ein Mitglied einen Platz hat oder hatte, auch einen, aus dem es herausgenommen wurde, und aller eröffneten Kanäle, die ältesten zuerst, mit je einer Abfrage: Die Anwendung gleicht jeden mit `SyncChannel` ab, wenn sich ändert, was sie berühren kann, etwa die Rechte einer Person oder einer Rolle |
+| `opened_channels_after(after, kind, limit)` | Dasselbe wie `opened_channels()`, seitenweise und auf Wunsch nur einer Art: `OpenedChannels { contexts, next }`, wobei `next` das `after` der nächsten Seite ist, für eine Anwendung mit vielen Kanälen |
 | `add_members(conversation, by, members)` | Ein Besitzer fügt Mitglieder hinzu; wer dazukommt, hat das Bisherige gelesen |
 | `remove_member(conversation, by, member)` | Ein Mitglied geht, oder ein Besitzer entfernt es; seine Lesezeichen darin gehen mit; geht der letzte Besitzer, übernimmt das Mitglied, das zuerst dazukam |
 | `set_preferences(conversation, member, Preferences::new()…)` | Die eigenen Einstellungen eines Mitglieds: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` und ihr Gegenteil |
@@ -102,7 +103,7 @@ Die Routen fragen die Anwendung fünf Dinge, je ein Trait, das sie umsetzt:
 |---|---|---|
 | `ChatAccount` | wer handelt: der Benutzer und das Konto eines Agenten | `member()`: wer handelt, eine Person oder ein Agent; `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
 | `ChatUser` | der Kontotyp von `routes::<User>`, ein `ChatAccount`, das sich anmeldet | `type Account`: wer an einer signierten Adresse und über die Werkzeuge handeln darf; `account(member)`: dieses Konto, wo keine Sitzung es nennt |
-| `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, die Personen, die eine Erwähnung findet, und wen eine Person in eine Unterhaltung holen darf |
+| `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, die Personen, die eine Erwähnung findet, wen eine Person in eine Unterhaltung holen darf, und wer noch von Änderungen hört (`who_may_hear`, alle, solange sie nichts anderes sagt) |
 | `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand, oder wer von mehreren auf einmal (`who_may_open`), seinen Kanal öffnen oder ihm beitreten darf |
 | `ChatEvents` | `ChatServiceProvider::events` | eine neue Nachricht, die anderswo angekündigt wird, etwa als Push, an alle, die sie laut Einstellungen hören, in einem Queue-Job |
 
@@ -265,6 +266,13 @@ gegangen ist, ist nicht darunter und hört nichts mehr, wie lange seine Seite au
 an Reverb je 100 Mitglieder; eine Gruppe von 100 maß im 95. Perzentil 2 ms mehr als ein Kanal. Wer eine Unterhaltung
 offen hat, sieht so auch niemand, was verriete, wer was gelesen hat. Einen Kanal aller, die online sind, gibt es auch
 nicht: Seine Mitglieder sähen alle, die zuhören.
+
+Dasselbe gilt für ein Konto, das abgeschaltet wurde oder das Recht verlor, den Chat zu nutzen, während seine Seite
+offen bleibt: Reverb hält die Verbindung, weil es nur beim Abonnieren fragt, und Reverbs Aufruf, der die Verbindungen
+eines Nutzers beendet, erreicht nur Mitglieder eines Presence-Kanals. `ChatDirectory::who_may_hear` sagt deshalb für alle
+Mitglieder einer Änderung auf einmal, wer noch davon hört; der Chat sendet an niemanden, den sie weglässt, und die
+offene Seite hört nichts mehr: keine Nachricht, keinen Namen, keinen Status. Sie läuft in der Transaktion der Änderung
+und sollte deshalb ein Lesezugriff sein.
 
 Tippen läuft über den Server, `POST /conversations/{c}/typing`, der `Typing` mit dem Mitglied aus der Sitzung an die
 anderen Mitglieder sendet und nichts speichert; ein Browser kann nicht im Namen eines anderen tippen. Die Glocke einer
@@ -429,8 +437,13 @@ Schlüssel, mit dem er gesendet wird, und geht raus, sobald der Server wieder an
 online ist, und nach einer Weile erneut, solange er es nicht ist. Der Schlüssel sorgt dafür, dass er einmal ankommt,
 auch nach einer verlorenen Antwort. Dateien und Sprachnachrichten brauchen eine Verbindung. Was wartet, steht unter den
 Nachrichten und in der Liste und lässt sich zurückziehen; was der Server ablehnt, wartet mit dem Grund, bis es
-verworfen wird. Nur einer der Tabs der lesenden Person sendet zur Zeit; ist die Sitzung abgelaufen, hört das Senden auf,
-und die Seite führt zur Anmeldung.
+verworfen wird. Eine Nachricht, die in einem Faden geschrieben wurde, dessen erste Nachricht inzwischen gelöscht ist, wartet in der
+Unterhaltung und lässt sich stattdessen in die Unterhaltung senden. Nachrichten gehen in der Reihenfolge raus, in der
+sie geschrieben wurden, auch zwei aus derselben Millisekunde. Nur einer der Tabs der lesenden Person sendet zur Zeit;
+ist die Sitzung abgelaufen, hört das Senden auf, und die Seite führt zur Anmeldung. Ein Tab, dessen Person sich
+anderswo abgemeldet hat oder nach der sich jemand anders angemeldet hat, behält das Geschriebene im Feld, sagt es und
+wird neu geladen. Ohne Verbindung zeigt die Seite niemanden als online oder offline, auch die lesende Person nicht:
+Sie weiß es nicht.
 
 Die Seite des Chats liest, behält und sendet nichts, bevor sie das Behaltene der lesenden Person zugeordnet hat: Was ein
 anderes Mitglied, niemand Bekanntes oder sie selbst vor zu langer Zeit behalten hat, vergisst sie zuerst. Jedes
@@ -445,7 +458,9 @@ Skript der Seite es nicht kann. Was 14 Tage nicht genutzt wurde, verschwindet.
 
 Eine Unterhaltung ohne Verbindung zu öffnen braucht die Seite selbst: Ein Service Worker der Anwendung beantwortet
 einen Seitenaufruf der Routen des Chats aus seinem Cache, wenn das Netz ausfällt. Die Seiten bringen keinen mit, weil
-eine Anwendung einen Service Worker für alle ihre Seiten hat.
+eine Anwendung einen Service Worker für alle ihre Seiten hat. Eine behaltene Kopie der Seite dient jeder Adresse des
+Chats: Die Seite öffnet die Unterhaltung, die die Adresse des Browsers nennt, aus dem Behaltenen, unter welcher Adresse
+die Kopie auch genommen wurde.
 
 ## Datenschutz (DSGVO)
 
@@ -466,7 +481,11 @@ Unterhaltung, und sagt mit `ChatPruned`, was er gelöscht hat.
 **Für alle archivieren und löschen.** `archive` lässt wen, dem sie gehört, `archive_as_moderator` wen, der moderiert,
 eine Gruppe oder einen Kanal archivieren: Sie wandert ins Archiv jedes Mitglieds, niemand sendet, ändert, reagiert,
 heftet an, fügt Mitglieder hinzu oder tritt bei (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter,
-und `unarchive` holt sie zurück. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
+und `unarchive` holt sie zurück. Den Kanal eines Bezugs holt das nur zurück, solange, wer ihn zurückholt, den Bezug
+öffnen darf, wie `ChatContext::may_open` sagt: Einer, der archiviert wurde, weil sein Eintrag gelöscht ist, bleibt im
+Archiv (`CHANNEL_STAYS_ARCHIVED`), es sei denn, die Anwendung holt ihn mit `unarchive_context` zurück.
+`archive_context` und `unarchive_context` nehmen zuerst die Sperre, die alle Eröffnungen teilen: Eine Eröffnung des
+Kanals, die zur selben Zeit läuft, endet vorher, und ihr Kanal wird mit archiviert. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
 (`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und Dateien, für wen,
 der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`, `ConversationUnarchived` und
 `ConversationDeleted`.

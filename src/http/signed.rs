@@ -50,8 +50,8 @@ async fn signed_for<U: ChatUser>(key: &str) -> laravel::Result<U::Account> {
     U::account(member).await?.or_abort(404)
 }
 
-/// `GET /exports/{account}`, signed: the account's export as one ZIP archive, while it may use the chat and export, asked
-/// when the address is used, without a session.
+/// `GET /exports/{account}`, signed: the account's export as one ZIP archive, while it may use the chat and export,
+/// asked when the address is used, without a session.
 pub(crate) async fn export_for_account<U: ChatUser>(Params(account): Params<String>) -> laravel::Result<Download> {
     let user = signed_for::<U>(&account).await?;
     laravel::abort_unless(

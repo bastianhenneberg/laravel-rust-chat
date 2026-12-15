@@ -2,11 +2,12 @@
 
 use laravel::db::{self, col, values};
 
+use crate::application::Application;
 use crate::conversations::touch;
 use crate::erasing::erase_conversation;
 use crate::events::{ConversationArchived, ConversationDeleted, ConversationUnarchived};
-use crate::locking::{ATTEMPTS, locked, membership, now, recipients};
-use crate::messages::{DIRECT_STAYS, ONLY_OWNERS_ARCHIVE};
+use crate::locking::{ATTEMPTS, Opening, locked, locked_for_opening, membership, now, recipients};
+use crate::messages::{CHANNEL_STAYS_ARCHIVED, DIRECT_STAYS, ONLY_OWNERS_ARCHIVE};
 use crate::refused::refused;
 use crate::rows::ConversationRow;
 use crate::{Context, Conversation, ConversationId, ConversationKind, Member, Role, channel_of};
@@ -40,48 +41,67 @@ pub async fn archive_as_moderator(conversation: ConversationId, moderator: Membe
 /// Brings the group or channel back from the archive of everyone, as its owner `by`: its retention starts again from
 /// its messages, and it can be written in again.
 ///
+/// The channel of a context comes back only while `by` may open it, as
+/// [`ChatContext::may_open`](crate::ChatContext::may_open) says: one archived as its context was deleted stays in the
+/// archive until its retention ran out, unless the application brings it back with [`unarchive_context`].
+///
 /// # Errors
 ///
-/// As [`archive`].
+/// As [`archive`], and [`Refused`](crate::Refused) (`403`) for the channel of a context `by` may no longer open.
 pub async fn unarchive(conversation: ConversationId, by: Member) -> laravel::Result<Conversation> {
     set_archived(conversation, Some(by), Acting::Owner, false).await
 }
 
-/// Brings the group or channel back as [`unarchive`] does, as `moderator`, who needn't own it.
+/// Brings the group or channel back as [`unarchive`] does, as `moderator`, who needn't own it; the channel of a context
+/// only while `moderator` may open it.
 ///
 /// # Errors
 ///
-/// As [`archive_as_moderator`].
+/// As [`archive_as_moderator`], and [`Refused`](crate::Refused) (`403`) for the channel of a context `moderator` may no
+/// longer open.
 pub async fn unarchive_as_moderator(conversation: ConversationId, moderator: Member) -> laravel::Result<Conversation> {
     set_archived(conversation, Some(moderator), Acting::Moderator, false).await
 }
 
-/// Archives the channel of `context` for everyone, when the context itself is archived.
+/// Archives the channel of `context` for everyone, when the context itself is archived or deleted.
 ///
 /// The application calls it when, say, a project is finished: from then on the [`Retention`](crate::Retention) for
 /// archived conversations runs. Nothing when the context has no channel.
+///
+/// It takes the lock all openings share first: an opening of the channel that runs meanwhile ends before, and the
+/// channel it opened is archived, instead of staying open for a context that is gone.
 ///
 /// # Errors
 ///
 /// The database's error.
 pub async fn archive_context(context: &Context) -> laravel::Result<Option<Conversation>> {
-    match channel_of(context).await? {
-        Some(channel) => Ok(Some(set_archived(channel, None, Acting::Application, true).await?)),
-        None => Ok(None),
-    }
+    Box::pin(set_context_archived(context, true)).await
 }
 
 /// Brings the channel of `context` back, as the application does when the context comes back from its archive.
-/// Nothing when the context has no channel.
+///
+/// Nothing when the context has no channel. It takes the lock all openings share first, as [`archive_context`] does.
 ///
 /// # Errors
 ///
 /// The database's error.
 pub async fn unarchive_context(context: &Context) -> laravel::Result<Option<Conversation>> {
-    match channel_of(context).await? {
-        Some(channel) => Ok(Some(set_archived(channel, None, Acting::Application, false).await?)),
-        None => Ok(None),
-    }
+    Box::pin(set_context_archived(context, false)).await
+}
+
+/// Boxed by its callers: the change's transaction inside this one would make every caller's future large.
+async fn set_context_archived(context: &Context, is_archived: bool) -> laravel::Result<Option<Conversation>> {
+    let context = context.clone();
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked_for_opening(&Opening::Context(context.clone())).await?;
+        match channel_of(&context).await? {
+            Some(channel) => Ok(Some(
+                set_archived(channel, None, Acting::Application, is_archived).await?,
+            )),
+            None => Ok(None),
+        }
+    })
+    .await
 }
 
 /// Deletes the group or channel for everyone, as `moderator`.
@@ -134,6 +154,7 @@ async fn set_archived(
     acting: Acting,
     is_archived: bool,
 ) -> laravel::Result<Conversation> {
+    let application = laravel::resolve::<Application>().await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let mut conversation: ConversationRow = locked(conversation).await?;
         if let Some(by) = by {
@@ -147,6 +168,14 @@ async fn set_archived(
         }
         if conversation.archived_at.is_some() == is_archived {
             return conversation.into_conversation();
+        }
+        if !is_archived
+            && let Some(by) = by
+            && let Some(context) = conversation.context()?
+            && application.knows_contexts()
+            && !application.may_open(by, &context).await?
+        {
+            return Err(refused(CHANNEL_STAYS_ARCHIVED));
         }
 
         let archived_at = if is_archived { Some(now()?) } else { None };

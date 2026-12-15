@@ -343,7 +343,8 @@ pub(crate) async fn destroy_member<U: ChatUser>(
     Ok(NoContent)
 }
 
-/// `actor`, a member of the conversation `id` as `role`, takes `member` out: themselves, as an owner, or as a moderator.
+/// `actor`, a member of the conversation `id` as `role`, takes `member` out: themselves, as an owner, or as a
+/// moderator.
 pub(crate) async fn removed(
     id: ConversationId,
     actor: &impl ChatAccount,

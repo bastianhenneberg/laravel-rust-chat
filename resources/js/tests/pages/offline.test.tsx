@@ -71,6 +71,17 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         expect(requests.mock.calls.map(([config]) => config.url)).not.toContain('/chat/conversations/10/messages');
     });
 
+    it('opens the conversation at the address the browser opened, from the copy of the list it was given', async () => {
+        await keptBefore();
+        network(false);
+
+        const page = show(locale, { conversations: [] }, '/chat', '/chat/conversations/10');
+
+        const history = await screen.findByRole('list', { name: t('chat.history.label') });
+        expect(within(history).getByText('Kept hello')).toBeTruthy();
+        expect(page.address()).toBe('/chat/conversations/10');
+    });
+
     it('keeps what is written, shows that it waits, and sends it once when the connection is back', async () => {
         await keptBefore();
         const requests = server(({ method, url }) =>
@@ -174,6 +185,43 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         expect(await keptConversation(10)).toBeNull();
     });
 
+    it('offers to send into the conversation what was written in a thread that is gone since', async () => {
+        await keptBefore();
+        await queue(ada, { ...written('web:thread-1', 'In the thread'), thread_root: 5 });
+        const requests = server(({ method, url, data }) => {
+            if (method !== 'post' || !url.endsWith('/messages')) {
+                return undefined;
+            }
+            return (data as { thread_root: number | null }).thread_root === null
+                ? { status: 201, body: message(8, ada, 'In the thread', 10) }
+                : {
+                      status: 422,
+                      body: {
+                          message: 'The given data was invalid.',
+                          errors: {
+                              thread_root: ["Reply to a message of this conversation that isn't a reply itself."],
+                          },
+                      },
+                  };
+        });
+        const row = direct(10, grace, null);
+
+        show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+
+        await userEvent.click(await screen.findByRole('button', { name: t('chat.offline.into_conversation') }));
+
+        toasted('success', 'chat.toasts.into_conversation');
+        await waitFor(() => expect(posts(requests)).toHaveLength(2));
+        expect(posts(requests).map(([config]) => (config.data as { thread_root: number | null }).thread_root)).toEqual([
+            5,
+            null,
+        ]);
+        await waitFor(async () => expect(await queued()).toEqual([]));
+        expect(
+            within(screen.getByRole('list', { name: t('chat.history.label') })).getByText('In the thread'),
+        ).toBeTruthy();
+    });
+
     it('shows what was kept since, when the page came from an earlier visit', async () => {
         await keptBefore();
         server();
@@ -204,11 +252,33 @@ describe('what someone else kept in this browser', () => {
         const row = direct(10, grace, null);
 
         show('en', { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        const shownAtAnyTime = vi.fn(() => screen.queryByText('Secret of Grace') !== null);
+        const watching = new MutationObserver(shownAtAnyTime);
+        watching.observe(document.body, { childList: true, subtree: true, characterData: true });
 
         await waitFor(async () => expect(await queued()).toEqual([]));
         await new Promise((resolve) => setTimeout(resolve, 200));
+        watching.disconnect();
         expect(posts(requests)).toEqual([]);
+        expect(shownAtAnyTime.mock.results.some(({ value }) => value === true)).toBe(false);
         expect(screen.queryByText('Secret of Grace')).toBeNull();
+    });
+
+    it('keeps what the reader writes in the field once another took the browser over, and says so', async () => {
+        const t = words('en');
+        server();
+        const row = direct(10, grace, null);
+        show('en', { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        await keepFor(grace);
+        network(false);
+        const composer = screen.getByRole('textbox', { name: t('chat.composer.label') });
+
+        await userEvent.type(composer, 'Not for Grace{Enter}');
+
+        await waitFor(() => toasted('error', 'chat.toasts.signed_out'));
+        expect(reload).toHaveBeenCalled();
+        expect((composer as HTMLTextAreaElement).value).toBe('Not for Grace');
+        expect(await queued()).toEqual([]);
     });
 
     it('discards a message someone else wrote, even among the reader’s own, and sends only theirs', async () => {

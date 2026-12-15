@@ -148,7 +148,6 @@ async function caughtUpKept(me: ChatMember, api: ChatApi, rows: ChatRow[], open:
  */
 export function useKeeping({
     me,
-    url,
     api,
     state,
     opened,
@@ -156,8 +155,6 @@ export function useKeeping({
     t,
 }: {
     me: ChatMember;
-    /** The page's address, as Inertia gives it. */
-    url: string;
     api: ChatApi;
     state: ChatState;
     opened: ChatOpened | null;
@@ -186,8 +183,9 @@ export function useKeeping({
                 dispatch({ type: 'rows', rows: list.rows });
                 dispatch({ type: 'profiles', profiles: list.people });
             }
-            // The page may come from the service worker's cache, as it was another time: what was kept since is newer.
-            const id = conversationAt(api, new URL(url, window.location.origin).pathname);
+            // The page may come from the service worker's cache, as it was another time and at the list's address,
+            // whatever address the browser opened: what was kept since is newer, and the address says what to show.
+            const id = conversationAt(api, window.location.pathname);
             const shown = opened?.conversation.id ?? null;
             if (id !== null || shown !== null) {
                 await showKept(api, id, 'replace', words.current, id === shown);
@@ -338,7 +336,7 @@ export function useOutbox(
                         break;
                     }
                     const reason = errorText(words.current, refusal);
-                    await refuse(me, message, reason);
+                    await refuse(me, message, reason, refusal.status === 422 && 'thread_root' in refusal.errors);
                     if (refusal.status === 404) {
                         await forgetConversation(message.conversation);
                     }

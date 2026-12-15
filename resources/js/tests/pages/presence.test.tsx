@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { ada, alan, channel, direct, grace, message, server, show, words } from '../chat';
+import { ada, alan, channel, direct, grace, message, network, opened, server, show, words } from '../chat';
 
 const flash = vi.spyOn(router, 'flash');
 
@@ -44,6 +44,30 @@ describe.each(['de', 'en'])('who is online (%s)', (locale) => {
 
         channel().emit('PresenceChanged', { member: grace, until: null, at: '2026-12-15T10:01:00Z' });
         expect(dot(0).getByRole('img', { name: t('chat.status.offline') })).toBeTruthy();
+    });
+
+    it('claims nobody’s presence without a connection, the reader’s own among it, and shows it again with one', () => {
+        server();
+        const row = direct(10, grace, message(5, grace, 'Hello'));
+        show(locale, {
+            conversations: [row],
+            opened: opened(row, []),
+            online: [{ member: grace, until: '2099-12-15T10:02:00Z' }],
+        });
+        expect(screen.getAllByRole('img', { name: t('chat.status.available') })).toHaveLength(2);
+
+        network(false);
+
+        expect(screen.queryAllByRole('img', { name: t('chat.status.available') })).toEqual([]);
+        expect(screen.queryAllByRole('img', { name: t('chat.status.offline') })).toEqual([]);
+        const status = screen.getByRole('button', { name: t('chat.status.offline') });
+        expect(status).toHaveProperty('disabled', true);
+        expect(screen.queryByRole('button', { name: t('chat.status.available') })).toBeNull();
+
+        network(true);
+
+        expect(screen.getAllByRole('img', { name: t('chat.status.available') })).toHaveLength(2);
+        expect(screen.getByRole('button', { name: t('chat.status.available') })).toHaveProperty('disabled', false);
     });
 
     it('keeps what it heard last of someone by when their page said it, not by when it arrived', () => {

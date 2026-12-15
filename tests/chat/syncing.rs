@@ -9,9 +9,10 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{
-    ChatAccount, ChatContext, ChatServiceProvider, Context, ContextLink, ConversationId, Member, MembersChanged,
-    NewChannel, SyncChannel, archive_context, channel_of, channels_of, conversation, join_channel, membership_of,
-    open_channel, opened_channels, remove_member, remove_member_as_moderator, sync_channel,
+    CHANNEL_STAYS_ARCHIVED, ChatAccount, ChatContext, ChatServiceProvider, Context, ContextLink, ConversationId,
+    Member, MembersChanged, NewChannel, OpenedChannels, Refused, SyncChannel, archive_context, channel_of, channels_of,
+    conversation, join_channel, membership_of, open_channel, opened_channels, opened_channels_after, remove_member,
+    remove_member_as_moderator, sync_channel, unarchive, unarchive_as_moderator, unarchive_context,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, recording, said};
@@ -187,6 +188,77 @@ async fn an_archived_channel_stays_as_it_is(_app: Application) -> laravel::Resul
     assert_eq!((synced.added, synced.removed), (Vec::new(), Vec::new()));
     assert_eq!(members(channel.id).await?, [ADA, GRACE]);
     broadcasts.assert_nothing_broadcasted();
+    Ok(())
+}
+
+/// Whether the channel of `id` is archived for everyone, as the database holds it.
+async fn is_archived(id: ConversationId) -> laravel::Result<bool> {
+    let archived_at: Option<Timestamp> = db::table("chat_conversations")
+        .filter(col("id").eq(id))
+        .value("archived_at")
+        .await?
+        .flatten();
+    Ok(archived_at.is_some())
+}
+
+// A channel archived as its record was deleted, or with the rights to it, comes back for its owner or a moderator only
+// while they may open its record: otherwise it would be written in again for a record nobody may open, and the
+// retention of the archive would never run out. The application brings it back whenever it says so.
+#[laravel::test(app = create_app)]
+async fn an_owner_or_moderator_brings_a_channel_back_only_while_they_may_open_its_context(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    on_team(ADA).await?;
+    on_team(ALAN).await?;
+    let channel = open_channel(ADA, NewChannel::of(project())).await?;
+    join_channel(channel.id, ALAN).await?;
+    archive_context(&project()).await?;
+    off_team(ADA).await?;
+    off_team(ALAN).await?;
+
+    for refused in [
+        unarchive(channel.id, ADA).await.unwrap_err(),
+        unarchive_as_moderator(channel.id, ALAN).await.unwrap_err(),
+    ] {
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            refused.downcast_ref::<Refused>().map(|refused| refused.message),
+            Some(CHANNEL_STAYS_ARCHIVED)
+        );
+    }
+    assert!(is_archived(channel.id).await?);
+
+    on_team(ALAN).await?;
+    assert!(!unarchive_as_moderator(channel.id, ALAN).await?.is_archived());
+    archive_context(&project()).await?;
+    assert!(!unarchive_context(&project()).await?.expect("the channel").is_archived());
+    assert!(!is_archived(channel.id).await?);
+    Ok(())
+}
+
+// Archiving the channel of a context takes the lock all openings share before it reads anything: an opening that runs
+// meanwhile ends first, and the channel it opened for a record that is gone is archived with it.
+#[laravel::test(app = create_app)]
+async fn archiving_a_context_locks_the_openings_first(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    on_team(ADA).await?;
+    open_channel(ADA, NewChannel::of(project())).await?;
+
+    let statements = recording();
+    archive_context(&project()).await?;
+
+    let statements = statements.lock().unwrap();
+    let first = statements
+        .iter()
+        .position(|(_, sql)| sql.contains("chat_conversations") || sql.contains("chat_locks"))
+        .unwrap_or_else(|| panic!("nothing read: {statements:#?}"));
+    let (driver, sql) = &statements[first];
+    assert!(
+        sql.starts_with("select") && sql.contains("chat_locks"),
+        "{statements:#?}"
+    );
+    assert!(sql.contains("for update") || *driver == Driver::Sqlite, "{sql}");
     Ok(())
 }
 
@@ -627,6 +699,40 @@ async fn the_channels_of_a_member_and_all_channels_opened_are_one_query_each(_ap
     assert_eq!(all, [project(), other]);
     assert_eq!(queries.len(), 2, "{queries:#?}");
     Ok(())
+}
+
+// Many channels are read page by page, each in one query of the channels' keys and contexts, of one kind if asked.
+#[laravel::test(app = create_app)]
+async fn the_channels_opened_are_read_page_by_page(_app: Application) -> laravel::Result<()> {
+    let projects: Vec<Context> = (1..=3).map(|id| Context::new("project", id).unwrap()).collect();
+    let customer = Context::new("customer", 1)?;
+    for context in [&projects[0], &customer, &projects[1], &projects[2]] {
+        open_channel(GRACE, NewChannel::of(context.clone())).await?;
+    }
+    common::group_of(&[ALAN]).await?;
+
+    let statements = recording();
+    let first = opened_channels_after(None, None, 2).await?;
+    let second = opened_channels_after(first.next, None, 2).await?;
+    let queries = common::queries(&statements);
+    let last = opened_channels_after(second.next, None, 2).await?;
+
+    assert_eq!(page(&first), (vec![projects[0].clone(), customer.clone()], true));
+    assert_eq!(page(&second), (vec![projects[1].clone(), projects[2].clone()], true));
+    assert_eq!(page(&last), (Vec::new(), false));
+    assert_eq!(queries.len(), 2, "{queries:#?}");
+    assert!(queries.iter().all(|sql| !sql.contains('*')), "{queries:#?}");
+
+    let first = opened_channels_after(None, Some("project"), 2).await?;
+    let rest = opened_channels_after(first.next, Some("project"), 2).await?;
+    assert_eq!(page(&first), (projects[..2].to_vec(), true));
+    assert_eq!(page(&rest), (projects[2..].to_vec(), false));
+    Ok(())
+}
+
+/// A page's contexts, and whether another page follows.
+fn page(channels: &OpenedChannels) -> (Vec<Context>, bool) {
+    (channels.contexts.clone(), channels.next.is_some())
 }
 
 // Who joined of their own accord and lost the right to is taken out, and comes back with it, having read what came

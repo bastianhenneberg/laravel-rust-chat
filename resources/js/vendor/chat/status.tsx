@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { type ChatAvailability, type ChatStatused } from '@/wayfinder/pages';
 
 import { ChatRefusal, toast, useApi } from './api';
+import { useReachable } from './connection';
 import { errorText, useTranslation } from './i18n';
 import { useChat } from './state';
 
@@ -87,6 +88,7 @@ function endOf(end: End, now: Date): string | null {
 export function StatusSetting({ status }: { status: ChatStatused | undefined }) {
     const { t } = useTranslation();
     const api = useApi();
+    const reachable = useReachable();
     const { state, dispatch } = useChat();
     const [open, setOpen] = useState(false);
     const [availability, setAvailability] = useState<ChatAvailability>(status?.availability ?? 'available');
@@ -117,11 +119,15 @@ export function StatusSetting({ status }: { status: ChatStatused | undefined }) 
         }
     }
 
+    // Without the server, nobody sees the reader's status: the button says so and sets none.
+    const shown = reachable ? (status?.availability ?? 'available') : 'offline';
+
     return (
         <>
             <Button
                 type="button"
                 variant="outline"
+                disabled={!reachable}
                 onClick={() => {
                     setAvailability(status?.availability ?? 'available');
                     setNote(status?.note ?? '');
@@ -130,9 +136,9 @@ export function StatusSetting({ status }: { status: ChatStatused | undefined }) 
                     setOpen(true);
                 }}
             >
-                <StatusDot availability={status?.availability ?? 'available'} decorative />
+                <StatusDot availability={shown} decorative />
                 <span className="truncate">
-                    {status?.note ? <bdi>{status.note}</bdi> : t(`chat.status.${status?.availability ?? 'available'}`)}
+                    {status?.note && reachable ? <bdi>{status.note}</bdi> : t(`chat.status.${shown}`)}
                 </span>
             </Button>
             <Dialog open={open} onOpenChange={setOpen}>

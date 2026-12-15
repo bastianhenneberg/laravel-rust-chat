@@ -44,6 +44,7 @@ providers.add(ChatServiceProvider::new());
 | `channel_of(&context)` | The channel of a context, when it was opened: only whether there is one, as a record's page shows a way to it; who may join it, `ChatContext::may_open` still says |
 | `sync_channel(&context)`, `SyncChannel::of(context)` | Brings a context's channel in line with the context: who takes part in it and never belonged to it joins, a person `may_open` now refuses is taken out and comes back when they take part or may open it again, asked once through `ChatContext::who_may_open`. Who left the channel themselves, or was taken out by an owner or a moderator, isn't brought back; agents stay, and an archived channel stays as it is. The application dispatches the job from its own events, such as someone joining a project's team |
 | `channels_of(member)`, `opened_channels()` | The contexts of the channels a member has a place in or had one, also one they were taken out of, and of all channels opened, oldest first, in one query each: the application lets each follow with `SyncChannel` when what may touch them changes, such as someone's rights or a role's |
+| `opened_channels_after(after, kind, limit)` | The same as `opened_channels()`, one page at a time and of one kind if asked: `OpenedChannels { contexts, next }`, where `next` is `after` for the next page, for an application with many channels |
 | `add_members(conversation, by, members)` | An owner adds members; who joins has read what came before |
 | `remove_member(conversation, by, member)` | A member leaves, or an owner removes them; their bookmarks of it go; when the last owner leaves, the member who joined first takes over |
 | `set_preferences(conversation, member, Preferences::new()…)` | A member's own settings: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` and their opposites |
@@ -98,7 +99,7 @@ The routes ask the application five things, each a trait it implements:
 |---|---|---|
 | `ChatAccount` | whoever acts: the user, and an agent's account | `member()`: who acts, a person or an agent; `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
 | `ChatUser` | the account type of `routes::<User>`, a `ChatAccount` that signs in | `type Account`: who may act at a signed address and through the tools; `account(member)`: that account, where no session names it |
-| `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, the people found for a mention, and who a person may bring into a conversation |
+| `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, the people found for a mention, who a person may bring into a conversation, and who still hears of changes (`who_may_hear`, everyone unless it says otherwise) |
 | `ChatContext` | `ChatServiceProvider::contexts` | how a context is shown, who takes part in it, and whether someone, or who of several at once (`who_may_open`), may open or join its channel |
 | `ChatEvents` | `ChatServiceProvider::events` | a new message to announce elsewhere, such as a push, to who the settings let hear it, in a queued job |
 
@@ -257,6 +258,12 @@ hears nothing more, however long their page stays open. That costs one call to R
 100 measured 2 ms more at the 95th percentile than one channel. Nor does anyone see who has a conversation open, which
 would tell who read what. Nor is there a channel of everyone online, whose members everyone listening would see.
 
+The same holds for an account switched off, or one that lost the right to use the chat, while its page stays open:
+Reverb keeps the connection, as it asks only when the page subscribes, and Reverb's call that ends a user's
+connections reaches only members of a presence channel. `ChatDirectory::who_may_hear` therefore says, for all the
+members of a change at once, who still hears of it; the chat sends to nobody it leaves out, so the open page hears
+nothing more: no message, no name, no status. It runs in the change's transaction, so it should be one read.
+
 Typing goes through the server, `POST /conversations/{c}/typing`, which broadcasts `Typing` with the member the session
 names to the other members and keeps nothing; a browser can't type in someone else's name. An application's bell is a
 live prop on the person's own channel that reloads `unread_of` when a `MessageSent` arrives. A message in a broadcast
@@ -406,8 +413,12 @@ server. A text written then waits in the browser, under the key it is sent with,
 again: right away, when the browser is online again, and after a while again while it isn't. The key makes it arrive
 once, even after an answer that was lost. Files and voice messages need a connection. What waits shows below the
 messages and in the list, and can be taken back; what the server refuses waits with the reason until it is discarded.
-Only one of the reader's tabs sends at a time; when the session has ended, sending stops and the page leads to the
-sign-in.
+A message written in a thread whose first message was deleted meanwhile waits in the conversation, where it can be
+sent into the conversation instead. Messages go in the order they were written, also two in the same millisecond. Only
+one of the reader's tabs sends at a time; when the session has ended, sending stops and the page leads to the sign-in.
+A tab whose reader signed out elsewhere, or after whom another signed in, keeps what is written in the field, says so,
+and is loaded again. Without a connection, the page shows nobody as online or offline, the reader included: it doesn't
+know.
 
 The chat's page itself reads, keeps and sends nothing before it has made what is kept the reader's: what another member,
 nobody known, or the reader too long ago kept, it forgets first. Every write checks the owner again, so a tab left open
@@ -420,7 +431,8 @@ signs out; `unsentCount` says beforehand how many messages would go with it. Ans
 
 A conversation opened without a connection needs the page itself: a service worker of the application answers a
 navigation to the chat's routes from its cache when the network fails. The pages bring none, as an application has
-one service worker for all its pages.
+one service worker for all its pages. One kept copy of the page serves every address of the chat: the page opens the
+conversation the browser's address names from what it kept, whatever address the copy was taken at.
 
 ## Privacy (GDPR)
 
@@ -439,7 +451,11 @@ months. Each run goes 500 threads at a time, one transaction for each conversati
 
 **Archiving and deleting for everyone.** `archive` lets an owner, `archive_as_moderator` a moderator, archive a group
 or a channel: it moves to the archive of every member, nobody sends, edits, reacts, pins, adds members or joins it any
-more (`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. A direct
+more (`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. The channel
+of a context comes back that way only while who brings it back may open its context, as `ChatContext::may_open` says:
+one archived as its record was deleted stays in the archive (`CHANNEL_STAYS_ARCHIVED`), unless the application brings it
+back with `unarchive_context`. `archive_context` and `unarchive_context` take the lock all openings share first, so an
+opening of the channel that runs at the same time ends before and its channel is archived with it. A direct
 conversation stays; each member archives it only for themselves (`DIRECT_STAYS`). `delete_conversation` deletes a
 group or a channel with all its messages and files, for a moderator; the page asks first. They are heard as
 `ConversationArchived`, `ConversationUnarchived` and `ConversationDeleted`.

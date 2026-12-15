@@ -12,7 +12,7 @@ const en = {
     ...toasts.en,
     'chat.title': 'Chat',
     'chat.cancel': 'Cancel',
-    'chat.back': 'Conversations',
+    'chat.back': 'Back to the conversations',
     'chat.loading': 'Loading…',
     'chat.someone': 'Someone',
     'chat.agent': 'AI',
@@ -46,6 +46,7 @@ const en = {
     'chat.offline.queued': 'Not sent yet',
     'chat.offline.withdraw': 'Withdraw',
     'chat.offline.discard': 'Discard',
+    'chat.offline.into_conversation': 'Send into the conversation',
     'chat.list.unsent_one': ':count message not sent yet',
     'chat.list.unsent_other': ':count messages not sent yet',
     'chat.history.empty': 'No messages yet',
@@ -186,6 +187,7 @@ const en = {
     'chat.errors.append_new_mention': 'Mention members when you send a message, not while you continue it.',
     'chat.errors.conversation_archived': 'This conversation is archived. Nobody can write in it any more.',
     'chat.errors.only_owners_archive': 'Only an owner of the conversation can archive it.',
+    'chat.errors.channel_stays_archived': 'You can’t bring back the channel of a record you may no longer open.',
     'chat.errors.direct_stays': 'A direct conversation can only be archived for yourself.',
 };
 
@@ -195,7 +197,7 @@ const de: Record<MessageKey, string> = {
     ...toasts.de,
     'chat.title': 'Chat',
     'chat.cancel': 'Abbrechen',
-    'chat.back': 'Unterhaltungen',
+    'chat.back': 'Zurück zu den Unterhaltungen',
     'chat.loading': 'Wird geladen …',
     'chat.someone': 'Jemand',
     'chat.agent': 'KI',
@@ -229,6 +231,7 @@ const de: Record<MessageKey, string> = {
     'chat.offline.queued': 'Noch nicht gesendet',
     'chat.offline.withdraw': 'Zurückziehen',
     'chat.offline.discard': 'Verwerfen',
+    'chat.offline.into_conversation': 'In die Unterhaltung senden',
     'chat.list.unsent_one': ':count Nachricht noch nicht gesendet',
     'chat.list.unsent_other': ':count Nachrichten noch nicht gesendet',
     'chat.history.empty': 'Noch keine Nachrichten',
@@ -374,6 +377,8 @@ const de: Record<MessageKey, string> = {
     'chat.errors.append_new_mention': 'Erwähn Mitglieder beim Senden einer Nachricht, nicht beim Fortsetzen.',
     'chat.errors.conversation_archived': 'Diese Unterhaltung ist archiviert. Niemand kann mehr darin schreiben.',
     'chat.errors.only_owners_archive': 'Nur wem die Unterhaltung gehört, kann sie archivieren.',
+    'chat.errors.channel_stays_archived':
+        'Den Kanal eines Eintrags, den du nicht mehr öffnen darfst, kannst du nicht zurückholen.',
     'chat.errors.direct_stays': 'Eine Direktnachricht lässt sich nur für dich selbst archivieren.',
 };
 

@@ -1,6 +1,6 @@
 //! The channel of a context following the context: who takes part in it joins, who no longer may leaves.
 
-use laravel::db::{self, col};
+use laravel::db::{self, FromRow, col};
 use laravel::queue::{Queueable, job};
 use serde::{Deserialize, Serialize};
 
@@ -31,13 +31,71 @@ pub async fn channel_of(context: &Context) -> laravel::Result<Option<Conversatio
 /// An application lets them all follow a change that may touch any of them, such as a role's rights, with a
 /// [`SyncChannel`] each.
 ///
-/// It reads them in one query.
+/// It reads all of them in one query; with many channels, read them page by page with [`opened_channels_after`].
 ///
 /// # Errors
 ///
 /// The database's error, and a stored context that no longer reads.
 pub async fn opened_channels() -> laravel::Result<Vec<Context>> {
     contexts_of(db::table("chat_conversations").filter(col("context_kind").is_not_null())).await
+}
+
+/// One page of the contexts of the channels that were opened, oldest channel first, and where the next page starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OpenedChannels {
+    /// The contexts of the page's channels.
+    pub contexts: Vec<Context>,
+    /// What to pass as `after` for the next page; `None` on the last one.
+    pub next: Option<ConversationId>,
+}
+
+/// Up to `limit` contexts of the channels that were opened after the channel `after`, of the kind `kind` alone when
+/// it is given, oldest channel first.
+///
+/// An application with many channels lets them follow a change page by page, with a [`SyncChannel`] each, instead of
+/// reading all of them at once with [`opened_channels`]: start with `after` as `None`, and pass each page's `next` on
+/// until it is `None`. A channel opened meanwhile comes on a later page.
+///
+/// It reads one page in one query, of the channels' keys and contexts alone.
+///
+/// # Errors
+///
+/// The database's error, and a stored context that no longer reads.
+pub async fn opened_channels_after(
+    after: Option<ConversationId>,
+    kind: Option<&str>,
+    limit: usize,
+) -> laravel::Result<OpenedChannels> {
+    let mut channels = db::table("chat_conversations")
+        .filter(col("context_kind").is_not_null())
+        .select(["id", "context_kind", "context_id"])
+        .order_by(col("id").asc())
+        .limit(u64::try_from(limit).unwrap_or(u64::MAX));
+    if let Some(after) = after {
+        channels = channels.filter(col("id").gt(after));
+    }
+    if let Some(kind) = kind {
+        channels = channels.filter(col("context_kind").eq(kind));
+    }
+    let rows: Vec<ChannelColumns> = channels.get().await?;
+    let next = (rows.len() == limit).then(|| rows.last().map(|row| row.id)).flatten();
+    let contexts = rows
+        .into_iter()
+        .map(|row| {
+            Context::new(&row.context_kind, row.context_id)
+                .map_err(|error| laravel::Error::msg(format!("a stored context no longer reads: {error}")))
+        })
+        .collect::<laravel::Result<_>>()?;
+
+    Ok(OpenedChannels { contexts, next })
+}
+
+#[derive(Debug, FromRow)]
+struct ChannelColumns {
+    id: ConversationId,
+    context_kind: String,
+    context_id: i64,
 }
 
 /// The contexts of the channels `member` has a place in, or had one, oldest channel first.

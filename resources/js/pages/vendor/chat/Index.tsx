@@ -151,7 +151,7 @@ export default function Index({
     }, [opened]);
 
     const reachable = useReachable();
-    const keeping = useKeeping({ me: me.member, url, api, state, opened, dispatch, t });
+    const keeping = useKeeping({ me: me.member, api, state, opened, dispatch, t });
     useOutbox(me.member, keeping.owned, api, dispatch, t);
     const unsent = useMemo(() => {
         const counted: Record<number, number> = {};

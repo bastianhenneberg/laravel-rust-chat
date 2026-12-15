@@ -24,7 +24,7 @@ import {
 } from '../vendor/chat/offline';
 import { ada, alan, direct, grace, message, opened, people } from './chat';
 
-function waiting(ref: string, writtenAt: string): Omit<Queued, 'member'> {
+function waiting(ref: string, writtenAt: string): Omit<Queued, 'member' | 'sequence'> {
     return {
         client_ref: ref,
         conversation: 10,
@@ -171,22 +171,43 @@ describe('what the chat keeps in the browser', () => {
 });
 
 describe('what waits to be sent', () => {
-    it('comes out the oldest first, waits with why it was refused, and goes when taken back', async () => {
+    it('comes out in the order it was written, waits with why it was refused, and goes when taken back', async () => {
         await keepFor(ada);
         let changes = 0;
         const stop = onOutboxChange(() => (changes += 1));
 
         await queue(ada, waiting('web:2', '2026-12-15T10:05:00Z'));
-        await queue(ada, waiting('web:1', '2026-12-15T10:00:00Z'));
-        await refuse(ada, { ...waiting('web:2', '2026-12-15T10:05:00Z'), member: ownerKey(ada) }, 'Archived');
+        await queue(ada, waiting('web:1', '2026-12-15T10:05:01Z'));
+        const [second] = await queued();
+        await refuse(ada, second, 'Archived');
         await unqueue('web:1');
         stop();
         await queue(ada, waiting('web:3', '2026-12-15T10:10:00Z'));
 
         expect(await queued()).toEqual([
-            { ...waiting('web:2', '2026-12-15T10:05:00Z'), member: ownerKey(ada), refusal: 'Archived' },
-            { ...waiting('web:3', '2026-12-15T10:10:00Z'), member: ownerKey(ada) },
+            { ...waiting('web:2', '2026-12-15T10:05:00Z'), member: ownerKey(ada), sequence: 1, refusal: 'Archived' },
+            { ...waiting('web:3', '2026-12-15T10:10:00Z'), member: ownerKey(ada), sequence: 2 },
         ]);
         expect(changes).toBe(4);
+    });
+
+    it('keeps the order of two written in the same millisecond, after what an earlier version kept', async () => {
+        await keepFor(ada);
+        await queue(ada, waiting('web:z', '2026-12-15T10:00:00.000Z'));
+        await queue(ada, waiting('web:a', '2026-12-15T10:00:00.000Z'));
+        const stores = await new Promise<IDBDatabase>((resolve) => {
+            const opening = indexedDB.open('laravel-rust-chat');
+            opening.onsuccess = () => resolve(opening.result);
+        });
+        await new Promise((resolve) => {
+            const transaction = stores.transaction('outbox', 'readwrite');
+            transaction
+                .objectStore('outbox')
+                .put({ ...waiting('web:old', '2026-12-15T11:00:00Z'), member: ownerKey(ada) });
+            transaction.oncomplete = resolve;
+        });
+        stores.close();
+
+        expect((await queued()).map(({ client_ref }) => client_ref)).toEqual(['web:old', 'web:z', 'web:a']);
     });
 });

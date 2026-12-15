@@ -70,6 +70,18 @@ describe.each(['de', 'en'])('the chat (%s)', (locale) => {
         expect(within(links[0]).getByLabelText(t('chat.list.unread', { count: 1 }))).toBeTruthy();
     });
 
+    it('heads an open conversation with its whole name, a way back to the list and its pinned messages', () => {
+        server();
+        const row = direct(10, grace, null);
+        show(locale, { conversations: [row], opened: opened(row, []) }, '/chat/conversations/10');
+        const header = within(screen.getByRole('region', { name: 'Grace Hopper' }));
+
+        expect(header.getByRole('heading', { name: 'Grace Hopper' })).toBeTruthy();
+        expect(header.getByRole('link', { name: t('chat.back') }).getAttribute('href')).toBe('/chat');
+        expect(header.getByRole('link', { name: t('chat.back') }).textContent).toBe('');
+        expect(header.getByRole('button', { name: t('chat.panels.pins') })).toBeTruthy();
+    });
+
     it('shows who is typing, and their status as it changes', () => {
         server();
         const row = direct(10, grace, null);
@@ -368,7 +380,7 @@ describe.each(['de', 'en'])('the chat (%s)', (locale) => {
 
     it('sets a status with a toast, and names a note that turns around', async () => {
         const requests = server(({ method, data }) =>
-            method === 'put' && (data as { note: string | null }).note?.includes('‮')
+            method === 'put' && (data as { note?: string | null } | undefined)?.note?.includes('‮')
                 ? { status: 422, body: { message: TURNED_AROUND, errors: { note: [TURNED_AROUND] } } }
                 : undefined,
         );

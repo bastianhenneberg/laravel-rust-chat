@@ -9,7 +9,7 @@ use crate::conversations::touch;
 use crate::erasing::remove_files_after_commit;
 use crate::events::{MessageAppended, MessageDeleted, MessageEdited, MessageSent};
 use crate::http::parsed;
-use crate::locking::{ATTEMPTS, conversation_of, locked, membership, now, recipients, still_open};
+use crate::locking::{ATTEMPTS, conversation_of, hearing, locked, membership, now, recipients, still_open};
 use crate::member::any_of;
 use crate::messages::{
     APPEND_NEW_MENTION, APPEND_TOO_LATE, MENTIONED_NOT_A_MEMBER, NOTHING_TO_SEND, ONLY_THE_AUTHOR, THREAD_ROOT_INVALID,
@@ -135,7 +135,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             conversation_id: conversation.id,
             document: sent.body.as_ref().map(Body::document),
             message: sent.clone(),
-            recipients: std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect(),
+            recipients: hearing(std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect()).await?,
         }
         .dispatch()
         .await?;

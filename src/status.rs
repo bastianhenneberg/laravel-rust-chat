@@ -264,7 +264,7 @@ pub(crate) async fn audience_of(member: Member) -> laravel::Result<Vec<Member>> 
     recipients.push(member);
     recipients.sort_unstable();
     recipients.dedup();
-    Ok(recipients)
+    crate::locking::hearing(recipients).await
 }
 
 #[derive(Debug, FromRow)]

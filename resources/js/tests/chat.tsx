@@ -149,11 +149,13 @@ export function channel() {
 export type Props = PageProps<'vendor/chat/Index'>;
 
 /**
- * The chat's page in `locale` at `url`, with the props an application hands it. A visit on the client, such as opening
- * a panel at its address, changes the address the page reads and keeps its props.
+ * The chat's page in `locale` at `url`, with the props an application hands it, in a browser at `opened`: another
+ * address only when the page isn't the server's answer to it, as the service worker's copy of the list. A visit on the
+ * client, such as opening a panel at its address, changes the address the page reads and keeps its props.
  */
-export function show(locale: string, props: Partial<Props> = {}, url = '/chat') {
+export function show(locale: string, props: Partial<Props> = {}, url = '/chat', opened = url) {
     let address = url;
+    window.history.replaceState(null, '', opened);
     vi.mocked(usePage).mockImplementation(
         () => ({ url: address, props: { locale, errors: {} } }) as unknown as ReturnType<typeof usePage>,
     );

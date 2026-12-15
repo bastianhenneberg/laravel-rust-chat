@@ -1,3 +1,4 @@
+import { router } from '@inertiajs/react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -162,7 +163,8 @@ export function Composer({
 
     /**
      * Keeps a text written without a connection, to be sent under its key once there is one. In a tab whose reader no
-     * longer owns what the browser keeps, it stays in the field.
+     * longer owns what the browser keeps, signed out elsewhere or since another signed in, it stays in the field, and
+     * the page, visited again, leads to the sign-in or to the chat of who is signed in now.
      */
     async function waitForConnection(writing: Unsent) {
         const waits = await queue(state.me, {
@@ -174,6 +176,8 @@ export function Composer({
             refusal: null,
         });
         if (!waits) {
+            toast('error', 'chat.toasts.signed_out');
+            router.reload();
             return;
         }
         unsent.current = null;

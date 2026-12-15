@@ -3,13 +3,14 @@ import { Button } from '@/components/ui/button';
 import { memberKey, toast } from './api';
 import { useRefusalToast, useTranslation } from './i18n';
 import { ClockIcon } from './icons';
-import { unqueue } from './offline';
+import { intoConversation, unqueue } from './offline';
 import { MemberAvatar, useNames } from './people';
 import { useChat } from './state';
 
 /**
  * What the reader wrote in the conversation, or in the thread of `threadRoot`, that waits to be sent: after its
- * messages, each with why it waits, and a button that takes it back.
+ * messages, each with why it waits, and a button that takes it back. What was written in a thread that is gone since
+ * waits in the conversation, where it can be sent instead.
  */
 export function QueuedMessages({
     conversation,
@@ -23,7 +24,9 @@ export function QueuedMessages({
     const { state } = useChat();
     const name = useNames(state.people)(state.me);
     const waiting = state.queued.filter(
-        (message) => message.conversation === conversation && message.thread_root === threadRoot,
+        (message) =>
+            message.conversation === conversation &&
+            (message.thread_gone ? threadRoot === null : message.thread_root === threadRoot),
     );
 
     if (waiting.length === 0) {
@@ -50,6 +53,20 @@ export function QueuedMessages({
                                     ? t('chat.offline.not_sent', { reason: message.refusal })
                                     : t('chat.offline.waiting')}
                             </span>
+                            {message.thread_gone && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() =>
+                                        intoConversation(state.me, message)
+                                            .then(() => toast('success', 'chat.toasts.into_conversation'))
+                                            .catch(refused)
+                                    }
+                                >
+                                    {t('chat.offline.into_conversation')}
+                                </Button>
+                            )}
                             <Button
                                 type="button"
                                 size="sm"

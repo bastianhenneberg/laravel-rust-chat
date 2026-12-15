@@ -129,7 +129,9 @@ pub use retention::{Pruned, Retention, prune};
 pub use search::{MAX_SEARCH_CHARS, Search, search};
 pub use sending::{APPEND_WINDOW_SECONDS, Sent, append, delete, delete_as_moderator, edit, send};
 pub use status::{Availability, MAX_STATUS_NOTE_CHARS, Status, StatusNote, clear_status, set_status, statuses_for};
-pub use syncing::{SyncChannel, Synced, channel_of, channels_of, opened_channels, sync_channel};
+pub use syncing::{
+    OpenedChannels, SyncChannel, Synced, channel_of, channels_of, opened_channels, opened_channels_after, sync_channel,
+};
 pub use title::Title;
 pub use transcription::{Recording, Transcriber};
 #[cfg(feature = "ui")]
@@ -275,10 +277,11 @@ pub fn routes<U: ChatUser>(route: &mut Router) {
 ///   them alone, such as how far they read.
 ///
 /// It is for accounts that [may use](ChatAbility::Use) the chat. There is no channel of everyone online either: who
-/// is online goes, as `PresenceChanged`, to who shares a conversation with them, as their status does. A conversation has no channel of its own: Reverb
-/// checks who may listen only when a page subscribes, so a member who left would go on hearing it. Each change goes
-/// to the members it reads after its lock instead, and who left isn't among them. Who has a conversation open isn't
-/// shown either, which would tell who read what.
+/// is online goes, as `PresenceChanged`, to who shares a conversation with them, as their status does. A conversation
+/// has no channel of its own: Reverb checks who may listen only when a page subscribes, so a member who left would go
+/// on hearing it. Each change goes to the members it reads after its lock instead, and who left isn't among them; nor
+/// is whom [`ChatDirectory::who_may_hear`] leaves out, such as an account switched off while its page stays open. Who
+/// has a conversation open isn't shown either, which would tell who read what.
 pub fn channels<U: ChatUser>(channel: &mut Channels) {
     channel.private("chat.members.person.{person}", http::channels::person::<U>);
 }

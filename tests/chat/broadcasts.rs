@@ -1,14 +1,19 @@
 //! What each change tells the members' browsers, and on which channel.
 
+use std::collections::HashMap;
+
 use laravel::broadcast;
+use laravel::db::col;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    BROADCAST_TEXT_BYTES, ClientRef, Emoji, MAX_BODY_CHARS, MembersChanged, MessageAppended, MessageDeleted,
-    MessageEdited, MessageSent, NewMessage, PinChanged, ReactionChanged, ReadUpTo, add_members, append, delete, edit,
-    mark_read, open_direct, pin, react, remove_member, remove_member_as_moderator, send, unpin,
+    Availability, BROADCAST_TEXT_BYTES, ChatAccount, ChatDirectory, ChatServiceProvider, ClientRef, Emoji,
+    MAX_BODY_CHARS, Member, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent, NewGroup,
+    NewMessage, PinChanged, Profile, ReactionChanged, ReadUpTo, Status, StatusChanged, add_members, append, delete,
+    edit, mark_read, open_direct, pin, react, remove_member, remove_member_as_moderator, send, set_status, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
+use crate::web::{self, User};
 
 #[laravel::test(app = common::create_app)]
 async fn a_message_goes_to_the_own_channel_of_each_member(_app: Application) -> laravel::Result<()> {
@@ -200,5 +205,86 @@ async fn a_change_of_members_says_how_it_came_about(_app: Application) -> larave
         .map(|event| (event.payload["opened"] == true, event.payload["by_moderator"] == true))
         .collect();
     assert_eq!(how, [(true, false), (false, false), (false, false), (false, true)]);
+    Ok(())
+}
+
+/// The test application's directory, in which only who may use the chat hears of a change.
+struct OnlyWhoMayUse;
+
+impl ChatDirectory for OnlyWhoMayUse {
+    fn profiles(&self, members: &[Member]) -> impl Future<Output = laravel::Result<HashMap<Member, Profile>>> + Send {
+        ChatDirectory::profiles(&web::Directory, members)
+    }
+
+    fn search(
+        &self,
+        viewer: Member,
+        text: &str,
+        limit: usize,
+    ) -> impl Future<Output = laravel::Result<Vec<(Member, Profile)>>> + Send {
+        ChatDirectory::search(&web::Directory, viewer, text, limit)
+    }
+
+    fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+        ChatDirectory::reachable(&web::Directory, by, members)
+    }
+
+    async fn who_may_hear(&self, members: &[Member]) -> laravel::Result<Vec<Member>> {
+        let people: Vec<i64> = members.iter().map(|member| member.id()).collect();
+        let users: Vec<User> = User::query().filter(col("id").is_in(&people)).get().await?;
+        Ok(users
+            .iter()
+            .filter(|user| user.abilities.split(',').any(|granted| granted == "Use"))
+            .map(ChatAccount::member)
+            .collect())
+    }
+}
+
+fn create_app_where_only_who_may_use_hears() -> Application {
+    web::configure_chat(ChatServiceProvider::new().directory(OnlyWhoMayUse))
+        .refresh_database()
+        .create()
+}
+
+// A page left open after its account was switched off stays connected to Reverb, which asked only when it subscribed:
+// the change goes to who still may use the chat alone, asked once for all of them.
+#[laravel::test(app = create_app_where_only_who_may_use_hears)]
+async fn only_who_may_still_use_the_chat_hears_of_a_change_asked_once_for_all(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::may_do("Alan", &[]).await?;
+    let group = laravel_rust_chat::create_group(
+        ada.member(),
+        NewGroup::new().with_members([grace.member(), alan.member()]),
+    )
+    .await?;
+
+    let statements = common::recording();
+    said(group.id, ada.member(), "Hello").await?;
+    let asked = common::queries(&statements)
+        .into_iter()
+        .filter(|sql| sql.contains("users"))
+        .count();
+    set_status(alan.member(), Status::new(Availability::Busy)).await?;
+
+    assert_eq!(asked, 1, "one read for every member");
+    broadcasts.assert_broadcasted_where::<MessageSent>(|event| {
+        event.channels
+            == [
+                format!("private-chat.members.person.{}", ada.id),
+                format!("private-chat.members.person.{}", grace.id),
+            ]
+            && event.payload["message"]["body"] == "Hello"
+    });
+    broadcasts.assert_broadcasted_where::<StatusChanged>(|event| {
+        event.channels
+            == [
+                format!("private-chat.members.person.{}", ada.id),
+                format!("private-chat.members.person.{}", grace.id),
+            ]
+    });
     Ok(())
 }

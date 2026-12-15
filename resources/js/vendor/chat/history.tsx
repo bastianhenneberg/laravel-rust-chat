@@ -6,8 +6,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { type ChatOpened } from '@/wayfinder/pages';
 
 import { memberKey, sameMember, useApi } from './api';
+import { useReachable } from './connection';
 import { Composer } from './composer';
 import { useRefusalToast, useTranslation } from './i18n';
+import { ArrowLeftIcon, PinIcon } from './icons';
 import { useTitle } from './list';
 import { AgentBadge } from './people';
 import { ManageConversation } from './manage';
@@ -123,14 +125,19 @@ export function History({
     }
 
     const counterpartKey = counterpart ? memberKey(counterpart) : null;
+    // Without the server, whether they are there now is unknown: the header claims nothing.
+    const presenceKnown = useReachable();
 
     return (
         <section aria-label={title} className="flex min-h-0 flex-1 flex-col">
             <header className="flex items-center gap-2 border-b p-3">
-                <Button asChild variant="ghost" size="sm" className="md:hidden">
-                    <Link href={api.base}>{t('chat.back')}</Link>
+                {/* On a phone the conversation takes the screen: the arrow leads back, and the name keeps the line. */}
+                <Button asChild variant="ghost" size="icon" className="shrink-0 md:hidden">
+                    <Link href={api.base} aria-label={t('chat.back')}>
+                        <ArrowLeftIcon />
+                    </Link>
                 </Button>
-                {counterpartKey && (
+                {counterpartKey && presenceKnown && (
                     <StatusDot
                         availability={shownAvailability(state.statuses[counterpartKey], online.has(counterpartKey))}
                     />
@@ -165,8 +172,15 @@ export function History({
                         </span>
                     ) : null}
                 </div>
-                <Button type="button" variant="outline" size="sm" onClick={() => onPanel({ kind: 'pins' })}>
-                    {t('chat.panels.pins')}
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    onClick={() => onPanel({ kind: 'pins' })}
+                >
+                    <PinIcon />
+                    <span className="sr-only sm:not-sr-only">{t('chat.panels.pins')}</span>
                     {open?.pins && open.pins.length > 0 ? ` (${open.pins.length})` : ''}
                 </Button>
                 <ManageConversation opened={opened} />

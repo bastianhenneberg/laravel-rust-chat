@@ -11,6 +11,7 @@ import {
 } from '@/wayfinder/pages';
 
 import { memberKey, useApi } from './api';
+import { useReachable } from './connection';
 import { plainText } from './document';
 import { useTranslation } from './i18n';
 import { ClockIcon } from './icons';
@@ -70,6 +71,8 @@ export function ConversationList({
     const translation = useTranslation();
     const { t, tc } = translation;
     const api = useApi();
+    // Without the server, who is there now is unknown: the list claims nothing.
+    const presenceKnown = useReachable();
     const titleOf = useTitle(people);
     const mentionedIn = useMentionNames(people);
 
@@ -104,7 +107,7 @@ export function ConversationList({
                                         profile={counterpart ? people[counterpart] : undefined}
                                         name={title}
                                     />
-                                    {counterpart && (
+                                    {counterpart && presenceKnown && (
                                         <StatusDot
                                             availability={shownAvailability(
                                                 statuses[counterpart],

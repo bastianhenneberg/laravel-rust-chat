@@ -17,6 +17,8 @@ const en = {
     'chat.toasts.queued': 'Saved. It is sent once the connection is back.',
     'chat.toasts.queued_sent': 'What you wrote offline is sent.',
     'chat.toasts.withdrawn': 'Message withdrawn.',
+    'chat.toasts.signed_out': 'This tab is signed out: sign in again to write.',
+    'chat.toasts.into_conversation': 'Moved into the conversation.',
     'chat.toasts.refused': ':reason',
 };
 
@@ -39,6 +41,8 @@ const de: Record<ToastKey, string> = {
     'chat.toasts.queued': 'Gespeichert. Geht raus, sobald die Verbindung zurück ist.',
     'chat.toasts.queued_sent': 'Was du offline geschrieben hast, ist gesendet.',
     'chat.toasts.withdrawn': 'Nachricht zurückgezogen.',
+    'chat.toasts.signed_out': 'Dieser Tab ist abgemeldet: Bitte melde dich neu an, um zu schreiben.',
+    'chat.toasts.into_conversation': 'In die Unterhaltung verschoben.',
     'chat.toasts.refused': ':reason',
 };
 
