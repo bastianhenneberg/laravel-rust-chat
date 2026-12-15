@@ -6,10 +6,12 @@ use laravel::broadcast;
 use laravel::db::col;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, BROADCAST_TEXT_BYTES, ChatAccount, ChatDirectory, ChatServiceProvider, ClientRef, Emoji,
-    MAX_BODY_CHARS, Member, MembersChanged, MessageAppended, MessageDeleted, MessageEdited, MessageSent, NewGroup,
-    NewMessage, PinChanged, Profile, ReactionChanged, ReadUpTo, Status, StatusChanged, add_members, append, delete,
-    edit, mark_read, open_direct, pin, react, remove_member, remove_member_as_moderator, send, set_status, unpin,
+    Availability, BROADCAST_TEXT_BYTES, ChatAccount, ChatDirectory, ChatServiceProvider, ClientRef,
+    ConversationArchived, ConversationDeleted, ConversationUnarchived, Emoji, MAX_BODY_CHARS, Member, MembersChanged,
+    MessageAppended, MessageDeleted, MessageEdited, MessageSent, MessagesForgotten, NewGroup, NewMessage, PinChanged,
+    PresenceChanged, Profile, ReactionChanged, ReadUpTo, Status, StatusChanged, Typing, add_members, append, archive,
+    beat, delete, delete_conversation, edit, forget_member, mark_read, open_direct, pin, react, remove_member,
+    remove_member_as_moderator, send, set_status, unarchive, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
@@ -286,5 +288,75 @@ async fn only_who_may_still_use_the_chat_hears_of_a_change_asked_once_for_all(
                 format!("private-chat.members.person.{}", grace.id),
             ]
     });
+    Ok(())
+}
+
+// Every change a conversation hears of goes past the same question: the page left open of who may no longer use the
+// chat hears of none of them, while the others do.
+#[laravel::test(app = create_app_where_only_who_may_use_hears)]
+async fn who_may_no_longer_use_the_chat_hears_of_no_change(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::may_do("Alan", &[]).await?;
+    let linus = User::using("Linus").await?;
+    let group = laravel_rust_chat::create_group(
+        ada.member(),
+        NewGroup::new().with_members([grace.member(), alan.member()]),
+    )
+    .await?;
+    let first = said(group.id, ada.member(), "Hello").await?;
+
+    edit(first.id, ada.member(), body("Hello again")).await?;
+    append(first.id, ada.member(), "and more").await?;
+    react(first.id, grace.member(), Emoji::parse("👍")?).await?;
+    pin(first.id, grace.member()).await?;
+    unpin(first.id, grace.member()).await?;
+    web::send(
+        &app,
+        "POST",
+        &format!("/chat/conversations/{}/typing", group.id),
+        Some(&ada),
+        None,
+    )
+    .await
+    .assert_no_content();
+    add_members(group.id, ada.member(), [linus.member()]).await?;
+    said(group.id, linus.member(), "Hi all").await?;
+    beat(ada.member()).await?;
+    delete(first.id, ada.member()).await?;
+    archive(group.id, ada.member()).await?;
+    unarchive(group.id, ada.member()).await?;
+    forget_member(linus.member()).await?;
+    delete_conversation(group.id, ada.member()).await?;
+
+    let his = format!("private-chat.members.person.{}", alan.id);
+    let hers = format!("private-chat.members.person.{}", grace.id);
+    for (name, events) in [
+        ("MessageEdited", broadcasts.broadcasted::<MessageEdited>()),
+        ("MessageAppended", broadcasts.broadcasted::<MessageAppended>()),
+        ("ReactionChanged", broadcasts.broadcasted::<ReactionChanged>()),
+        ("PinChanged", broadcasts.broadcasted::<PinChanged>()),
+        ("Typing", broadcasts.broadcasted::<Typing>()),
+        ("MembersChanged", broadcasts.broadcasted::<MembersChanged>()),
+        ("PresenceChanged", broadcasts.broadcasted::<PresenceChanged>()),
+        ("MessageDeleted", broadcasts.broadcasted::<MessageDeleted>()),
+        ("ConversationArchived", broadcasts.broadcasted::<ConversationArchived>()),
+        (
+            "ConversationUnarchived",
+            broadcasts.broadcasted::<ConversationUnarchived>(),
+        ),
+        ("MessagesForgotten", broadcasts.broadcasted::<MessagesForgotten>()),
+        ("ConversationDeleted", broadcasts.broadcasted::<ConversationDeleted>()),
+    ] {
+        assert!(
+            events.iter().any(|event| event.channels.contains(&hers)),
+            "{name} reaches Grace"
+        );
+        assert!(
+            events.iter().all(|event| !event.channels.contains(&his)),
+            "{name} doesn't reach Alan"
+        );
+    }
     Ok(())
 }
