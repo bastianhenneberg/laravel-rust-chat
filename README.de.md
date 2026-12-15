@@ -437,14 +437,15 @@ behaltene Unterhaltung, ohne den Server zu fragen. Ein Text, der dann geschriebe
 Schlüssel, mit dem er gesendet wird, und geht raus, sobald der Server wieder antwortet: sofort, wenn der Browser wieder
 online ist, und nach einer Weile erneut, solange er es nicht ist. Der Schlüssel sorgt dafür, dass er einmal ankommt,
 auch nach einer verlorenen Antwort. Dateien und Sprachnachrichten brauchen eine Verbindung. Was wartet, steht unter den
-Nachrichten und in der Liste und lässt sich zurückziehen; was der Server ablehnt, wartet mit dem Grund, bis es
-verworfen wird. Eine Nachricht, die in einem Faden geschrieben wurde, dessen erste Nachricht inzwischen gelöscht ist, wartet in der
-Unterhaltung und lässt sich stattdessen in die Unterhaltung senden. Nachrichten gehen in der Reihenfolge raus, in der
-sie geschrieben wurden, auch zwei aus derselben Millisekunde. Nur einer der Tabs der lesenden Person sendet zur Zeit;
-ist die Sitzung abgelaufen, hört das Senden auf, und die Seite führt zur Anmeldung. Ein Tab, dessen Person sich
+Nachrichten und in der Liste und lässt sich zurückziehen; was der Server ablehnt, wartet mit dem Grund, bis es verworfen
+wird. Eine Nachricht, die in einem Faden geschrieben wurde, dessen erste Nachricht inzwischen gelöscht ist, wartet in
+der Unterhaltung und lässt sich stattdessen in die Unterhaltung senden. Nachrichten gehen in der Reihenfolge raus, in
+der sie geschrieben wurden, auch zwei aus derselben Millisekunde. Nur einer der Tabs der lesenden Person sendet zur
+Zeit; ist die Sitzung abgelaufen, hört das Senden auf, und die Seite führt zur Anmeldung. Ein Tab, dessen Person sich
 anderswo abgemeldet hat oder nach der sich jemand anders angemeldet hat, behält das Geschriebene im Feld, sagt es und
-wird neu geladen. Ohne Verbindung zeigt die Seite niemanden als online oder offline, auch die lesende Person nicht:
-Sie weiß es nicht.
+wird neu geladen. Ohne Verbindung zeigt die Seite niemanden sonst als online oder offline: Sie weiß es nicht. Der eigene
+Status der lesenden Person sagt „Offline“, was sie ist, und lässt sich erst wieder setzen, wenn die Verbindung zurück
+ist.
 
 Die Seite des Chats liest, behält und sendet nichts, bevor sie das Behaltene der lesenden Person zugeordnet hat: Was ein
 anderes Mitglied, niemand Bekanntes oder sie selbst vor zu langer Zeit behalten hat, vergisst sie zuerst. Jedes
@@ -457,14 +458,14 @@ angemeldeten Mitglied auf, auch auf der Anmeldeseite, mit `null`, wenn niemand a
 Antwortet die Anwendung auf das Abmelden mit `Clear-Site-Data: "cache", "storage"`, ist es auch dann weg, wenn das
 Skript der Seite es nicht kann. Was 14 Tage nicht genutzt wurde, verschwindet.
 
-Eine Unterhaltung ohne Verbindung zu öffnen braucht die Seite selbst: Ein Service Worker der Anwendung beantwortet
-einen Seitenaufruf der Routen des Chats aus seinem Cache, wenn das Netz ausfällt. Die Seiten bringen keinen mit, weil
-eine Anwendung einen Service Worker für alle ihre Seiten hat. Eine behaltene Kopie der Seite dient jeder Adresse des
-Chats: Die Seite öffnet die Unterhaltung, die die Adresse des Browsers nennt, aus dem Behaltenen, unter welcher Adresse
-die Kopie auch genommen wurde, und die Liste bei einer, die sie nicht behalten hat. Ein Worker, der die Kopie
-ausliefert, markiert sie mit `<meta name="chat-offline-copy">` im Kopf: Die Seite beginnt dann mit dem Behaltenen, auch
-wenn der Browser ein Netz hat, der Server aber nicht antwortet. Eine Seite, die der Server geliefert hat, behält, was
-sie geladen hat, wenn die Verbindung später wegfällt.
+Eine Unterhaltung ohne Verbindung zu öffnen braucht die Seite selbst: Ein Service Worker der Anwendung beantwortet einen
+Seitenaufruf der Routen des Chats aus seinem Cache, wenn das Netz ausfällt. Die Seiten bringen keinen mit, weil eine
+Anwendung einen Service Worker für alle ihre Seiten hat. Eine behaltene Kopie der Seite dient jeder Adresse des Chats:
+Die Seite öffnet die Unterhaltung, die die Adresse des Browsers nennt, aus dem Behaltenen, unter welcher Adresse die
+Kopie auch genommen wurde, und die Liste bei einer, die sie nicht behalten hat. Der Worker der Anwendung markiert die
+Kopie, die er ausliefert, mit `<meta name="chat-offline-copy">` im Kopf: Die Seite beginnt dann mit dem Behaltenen, auch
+wenn der Browser ein Netz hat, der Server aber nicht antwortet. Ohne die Marke beginnt sie so nur, wenn der Browser kein
+Netz hat. Eine Seite, die der Server geliefert hat, behält, was sie geladen hat, wenn die Verbindung später wegfällt.
 
 ## Datenschutz (DSGVO)
 
@@ -487,12 +488,12 @@ eine Gruppe oder einen Kanal archivieren: Sie wandert ins Archiv jedes Mitglieds
 heftet an, fügt Mitglieder hinzu oder tritt bei (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter,
 und `unarchive` holt sie zurück. Den Kanal eines Bezugs holt das nur zurück, solange, wer ihn zurückholt, den Bezug
 öffnen darf, wie `ChatContext::may_open` sagt: Einer, der archiviert wurde, weil sein Eintrag gelöscht ist, bleibt im
-Archiv (`CHANNEL_STAYS_ARCHIVED`), es sei denn, die Anwendung holt ihn mit `unarchive_context` zurück.
-`archive_context` und `unarchive_context` nehmen zuerst die Sperre, die alle Eröffnungen teilen: Eine Eröffnung des
-Kanals, die zur selben Zeit läuft, endet vorher, und ihr Kanal wird mit archiviert. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
-(`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und Dateien, für wen,
-der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`, `ConversationUnarchived` und
-`ConversationDeleted`.
+Archiv (`CHANNEL_STAYS_ARCHIVED`), es sei denn, die Anwendung holt ihn mit `unarchive_context` zurück. `archive_context`
+und `unarchive_context` nehmen zuerst die Sperre, die alle Eröffnungen teilen: Eine Eröffnung des Kanals, die zur selben
+Zeit läuft, endet vorher, und ihr Kanal wird mit archiviert. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie
+nur für sich (`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und
+Dateien, für wen, der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`,
+`ConversationUnarchived` und `ConversationDeleted`.
 
 **Auskunft und Übertragbarkeit (Art. 15 und 20).** `export` sammelt die eigenen Daten eines Mitglieds: seine Plätze in
 Unterhaltungen, auch verlassene; die Nachrichten, die es geschrieben und nicht gelöscht hat, mit ihren Dateien; wo es

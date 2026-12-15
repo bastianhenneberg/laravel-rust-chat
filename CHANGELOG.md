@@ -31,8 +31,8 @@ All notable changes to this crate are documented here. The format follows
   from what was kept also where the browser has a network but the server gives no answer.
 - On a narrow screen the header of a conversation shows its whole name: the way back is an arrow, named for who
   doesn't see it, and the pinned messages a pin with their number.
-- Without a connection the page shows nobody as online or offline, the reader included, and the reader's status can't
-  be set.
+- Without a connection the page shows nobody else as online or offline, as it doesn't know; the reader's own status
+  says "Offline" and can't be set until the connection is back.
 - A tab whose reader signed out elsewhere says so when something is written, keeps it in the field and loads again.
 - What waits to be sent goes in the order it was written, also two in the same millisecond.
 

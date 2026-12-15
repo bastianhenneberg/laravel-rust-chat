@@ -418,8 +418,8 @@ A message written in a thread whose first message was deleted meanwhile waits in
 sent into the conversation instead. Messages go in the order they were written, also two in the same millisecond. Only
 one of the reader's tabs sends at a time; when the session has ended, sending stops and the page leads to the sign-in.
 A tab whose reader signed out elsewhere, or after whom another signed in, keeps what is written in the field, says so,
-and is loaded again. Without a connection, the page shows nobody as online or offline, the reader included: it doesn't
-know.
+and is loaded again. Without a connection, the page shows nobody else as online or offline: it doesn't know. The
+reader's own status says "Offline", which the reader is, and can't be set until the connection is back.
 
 The chat's page itself reads, keeps and sends nothing before it has made what is kept the reader's: what another member,
 nobody known, or the reader too long ago kept, it forgets first. Every write checks the owner again, so a tab left open
@@ -431,12 +431,13 @@ signs out; `unsentCount` says beforehand how many messages would go with it. Ans
 `Clear-Site-Data: "cache", "storage"` forgets it too when the page's script can't. What wasn't used for 14 days goes.
 
 A conversation opened without a connection needs the page itself: a service worker of the application answers a
-navigation to the chat's routes from its cache when the network fails. The pages bring none, as an application has
-one service worker for all its pages. One kept copy of the page serves every address of the chat: the page opens the
-conversation the browser's address names from what it kept, whatever address the copy was taken at, and the list for
-one it didn't keep. A worker that serves the copy marks it with `<meta name="chat-offline-copy">` in its head: the page
-then starts from what it kept even where the browser has a network but the server gives no answer. A page the server
-served keeps what it loaded when the connection goes later.
+navigation to the chat's routes from its cache when the network fails. The pages bring none, as an application has one
+service worker for all its pages. One kept copy of the page serves every address of the chat: the page opens the
+conversation the browser's address names from what it kept, whatever address the copy was taken at, and the list for one
+it didn't keep. The application's worker marks the copy it serves with `<meta name="chat-offline-copy">` in its head:
+the page then starts from what it kept even where the browser has a network but the server gives no answer. Without the
+mark, it starts so only when the browser has no network. A page the server served keeps what it loaded when the
+connection goes later.
 
 ## Privacy (GDPR)
 
