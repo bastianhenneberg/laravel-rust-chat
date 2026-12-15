@@ -133,6 +133,23 @@ async fn who_joins_the_team_joins_its_channel_and_who_leaves_it_leaves(_app: App
 }
 
 #[laravel::test(app = create_app)]
+async fn a_forgotten_member_never_comes_back_while_the_team_still_names_them(_app: Application) -> laravel::Result<()> {
+    on_team(ADA).await?;
+    on_team(ALAN).await?;
+    let channel = open_channel(ADA, NewChannel::of(project())).await?;
+    sync_channel(&project()).await?;
+    laravel_rust_chat::forget_member(ALAN).await?;
+    let broadcasts = broadcast::fake();
+
+    let synced = sync_channel(&project()).await?;
+
+    assert_eq!(synced.map(|synced| synced.added), Some(Vec::new()));
+    assert_eq!(members(channel.id).await?, [ADA]);
+    broadcasts.assert_nothing_broadcasted();
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
 async fn an_archived_channel_stays_as_it_is(_app: Application) -> laravel::Result<()> {
     on_team(ADA).await?;
     on_team(GRACE).await?;

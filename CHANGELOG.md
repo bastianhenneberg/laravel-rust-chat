@@ -27,7 +27,8 @@ All notable changes to this crate are documented here. The format follows
   `archive_context`, `PUT` and `DELETE /conversations/{c}/archive`) and deleting it (`delete_conversation`,
   `DELETE /conversations/{c}`), after which nobody writes in it; a member's export of their own data (`export`,
   `Export::into_zip`, `GET /export`, the right `ChatAbility::Export`, `laravel chat:export --person --to`); forgetting a
-  deleted account (`forget_member`, the job `ForgetMember`), whose messages become tombstones. The MCP tools
+  deleted account (`forget_member`, the job `ForgetMember`), whose messages become tombstones and whose places stay
+  empty, marked as forgotten, so that `sync_channel` never takes them in again. The MCP tools
   `chat_conversation_archive`, `chat_conversation_unarchive`, `chat_conversation_delete` and `chat_export`; the events
   `ChatPruned`, `ChatExported`, `MemberForgotten`, `ConversationArchived`, `ConversationUnarchived`,
   `ConversationDeleted` and `MessagesForgotten`; `Conversation::archived_at`. The page archives, brings back and deletes

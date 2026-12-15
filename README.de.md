@@ -417,10 +417,10 @@ Unterhaltung, und sagt mit `ChatPruned`, was er gelöscht hat.
 
 **Für alle archivieren und löschen.** `archive` lässt wen, dem sie gehört, `archive_as_moderator` wen, der moderiert,
 eine Gruppe oder einen Kanal archivieren: Sie wandert ins Archiv jedes Mitglieds, niemand sendet, ändert, reagiert,
-heftet an, fügt Mitglieder hinzu oder tritt bei (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter, und
-`unarchive` holt sie zurück. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
-(`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und Dateien, für
-wen, der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`, `ConversationUnarchived` und
+heftet an, fügt Mitglieder hinzu oder tritt bei (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter,
+und `unarchive` holt sie zurück. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
+(`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und Dateien, für wen,
+der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`, `ConversationUnarchived` und
 `ConversationDeleted`.
 
 **Auskunft und Übertragbarkeit (Art. 15 und 20).** `export` sammelt die eigenen Daten eines Mitglieds: seine Plätze in
@@ -434,18 +434,20 @@ mit `laravel chat:export --person {id} --to {datei}`. Jeder Export wird als `Cha
 Konsole mit `on_the_console`.
 
 **Löschung (Art. 17).** Wird ein Konto gelöscht, beendet die Anwendung seine Sitzungen und Tokens und schickt dann
-`ForgetMember::new(member)` los oder ruft `forget_member` auf. Das Mitglied wird zuerst aus jeder Unterhaltung
-genommen, sodass eine Nachricht, die es währenddessen noch sendet, abgelehnt oder mit dem Rest vergessen wird. Seine
-Nachrichten werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text und Dateien, sodass die Fäden, zu
-denen sie gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen, Lesezeichen, Mitgliedschaften, sein
-Status und seine Anwesenheit werden gelöscht, ebenso Reaktionen, Anheftungen und Lesezeichen anderer auf seinen
-Nachrichten. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Wo andere es
-erwähnt haben, bleibt der Text, wie er geschrieben wurde, und die Seite nennt es „Gelöschtes Konto“
-(`Message::forgotten`); eine solche Nachricht lässt sich weiter bearbeiten. Es geht 500 Nachrichten auf einmal an,
-darf erneut laufen, wobei es zu Ende bringt, was ein gescheiterter Lauf übrig ließ, und wird von den Mitgliedern als
+`ForgetMember::new(member)` los oder ruft `forget_member` auf. Das Mitglied wird zuerst aus jeder Unterhaltung genommen,
+sodass eine Nachricht, die es währenddessen noch sendet, abgelehnt oder mit dem Rest vergessen wird. Seine Nachrichten
+werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text und Dateien, sodass die Fäden, zu denen sie
+gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen, Lesezeichen, Entwürfe, Einstellungen, sein Status
+und seine Anwesenheit werden gelöscht, ebenso Reaktionen, Anheftungen und Lesezeichen anderer auf seinen Nachrichten.
+Von jeder Mitgliedschaft bleibt ein leerer Platz, als vergessen markiert, sodass `sync_channel` es nie wieder aufnimmt,
+auch solange `ChatContext::members` es noch nennt; gelöschte Konten lässt man dort trotzdem aus, weil ein später
+geöffneter Kanal sie aufnähme. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Wo
+andere es erwähnt haben, bleibt der Text, wie er geschrieben wurde, und die Seite nennt es „Gelöschtes Konto“
+(`Message::forgotten`); eine solche Nachricht lässt sich weiter bearbeiten. Es geht 500 Nachrichten auf einmal an, darf
+erneut laufen, wobei es zu Ende bringt, was ein gescheiterter Lauf übrig ließ, und wird von den Mitgliedern als
 `MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Eine Ankündigung oder ein Webhook, schon in der
-Warteschlange, kann noch einen Text von ihm tragen. Ein Konto zu sperren ist etwas anderes: Sein Name bleibt, und
-seine Nachrichten auch.
+Warteschlange, kann noch einen Text von ihm tragen. Ein Konto zu sperren ist etwas anderes: Sein Name bleibt, und seine
+Nachrichten auch.
 
 Die Ereignisse fürs Protokoll: `ChatPruned`, `ChatExported` und `MemberForgotten`, die nicht gesendet werden, und
 `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` und `MessagesForgotten`, die gesendet werden.

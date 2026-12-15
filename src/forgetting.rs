@@ -3,14 +3,15 @@
 
 use laravel::db::{self, col, values};
 use laravel::queue::{Queueable, job};
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::conversations::hand_over;
+use crate::conversations::{LeftHow, hand_over};
 use crate::erasing::{count_unread_again, remove_files_after_commit};
 use crate::events::{MemberForgotten, MembersChanged, MessagesForgotten};
 use crate::locking::{ATTEMPTS, locked_if_there, now, recipients};
-use crate::rows::attachments_of;
-use crate::{ConversationId, Member, MessageId, Role};
+use crate::rows::{MemberRow, attachments_of};
+use crate::{ConversationId, Member, MessageId, Notify, Role};
 
 /// How many of a member's messages one transaction turns into tombstones: a message sent meanwhile waits for one batch.
 const MESSAGES_PER_BATCH: u64 = 500;
@@ -31,32 +32,27 @@ pub struct Forgotten {
 ///
 /// Each of their messages becomes a tombstone without text, author or files, so that threads keep their place and the
 /// others' replies stay readable: a page shows it as a message of a deleted account. Their mentions, reactions, pins,
-/// bookmarks, drafts, status and presence go, and so does their place in every conversation; when they owned a group or
-/// a channel, the member who joined first takes over. The text of others' messages stays as it was written, a mention
-/// of them included, which the application no longer names.
+/// bookmarks, drafts, settings, status and presence go; when they owned a group or a channel, the member who joined
+/// first takes over. Of their place in a conversation only an empty row stays, marked as forgotten, so that
+/// [`sync_channel`](crate::sync_channel) never brings them back, even while the application's
+/// [`ChatContext::members`](crate::ChatContext::members) still names them. The text of others' messages stays as it
+/// was written, a mention of them included, which a page shows as a deleted account.
 ///
 /// Each conversation is locked while its part is changed, at most 500 messages at a time: they are taken out first,
 /// so that a message they still send meanwhile is refused or becomes a tombstone, too. Running it again changes
 /// nothing more, and finishes what a run that failed left. End the account's sessions and tokens before: a queued
-/// announcement or webhook may still carry a text of theirs it was given before. The application calls it, or queues [`ForgetMember`], when an account is deleted; it hears of it by
-/// [`MemberForgotten`].
+/// announcement or webhook may still carry a text of theirs it was given before. The application calls it, or queues
+/// [`ForgetMember`], when an account is deleted; it hears of it by [`MemberForgotten`].
 ///
 /// # Errors
 ///
 /// The database's error.
 pub async fn forget_member(member: Member) -> laravel::Result<Forgotten> {
-    let mut conversations: Vec<ConversationId> = db::table("chat_members")
+    let conversations: Vec<ConversationId> = db::table("chat_members")
         .filter(member.is_in_columns("member"))
+        .order_by("conversation_id")
         .pluck("conversation_id")
         .await?;
-    let written_in: Vec<ConversationId> = db::table("chat_messages")
-        .filter(member.is_in_columns("author"))
-        .distinct()
-        .pluck("conversation_id")
-        .await?;
-    conversations.extend(written_in);
-    conversations.sort_unstable();
-    conversations.dedup();
     let mut forgotten = Forgotten::default();
     for conversation in conversations {
         // Out first: a message they still send meanwhile is refused, or was sent before and becomes a tombstone.
@@ -206,7 +202,9 @@ async fn count_replies_again(roots: &[MessageId]) -> laravel::Result<()> {
 }
 
 /// Takes `member` out of the conversation with what they left in it: mentions of them, their reactions, pins and
-/// bookmarks, and their place, handing it over when they owned it. Returns whether they had a place in it.
+/// bookmarks, their settings and draft, handing it over when they owned it. Their place stays, empty and marked
+/// [`LeftHow::Forgotten`], so that a channel following its context never brings them back. Returns whether they had a
+/// place in it that wasn't forgotten yet.
 async fn take_out(conversation: ConversationId, member: Member) -> laravel::Result<bool> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let Some(conversation) = locked_if_there(conversation).await? else {
@@ -229,17 +227,32 @@ async fn take_out(conversation: ConversationId, member: Member) -> laravel::Resu
             .filter(member.is_in_columns("pinned_by"))
             .delete()
             .await?;
-        let place = db::table("chat_members")
+        let place: Option<MemberRow> = db::table("chat_members")
             .filter(col("conversation_id").eq(conversation.id))
-            .filter(member.is_in_columns("member"));
-        let was_active_owner: Option<(Role, Option<laravel::time::Timestamp>)> =
-            place.clone().select(["role", "left_at"]).first().await?;
-        let Some((role, left_at)) = was_active_owner else {
+            .filter(member.is_in_columns("member"))
+            .first()
+            .await?;
+        let Some(place) = place.filter(|place| place.left_how != Some(LeftHow::Forgotten)) else {
             return Ok(false);
         };
-        place.delete().await?;
-        if left_at.is_none() {
-            if role == Role::Owner {
+        db::table("chat_members")
+            .filter(col("id").eq(place.id))
+            .update(values! {
+                role: Role::Member,
+                notify: Notify::Everything,
+                muted_until: None::<Timestamp>,
+                unread_count: 0,
+                unread_replies: 0,
+                unread_mentions: 0,
+                is_pinned: false,
+                archived_at: None::<Timestamp>,
+                draft: None::<String>,
+                left_at: place.left_at.map_or_else(now, Ok)?,
+                left_how: LeftHow::Forgotten,
+            })
+            .await?;
+        if place.left_at.is_none() {
+            if place.role == Role::Owner {
                 hand_over(conversation.id).await?;
             }
             MembersChanged {

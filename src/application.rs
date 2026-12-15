@@ -156,7 +156,8 @@ pub trait ChatContext: Send + Sync + 'static {
 
     /// Who takes part in `context`: they become members of its channel when it is opened, and when
     /// [`sync_channel`](crate::sync_channel) runs. Name only who [`may_open`](Self::may_open) lets open it: the
-    /// chat doesn't ask again. Agents in it join only when the channel is opened.
+    /// chat doesn't ask again. Agents in it join only when the channel is opened. Leave out deleted accounts: a channel
+    /// keeps out who [`forget_member`](crate::forget_member) forgot, but one opened later would take them in.
     ///
     /// It runs under the lock all openings share when the MCP tool `chat_channel_open` or
     /// [`sync_channel`](crate::sync_channel) calls it: keep it fast.

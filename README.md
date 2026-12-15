@@ -412,8 +412,11 @@ console's with `on_the_console`.
 `ForgetMember::new(member)` or calls `forget_member`. The member is taken out of each conversation first, so a message
 they still send meanwhile is refused or forgotten with the rest. Their messages become tombstones of a deleted account,
 without author, text or files, so the threads they were part of stay readable; their mentions, reactions, pins,
-bookmarks, memberships, status and presence are deleted, and so are others' reactions, pins and bookmarks on their
-messages. A conversation left without an owner goes to the member who joined it first. Where others mentioned them,
+bookmarks, drafts, settings, status and presence are deleted, and so are others' reactions, pins and bookmarks on their
+messages. Of each membership an empty place stays, marked as forgotten, so that `sync_channel` never takes them in
+again, even while `ChatContext::members` still names them; leave deleted accounts out there all the same, as a channel
+opened later would take them in. A conversation left without an owner goes to the member who joined it first. Where
+others mentioned them,
 the text stays as written, and the page names them "Deleted account" (`Message::forgotten`); such a message can still
 be edited. It goes 500 messages at a time, may run again, finishing what a failed run left, and is heard as
 `MessagesForgotten` by the members and as `MemberForgotten` by the application. An announcement or webhook already

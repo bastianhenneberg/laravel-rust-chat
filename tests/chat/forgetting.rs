@@ -1,9 +1,11 @@
 //! A member whose account is gone: their messages become tombstones of a deleted account, threads stay readable, and
 //! nothing else of theirs is left.
 
+use std::sync::Mutex;
+
 use laravel::broadcast;
-use laravel::db::{self, col};
-use laravel::event;
+use laravel::db::{self, col, values};
+use laravel::event::{self, Event};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
@@ -13,6 +15,25 @@ use laravel_rust_chat::{
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, count, group_of, said, unread};
+
+/// What Grace's own session sent each time her messages became tombstones: the status it was refused with.
+static SENT_MEANWHILE: Mutex<Vec<Option<u16>>> = Mutex::new(Vec::new());
+
+/// The chat, sending a message as Grace whenever her messages became tombstones: after her place, before the next
+/// conversation.
+fn create_app_sending_as_grace_while_she_is_forgotten() -> Application {
+    common::configure()
+        .with_events(|events, _config| {
+            events.listen(async |event: Event<MessagesForgotten>| {
+                let sent = send(event.conversation_id, GRACE, NewMessage::text(body("Still here"))).await;
+                SENT_MEANWHILE
+                    .lock()
+                    .unwrap()
+                    .push(sent.err().map(|error| error.status().as_u16()));
+            });
+        })
+        .create()
+}
 
 /// The rows in `table` of Grace, through the columns `{prefix}_kind` and `{prefix}_id`.
 async fn rows_of_grace(table: &str, prefix: &str) -> laravel::Result<u64> {
@@ -60,6 +81,18 @@ async fn their_messages_become_tombstones_and_threads_stay_readable(_app: Applic
     Ok(())
 }
 
+#[laravel::test(app = create_app_sending_as_grace_while_she_is_forgotten)]
+async fn what_they_send_while_they_are_forgotten_is_refused(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, GRACE, "Before").await?;
+
+    forget_member(GRACE).await?;
+
+    assert_eq!(*SENT_MEANWHILE.lock().unwrap(), [Some(404)]);
+    assert_eq!(rows_of_grace("chat_messages", "author").await?, 0);
+    Ok(())
+}
+
 #[laravel::test(app = common::create_app)]
 async fn nothing_else_of_theirs_is_left(_app: Application) -> laravel::Result<()> {
     let disk = storage::fake("local")?;
@@ -94,7 +127,17 @@ async fn nothing_else_of_theirs_is_left(_app: Application) -> laravel::Result<()
     assert_eq!(rows_of_grace("chat_reactions", "member").await?, 0);
     assert_eq!(rows_of_grace("chat_bookmarks", "member").await?, 0);
     assert_eq!(rows_of_grace("chat_pins", "pinned_by").await?, 0);
-    assert_eq!(rows_of_grace("chat_members", "member").await?, 0);
+    let places: Vec<(Option<String>, Option<String>, bool)> = db::table("chat_members")
+        .filter(col("member_kind").eq("person"))
+        .filter(col("member_id").eq(GRACE.id()))
+        .select(["left_how", "draft", "is_pinned"])
+        .get()
+        .await?;
+    assert_eq!(
+        places,
+        vec![(Some("forgotten".to_owned()), None, false); 2],
+        "an empty place in each, that nothing brings back"
+    );
     assert_eq!(rows_of_grace("chat_statuses", "member").await?, 0);
     assert_eq!(rows_of_grace("chat_presence", "member").await?, 0);
     assert_eq!(count("chat_attachments").await?, 0);
@@ -151,6 +194,20 @@ async fn a_mention_of_them_shows_a_deleted_account_and_its_message_can_still_be_
 }
 
 #[laravel::test(app = common::create_app)]
+async fn a_mention_of_its_own_author_stays_theirs(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, ADA, "<@p:1> remind me to thank <@p:2>").await?;
+
+    forget_member(GRACE).await?;
+
+    assert_eq!(
+        messages(group.id, ADA, Page::Latest).await?.messages[0].forgotten,
+        [GRACE]
+    );
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
 async fn an_owner_hands_over_and_the_others_unread_counts_shrink(_app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let group =
@@ -182,6 +239,24 @@ async fn forgetting_again_changes_nothing_and_the_application_hears_each_run(_ap
     assert_eq!(again, Forgotten::default());
     events.assert_dispatched_times::<MemberForgotten>(2);
     events.assert_dispatched_where::<MemberForgotten>(|forgotten| forgotten.member == GRACE && forgotten.messages == 1);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn running_again_finishes_what_a_failed_run_left(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, GRACE, "Left behind").await?;
+    // A run that failed after taking her out, before her messages became tombstones.
+    db::table("chat_members")
+        .filter(col("member_kind").eq("person"))
+        .filter(col("member_id").eq(GRACE.id()))
+        .update(values! { left_at: laravel::now(), left_how: "forgotten" })
+        .await?;
+
+    let forgotten = forget_member(GRACE).await?;
+
+    assert_eq!((forgotten.messages, forgotten.conversations), (1, 0));
+    assert_eq!(rows_of_grace("chat_messages", "author").await?, 0);
     Ok(())
 }
 

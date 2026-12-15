@@ -692,6 +692,9 @@ pub(crate) enum LeftHow {
     /// The channel followed its context, which they no longer take part in: the only ones it brings back.
     #[serde(rename = "sync")]
     BySync,
+    /// Their account is gone: [`forget_member`](crate::forget_member) took them out, and nothing brings them back.
+    #[serde(rename = "forgotten")]
+    Forgotten,
 }
 
 /// How the members of a conversation changed, as [`MembersChanged`] tells it.
