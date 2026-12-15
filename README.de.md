@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.1.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.1.1. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.1.0"
+tag = "v0.1.1"
 features = ["ui", "mcp"]
 ```
 
@@ -44,7 +44,8 @@ providers.add(ChatServiceProvider::new());
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | Eine Gruppe, die ihrem Ersteller gehört |
 | `open_channel(owner, NewChannel::of(context))` | Der Kanal eines Datensatzes der Anwendung, etwa `Context::new("project", 12)`: einer je Datensatz, nur für seine Mitglieder. `NewChannel::titled(title)` eröffnet einen eigenen Kanal |
 | `channel_of(&context)` | Der Kanal eines Bezugs, wenn er eröffnet wurde: nur, ob es ihn gibt, damit die Seite eines Datensatzes einen Weg dorthin zeigt; wer beitreten darf, sagt weiter `ChatContext::may_open` |
-| `sync_channel(&context)`, `SyncChannel::of(context)` | Gleicht den Kanal eines Bezugs mit dem Bezug ab: Wer daran teilnimmt und nie dazugehörte, tritt bei; eine Person, der `may_open` es jetzt verweigert, wird herausgenommen. Wer den Kanal verlassen hat, kommt nicht von selbst zurück; Agenten bleiben, und ein archivierter Kanal bleibt, wie er ist. Die Anwendung startet den Job aus ihren eigenen Ereignissen, etwa wenn jemand ins Team eines Projekts kommt |
+| `sync_channel(&context)`, `SyncChannel::of(context)` | Gleicht den Kanal eines Bezugs mit dem Bezug ab: Wer daran teilnimmt und nie dazugehörte, tritt bei; eine Person, der `may_open` es jetzt verweigert, wird herausgenommen und kommt zurück, sobald sie teilnimmt oder ihn wieder öffnen darf; gefragt wird einmal über `ChatContext::who_may_open`. Wer den Kanal verlassen hat, kommt nicht von selbst zurück; Agenten bleiben, und ein archivierter Kanal bleibt, wie er ist. Die Anwendung startet den Job aus ihren eigenen Ereignissen, etwa wenn jemand ins Team eines Projekts kommt |
+| `channels_of(member)`, `opened_channels()` | Die Bezüge der Kanäle, in denen ein Mitglied einen Platz hat oder hatte, auch einen, aus dem es herausgenommen wurde, und aller eröffneten Kanäle, die ältesten zuerst, mit je einer Abfrage: Die Anwendung gleicht jeden mit `SyncChannel` ab, wenn sich ändert, was sie berühren kann, etwa die Rechte einer Person oder einer Rolle |
 | `add_members(conversation, by, members)` | Ein Besitzer fügt Mitglieder hinzu; wer dazukommt, hat das Bisherige gelesen |
 | `remove_member(conversation, by, member)` | Ein Mitglied geht, oder ein Besitzer entfernt es; seine Lesezeichen darin gehen mit; geht der letzte Besitzer, übernimmt das Mitglied, das zuerst dazukam |
 | `set_preferences(conversation, member, Preferences::new()…)` | Die eigenen Einstellungen eines Mitglieds: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` und ihr Gegenteil |
@@ -101,7 +102,7 @@ Die Routen fragen die Anwendung vier Dinge, je ein Trait, das sie umsetzt:
 |---|---|---|
 | `ChatUser` | dem Kontotyp von `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice`; `account(id)`: das Konto, wo keine Sitzung es nennt |
 | `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, die Personen, die eine Erwähnung findet, und wen eine Person in eine Unterhaltung holen darf |
-| `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand seinen Kanal öffnen oder ihm beitreten darf |
+| `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand, oder wer von mehreren auf einmal (`who_may_open`), seinen Kanal öffnen oder ihm beitreten darf |
 | `ChatEvents` | `ChatServiceProvider::events` | eine neue Nachricht, die anderswo angekündigt wird, etwa als Push, an alle, die sie laut Einstellungen hören, in einem Queue-Job |
 
 Bevor jemand in eine Unterhaltung kommt, fragen die Routen `ChatDirectory::reachable` einmal für alle: Wer nicht da

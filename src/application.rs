@@ -168,9 +168,31 @@ pub trait ChatContext: Send + Sync + 'static {
     /// channel joins it again while this says yes: who takes part in the context decides.
     ///
     /// It runs under a lock when the channel is opened, through `POST /channels` or the MCP tool `chat_channel_open`,
-    /// when someone joins through the routes, and for every member [`members`](Self::members) doesn't name when
+    /// when someone joins through the routes, and, unless [`who_may_open`](Self::who_may_open) answers for all of
+    /// them at once, for every person [`members`](Self::members) doesn't name when
     /// [`sync_channel`](crate::sync_channel) runs: keep it fast.
     fn may_open(&self, member: Member, context: &Context) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Who of `members` may open or join the channel of `context`, as [`may_open`](Self::may_open) says of each.
+    ///
+    /// [`sync_channel`](crate::sync_channel) asks it once for every person [`members`](Self::members) doesn't name:
+    /// the members still in the channel, and those it took out before, who come back when it says yes. Without it,
+    /// the chat asks `may_open` of each; give it when the application can answer for all of them with one read.
+    fn who_may_open(
+        &self,
+        members: &[Member],
+        context: &Context,
+    ) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+        async move {
+            let mut allowed = Vec::new();
+            for member in members {
+                if self.may_open(*member, context).await? {
+                    allowed.push(*member);
+                }
+            }
+            Ok(allowed)
+        }
+    }
 }
 
 /// A message to announce, and to whom: each member of its conversation besides its author whose settings let it
@@ -232,6 +254,8 @@ trait AnyContext: Send + Sync {
     fn describe<'a>(&'a self, contexts: &'a [Context]) -> Answer<'a, HashMap<Context, ContextLink>>;
     fn members<'a>(&'a self, context: &'a Context) -> Answer<'a, Vec<Member>>;
     fn may_open<'a>(&'a self, member: Member, context: &'a Context) -> Answer<'a, bool>;
+
+    fn who_may_open<'a>(&'a self, members: &'a [Member], context: &'a Context) -> Answer<'a, Vec<Member>>;
 }
 
 impl<T: ChatContext> AnyContext for T {
@@ -245,6 +269,10 @@ impl<T: ChatContext> AnyContext for T {
 
     fn may_open<'a>(&'a self, member: Member, context: &'a Context) -> Answer<'a, bool> {
         Box::pin(ChatContext::may_open(self, member, context))
+    }
+
+    fn who_may_open<'a>(&'a self, members: &'a [Member], context: &'a Context) -> Answer<'a, Vec<Member>> {
+        Box::pin(ChatContext::who_may_open(self, members, context))
     }
 }
 
@@ -371,6 +399,14 @@ impl Application {
         match &self.contexts {
             Some(contexts) => contexts.members(context).await,
             None => Ok(Vec::new()),
+        }
+    }
+
+    /// Who of `members` may open or join the channel of `context`; nobody without contexts.
+    pub(crate) async fn who_may_open(&self, members: &[Member], context: &Context) -> laravel::Result<Vec<Member>> {
+        match &self.contexts {
+            Some(contexts) if !members.is_empty() => contexts.who_may_open(members, context).await,
+            _ => Ok(Vec::new()),
         }
     }
 

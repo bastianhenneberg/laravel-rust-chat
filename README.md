@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.1.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.1.1. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.1.0"
+tag = "v0.1.1"
 features = ["ui", "mcp"]
 ```
 
@@ -42,7 +42,8 @@ providers.add(ChatServiceProvider::new());
 | `create_group(owner, NewGroup::new().titled(title).with_members(members))` | A group its creator owns |
 | `open_channel(owner, NewChannel::of(context))` | The channel of a record of the application, such as `Context::new("project", 12)`: one per record, given only to its members. `NewChannel::titled(title)` opens a channel of its own |
 | `channel_of(&context)` | The channel of a context, when it was opened: only whether there is one, as a record's page shows a way to it; who may join it, `ChatContext::may_open` still says |
-| `sync_channel(&context)`, `SyncChannel::of(context)` | Brings a context's channel in line with the context: who takes part in it and never belonged to it joins, a person `may_open` now refuses is taken out and comes back when they take part again. Who left the channel themselves, or was taken out by an owner or a moderator, isn't brought back; agents stay, and an archived channel stays as it is. The application dispatches the job from its own events, such as someone joining a project's team |
+| `sync_channel(&context)`, `SyncChannel::of(context)` | Brings a context's channel in line with the context: who takes part in it and never belonged to it joins, a person `may_open` now refuses is taken out and comes back when they take part or may open it again, asked once through `ChatContext::who_may_open`. Who left the channel themselves, or was taken out by an owner or a moderator, isn't brought back; agents stay, and an archived channel stays as it is. The application dispatches the job from its own events, such as someone joining a project's team |
+| `channels_of(member)`, `opened_channels()` | The contexts of the channels a member has a place in or had one, also one they were taken out of, and of all channels opened, oldest first, in one query each: the application lets each follow with `SyncChannel` when what may touch them changes, such as someone's rights or a role's |
 | `add_members(conversation, by, members)` | An owner adds members; who joins has read what came before |
 | `remove_member(conversation, by, member)` | A member leaves, or an owner removes them; their bookmarks of it go; when the last owner leaves, the member who joined first takes over |
 | `set_preferences(conversation, member, Preferences::new()…)` | A member's own settings: `notify(Notify::Mentions)`, `muted_until(time)`, `pinned()`, `archived()` and their opposites |
@@ -97,7 +98,7 @@ The routes ask the application four things, each a trait it implements:
 |---|---|---|
 | `ChatUser` | the account type of `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice`; `account(id)`: the account, where no session names it |
 | `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, the people found for a mention, and who a person may bring into a conversation |
-| `ChatContext` | `ChatServiceProvider::contexts` | how a context is shown, who takes part in it, and whether someone may open or join its channel |
+| `ChatContext` | `ChatServiceProvider::contexts` | how a context is shown, who takes part in it, and whether someone, or who of several at once (`who_may_open`), may open or join its channel |
 | `ChatEvents` | `ChatServiceProvider::events` | a new message to announce elsewhere, such as a push, to who the settings let hear it, in a queued job |
 
 Before anyone is brought into a conversation, the routes ask `ChatDirectory::reachable` once for all of them: who

@@ -4,6 +4,25 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.1.1 – 2026-12-15
+
+### Added
+
+- `channels_of(Member)`: the contexts of the channels a member has a place in or had one, also one a sync took them
+  out of, and `opened_channels()`: the contexts of all channels opened, oldest first, in one query each. An
+  application lets each follow with `SyncChannel` when a change may touch them, such as someone's rights, a role's or
+  whether an account is active; until now it had to read the chat's tables itself.
+- `ChatContext::who_may_open(members, context)`: who of several members may open a context's channel, all at once.
+  `sync_channel` asks it once instead of `may_open` for each; its default asks `may_open` of each, so an
+  application that doesn't give it works as before.
+
+### Changed
+
+- `sync_channel` brings back who it took out as soon as `may_open` lets them in again, not only when
+  `ChatContext::members` names them: someone who joined a customer's channel of their own accord and lost their
+  rights for a while, or whose account was switched off, has their place back with them. They didn't leave
+  themselves. Who left themselves, was taken out by an owner or a moderator, or was forgotten still stays out.
+
 ## 0.1.0 – 2026-12-15
 
 First release.

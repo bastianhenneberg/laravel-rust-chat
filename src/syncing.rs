@@ -26,6 +26,50 @@ pub async fn channel_of(context: &Context) -> laravel::Result<Option<Conversatio
         .await
 }
 
+/// The contexts of all channels that were opened, oldest channel first.
+///
+/// An application lets them all follow a change that may touch any of them, such as a role's rights, with a
+/// [`SyncChannel`] each.
+///
+/// It reads them in one query.
+///
+/// # Errors
+///
+/// The database's error, and a stored context that no longer reads.
+pub async fn opened_channels() -> laravel::Result<Vec<Context>> {
+    contexts_of(db::table("chat_conversations").filter(col("context_kind").is_not_null())).await
+}
+
+/// The contexts of the channels `member` has a place in, or had one, oldest channel first.
+///
+/// Those they left or were taken out of count too, so a [`SyncChannel`] after a change of their rights takes them out
+/// or brings them back.
+///
+/// It reads them in one query; it says nothing of who may open them, which the chat asks
+/// [`ChatContext::may_open`](crate::ChatContext::may_open) when someone does.
+///
+/// # Errors
+///
+/// The database's error, and a stored context that no longer reads.
+pub async fn channels_of(member: Member) -> laravel::Result<Vec<Context>> {
+    let places = db::table("chat_members")
+        .filter(member.is_in_columns("member"))
+        .select(["conversation_id"]);
+
+    contexts_of(
+        db::table("chat_conversations")
+            .filter(col("context_kind").is_not_null())
+            .filter(col("id").is_in(places)),
+    )
+    .await
+}
+
+async fn contexts_of(channels: db::Builder) -> laravel::Result<Vec<Context>> {
+    let rows: Vec<ConversationRow> = channels.order_by(col("id").asc()).get().await?;
+
+    rows.iter().filter_map(|row| row.context().transpose()).collect()
+}
+
 /// What [`sync_channel`] changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -42,11 +86,14 @@ pub struct Synced {
 ///
 /// As the application's [`ChatContext`](crate::ChatContext) answers now, a person who takes part in it and never
 /// belonged to the channel joins it, and a person who may no longer open it is taken out, such as someone who left a
-/// project's team. Who was taken out so and takes part again, such as someone back on the team, comes back. Nothing
-/// when the context has no channel yet, or the application gave the chat no contexts.
+/// project's team. Who was taken out so comes back once they take part or may open it again, such as someone back on
+/// the team, or someone who joined of their own accord and has their rights back; having read up to the channel's
+/// last message, as one who joins. Nothing when the context has no channel yet, or the application gave the chat no
+/// contexts.
 ///
 /// Who left the channel themselves, or whom an owner or a moderator took out, isn't brought back: they join again
-/// when they want to, while the context lets them. Agents stay as they are, also when
+/// when they want to, while the context lets them. Who doesn't take part, among the members and those taken out so,
+/// the chat asks [`ChatContext::who_may_open`](crate::ChatContext::who_may_open) about, once. Agents stay as they are, also when
 /// [`ChatContext::members`](crate::ChatContext::members) names one; the application adds and removes them itself.
 /// An archived channel stays as it is, as nobody joins or is added to it any more.
 ///
@@ -95,9 +142,20 @@ pub async fn sync_channel(context: &Context) -> laravel::Result<Option<Synced>> 
             .collect();
         taking_part.sort_unstable();
         taking_part.dedup();
+        // Who the sync took out didn't leave themselves, and who is in may stay: who takes part in the context may
+        // open its channel, and the application is asked about the others all at once.
+        let in_question: Vec<&MemberRow> = rows
+            .iter()
+            .filter(|row| row.left_at.is_none() || row.left_how == Some(LeftHow::BySync))
+            .filter(|row| matches!(row.member(), Member::Person(_)) && !taking_part.contains(&row.member()))
+            .collect();
+        let asked: Vec<Member> = in_question.iter().map(|row| row.member()).collect();
+        let allowed = application.who_may_open(&asked, &context).await?;
+        let may_open = |row: &MemberRow| taking_part.contains(&row.member()) || allowed.contains(&row.member());
+
         let returning: Vec<i64> = rows
             .iter()
-            .filter(|row| row.left_how == Some(LeftHow::BySync) && taking_part.contains(&row.member()))
+            .filter(|row| row.left_how == Some(LeftHow::BySync) && may_open(row))
             .map(|row| row.id)
             .collect();
         let new: Vec<(Member, Role)> = taking_part
@@ -105,17 +163,10 @@ pub async fn sync_channel(context: &Context) -> laravel::Result<Option<Synced>> 
             .filter(|member| !rows.iter().any(|row| row.member() == **member))
             .map(|member| (*member, Role::Member))
             .collect();
-        // Who takes part in the context may open its channel: the application is asked only about the others.
-        let mut leaving = Vec::new();
-        for row in rows.iter().filter(|row| row.left_at.is_none()) {
-            let member = row.member();
-            if matches!(member, Member::Person(_))
-                && !taking_part.contains(&member)
-                && !application.may_open(member, &context).await?
-            {
-                leaving.push(row);
-            }
-        }
+        let leaving: Vec<&MemberRow> = in_question
+            .into_iter()
+            .filter(|row| row.left_at.is_none() && !may_open(row))
+            .collect();
         let added: Vec<Member> = rows
             .iter()
             .filter(|row| returning.contains(&row.id))

@@ -10,8 +10,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{
     ChatContext, ChatServiceProvider, ChatUser, Context, ContextLink, ConversationId, Member, MembersChanged,
-    NewChannel, SyncChannel, archive_context, channel_of, conversation, join_channel, membership_of, open_channel,
-    remove_member, remove_member_as_moderator, sync_channel,
+    NewChannel, SyncChannel, archive_context, channel_of, channels_of, conversation, join_channel, membership_of,
+    open_channel, opened_channels, remove_member, remove_member_as_moderator, sync_channel,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, recording, said};
@@ -19,6 +19,12 @@ use crate::web::{self, User, send};
 
 /// Robert, who joins the team when Alan leaves it.
 const ROBERT: Member = Member::Person(9);
+/// Linus and Kate work in the office, which may open every project's channel without being on its team, as one who
+/// sees every customer may open a customer's.
+const LINUS: Member = Member::Person(11);
+const KATE: Member = Member::Person(12);
+/// The office is the team of a project no channel belongs to.
+const OFFICE: i64 = 0;
 
 /// Who is on a project's team takes part in its channel. Grace may also open any project's channel, as one who
 /// manages every project does.
@@ -42,7 +48,7 @@ impl ChatContext for Teams {
     }
 
     async fn may_open(&self, member: Member, context: &Context) -> laravel::Result<bool> {
-        Ok(member == GRACE || self.members(context).await?.contains(&member))
+        Ok(member == GRACE || in_office(member).await? || self.members(context).await?.contains(&member))
     }
 }
 
@@ -77,6 +83,21 @@ async fn on_team(member: Member) -> laravel::Result<()> {
     };
     db::table("team_members")
         .insert(values! { project_id: 7, person_id: id })
+        .await?;
+    Ok(())
+}
+
+async fn in_office(member: Member) -> laravel::Result<bool> {
+    db::table("team_members")
+        .filter(col("project_id").eq(OFFICE))
+        .filter(col("person_id").eq(member.id()))
+        .exists()
+        .await
+}
+
+async fn to_office(member: Member) -> laravel::Result<()> {
+    db::table("team_members")
+        .insert(values! { project_id: OFFICE, person_id: member.id() })
         .await?;
     Ok(())
 }
@@ -572,5 +593,91 @@ async fn opening_asks_the_application_under_the_openings_lock(app: Application) 
         .position(|(_, sql)| sql.contains("team_members"))
         .unwrap_or_else(|| panic!("the application wasn't asked: {statements:#?}"));
     assert!(locked < asked, "{statements:#?}");
+    Ok(())
+}
+
+// The channels of a member are those they have a place in or had one, a group not among them, and the channels opened
+// are all of them; each list is one query, so an application lets every channel a change may touch follow it.
+#[laravel::test(app = create_app)]
+async fn the_channels_of_a_member_and_all_channels_opened_are_one_query_each(_app: Application) -> laravel::Result<()> {
+    on_team(ADA).await?;
+    on_team(ALAN).await?;
+    let other = Context::new("project", 8).unwrap();
+    let channel = open_channel(ADA, NewChannel::of(project())).await?;
+    open_channel(GRACE, NewChannel::of(other.clone())).await?;
+    common::group_of(&[ALAN, ROBERT]).await?;
+    sync_channel(&project()).await?;
+    off_team(ALAN).await?;
+    sync_channel(&project()).await?;
+    assert_eq!(members(channel.id).await?, [ADA]);
+
+    let statements = recording();
+    let alans = channels_of(ALAN).await?;
+    let all = opened_channels().await?;
+    let queries = common::queries(&statements);
+
+    assert_eq!(alans, [project()], "Alan was taken out of it and may come back");
+    assert_eq!(channels_of(ADA).await?, [project()]);
+    assert_eq!(channels_of(GRACE).await?, std::slice::from_ref(&other));
+    assert_eq!(
+        channels_of(ROBERT).await?,
+        Vec::<Context>::new(),
+        "a group is no channel"
+    );
+    assert_eq!(all, [project(), other]);
+    assert_eq!(queries.len(), 2, "{queries:#?}");
+    Ok(())
+}
+
+// Who joined of their own accord and lost the right to is taken out, and comes back with it, having read what came
+// while they were away; asked once for everyone, not one by one.
+#[laravel::test(app = create_app)]
+async fn who_joined_of_their_own_accord_comes_back_with_their_rights(_app: Application) -> laravel::Result<()> {
+    on_team(ADA).await?;
+    to_office(LINUS).await?;
+    let channel = open_channel(ADA, NewChannel::of(project())).await?;
+    join_channel(channel.id, LINUS).await?;
+    off_team(LINUS).await?;
+
+    let synced = sync_channel(&project()).await?.expect("the channel");
+    assert_eq!((synced.added, synced.removed), (Vec::new(), vec![LINUS]));
+    let away = said(channel.id, ADA, "While Linus was away").await?;
+    // Still without the right, he stays out.
+    let synced = sync_channel(&project()).await?.expect("the channel");
+    assert_eq!((synced.added, synced.removed), (Vec::new(), Vec::new()));
+    assert_eq!(members(channel.id).await?, [ADA]);
+
+    to_office(LINUS).await?;
+    let synced = sync_channel(&project()).await?.expect("the channel");
+
+    assert_eq!((synced.added, synced.removed), (vec![LINUS], Vec::new()));
+    assert_eq!(members(channel.id).await?, [ADA, LINUS]);
+    assert_eq!(
+        membership_of(channel.id, LINUS).await?.last_read_message_id,
+        Some(away.id)
+    );
+    Ok(())
+}
+
+// Who may open the channel but left it themselves, was taken out by a moderator, or was forgotten, stays out.
+#[laravel::test(app = create_app)]
+async fn who_left_was_moderated_out_or_forgotten_stays_out_though_they_may_open_it(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_team(ADA).await?;
+    to_office(LINUS).await?;
+    to_office(KATE).await?;
+    let channel = open_channel(ADA, NewChannel::of(project())).await?;
+    for member in [LINUS, KATE, GRACE] {
+        join_channel(channel.id, member).await?;
+    }
+    remove_member(channel.id, LINUS, LINUS).await?;
+    remove_member_as_moderator(channel.id, ADA, KATE).await?;
+    laravel_rust_chat::forget_member(GRACE).await?;
+
+    let synced = sync_channel(&project()).await?.expect("the channel");
+
+    assert_eq!((synced.added, synced.removed), (Vec::new(), Vec::new()));
+    assert_eq!(members(channel.id).await?, [ADA]);
     Ok(())
 }
