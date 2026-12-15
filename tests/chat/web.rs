@@ -11,8 +11,8 @@ use laravel::model::{self, create, model};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatAbility, ChatContext, ChatDirectory, ChatEvents, ChatServiceProvider, ChatUser, Context, ContextLink, Delivery,
-    Member, MessageId, Profile, Recording, Transcriber,
+    ChatAbility, ChatAccount, ChatContext, ChatDirectory, ChatEvents, ChatServiceProvider, ChatUser, Context,
+    ContextLink, Delivery, Member, MessageId, Profile, Recording, Transcriber,
 };
 use serde_json::Value;
 
@@ -127,6 +127,11 @@ impl User {
         .await
     }
 
+    /// The account as a signed address names it: its member's key, with the colon percent-encoded.
+    pub fn in_address(&self) -> String {
+        self.member().to_string().replace(':', "%3A")
+    }
+
     /// An account that may use the chat, and nothing more.
     pub async fn using(name: &str) -> laravel::Result<Self> {
         Self::may_do(name, &[ChatAbility::Use]).await
@@ -151,7 +156,16 @@ impl User {
     }
 }
 
-impl ChatUser for User {
+impl ChatAccount for User {
+    /// The account called `Assistant` is the [`ASSISTANT`], an AI agent with an account of its own.
+    fn member(&self) -> Member {
+        if self.name == "Assistant" {
+            ASSISTANT
+        } else {
+            Member::Person(self.id)
+        }
+    }
+
     /// Reads the account's rights from the database, as an application's permissions do: a change that reads them
     /// in its transaction before it locks shows up in the tests of changes at the same time.
     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
@@ -164,18 +178,17 @@ impl ChatUser for User {
             .split(',')
             .any(|granted| granted == format!("{ability:?}")))
     }
+}
 
-    async fn account(id: i64) -> laravel::Result<Option<Self>> {
-        User::query().find(id).await
-    }
+impl ChatUser for User {
+    type Account = User;
 
-    /// The account called `Assistant` is the [`ASSISTANT`], an AI agent with an account of its own.
-    fn member(&self) -> Member {
-        if self.name == "Assistant" {
-            ASSISTANT
-        } else {
-            Member::Person(self.id)
-        }
+    async fn account(member: Member) -> laravel::Result<Option<User>> {
+        let found = match member {
+            Member::Person(id) => User::query().find(id).await?,
+            _ => User::query().filter(col("name").eq("Assistant")).first().await?,
+        };
+        Ok(found.filter(|user| user.member() == member))
     }
 }
 
@@ -340,6 +353,7 @@ pub mod mcp {
     use laravel::testing::TestResponse;
     use laravel::testing::prelude::*;
     use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
+    use laravel_rust_chat::ChatAccount;
     use laravel_rust_chat::mcp::ChatHolder;
     use laravel_rust_mcp_access::{Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, issue};
     use serde_json::Value;
@@ -410,7 +424,7 @@ pub mod mcp {
     impl ChatHolder for User {
         type User = User;
 
-        fn chat_user(&self) -> Option<&User> {
+        fn chat_account(&self) -> Option<impl ChatAccount + '_> {
             (self.name != "Robot").then_some(self)
         }
     }

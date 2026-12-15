@@ -7,7 +7,7 @@ use laravel::db;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, MembersChanged, MessageDeleted, MessageEdited, MessageSent, Notify, PinChanged, Preferences,
+    ChatAccount, MembersChanged, MessageDeleted, MessageEdited, MessageSent, Notify, PinChanged, Preferences,
     ReactionChanged, Typing, set_preferences,
 };
 use serde_json::json;

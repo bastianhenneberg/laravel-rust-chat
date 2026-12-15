@@ -1,6 +1,6 @@
 //! The chat's routes, answered as JSON, and the authorization of its channels.
 //!
-//! Each route first asks the application whether the user may use the chat and do what it does ([`ChatUser::may`]),
+//! Each route first asks the application whether the user may use the chat and do what it does ([`ChatAccount::may`]),
 //! then whether they are a member of the conversation the path names, and only then reads its input: who may not, or
 //! isn't a member, learns nothing from the answer to input they send.
 
@@ -56,25 +56,6 @@ impl<U: ChatUser> Middleware for Allows<U> {
         let user = request.user::<U>().await?.or_abort(401)?;
         laravel::abort_unless(user.may(self.ability).await?, 403)?;
         Ok(next.run(request).await)
-    }
-}
-
-/// Who acts through a route, a tool or a signed address, and what the application lets them do.
-pub(crate) trait Actor: Sync {
-    /// Who acts, as a member of conversations.
-    fn member(&self) -> Member;
-
-    /// Whether they may do `ability`.
-    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
-}
-
-impl<U: ChatUser> Actor for U {
-    fn member(&self) -> Member {
-        ChatUser::member(self)
-    }
-
-    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
-        ChatUser::may(self, ability)
     }
 }
 

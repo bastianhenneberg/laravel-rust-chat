@@ -17,7 +17,7 @@ import { type ChatProfiled } from '@/wayfinder/pages';
 
 import { ChatRefusal, memberKey, toast, useApi } from './api';
 import { errorText, useRefusalToast, useTranslation } from './i18n';
-import { MemberAvatar } from './people';
+import { AgentBadge, MemberAvatar } from './people';
 import { useChat } from './state';
 
 const SEARCH_PAUSE_MS = 250;
@@ -139,6 +139,7 @@ export function StartConversation() {
                                             />
                                             <MemberAvatar profile={person} name={person.name} />
                                             <bdi className="truncate">{person.name}</bdi>
+                                            <AgentBadge member={person.member} />
                                         </label>
                                     </li>
                                 );

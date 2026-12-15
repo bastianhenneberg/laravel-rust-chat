@@ -10,15 +10,15 @@ use laravel::validation::Sometimes;
 use serde::Serialize;
 
 use super::shown::{ShownMessage, profiled};
-use super::{Actor, Profiled, application, member_of, parsed};
+use super::{Profiled, application, member_of, parsed};
 use crate::conversations::Ask;
 use crate::events::Typing;
 use crate::locking::{ATTEMPTS, Opening, locked_for_opening, membership, recipients};
 use crate::messages::{CHANNEL_NEEDS_TITLE, CONTEXT_KIND_INVALID};
 use crate::refused::invalid;
 use crate::{
-    ChatAbility, ChatUser, Context, ContextLink, Conversation, ConversationId, Draft, Listed, Member, Membership,
-    MessageId, NewChannel, NewGroup, Notify, Preferences, Present, Role, Shelf, Title,
+    ChatAbility, ChatAccount, ChatUser, Context, ContextLink, Conversation, ConversationId, Draft, Listed, Member,
+    Membership, MessageId, NewChannel, NewGroup, Notify, Preferences, Present, Role, Shelf, Title,
 };
 
 /// Which page of the list: the archive or not, and after which conversation.
@@ -344,7 +344,12 @@ pub(crate) async fn destroy_member<U: ChatUser>(
 }
 
 /// `actor`, a member of the conversation `id` as `role`, takes `member` out: themselves, as an owner, or as a moderator.
-pub(crate) async fn removed(id: ConversationId, actor: &impl Actor, role: Role, member: Member) -> laravel::Result<()> {
+pub(crate) async fn removed(
+    id: ConversationId,
+    actor: &impl ChatAccount,
+    role: Role,
+    member: Member,
+) -> laravel::Result<()> {
     let moderates = member != actor.member() && role != Role::Owner && actor.may(ChatAbility::Moderate).await?;
     if moderates {
         crate::remove_member_as_moderator(id, actor.member(), member).await
@@ -374,7 +379,11 @@ pub(crate) async fn destroy_archive<U: ChatUser>(
 }
 
 /// `actor`, a member of the conversation `id` as `role`, archives it for everyone: as an owner, or as a moderator.
-pub(crate) async fn archived(id: ConversationId, actor: &impl Actor, role: Role) -> laravel::Result<Conversation> {
+pub(crate) async fn archived(
+    id: ConversationId,
+    actor: &impl ChatAccount,
+    role: Role,
+) -> laravel::Result<Conversation> {
     if role != Role::Owner && actor.may(ChatAbility::Moderate).await? {
         crate::archive_as_moderator(id, actor.member()).await
     } else {
@@ -383,7 +392,11 @@ pub(crate) async fn archived(id: ConversationId, actor: &impl Actor, role: Role)
 }
 
 /// `actor`, a member of the conversation `id` as `role`, brings it back for everyone: as an owner, or as a moderator.
-pub(crate) async fn unarchived(id: ConversationId, actor: &impl Actor, role: Role) -> laravel::Result<Conversation> {
+pub(crate) async fn unarchived(
+    id: ConversationId,
+    actor: &impl ChatAccount,
+    role: Role,
+) -> laravel::Result<Conversation> {
     if role != Role::Owner && actor.may(ChatAbility::Moderate).await? {
         crate::unarchive_as_moderator(id, actor.member()).await
     } else {

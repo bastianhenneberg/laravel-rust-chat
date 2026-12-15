@@ -17,7 +17,7 @@ use crate::refused::invalid;
 use crate::rows::MemberRow;
 use crate::{Context, ConversationId, Member, Message, MessageId, Notify};
 
-/// What someone may do in the chat; the application answers it in [`ChatUser::may`].
+/// What someone may do in the chat; the application answers it in [`ChatAccount::may`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatAbility"))]
@@ -39,36 +39,62 @@ pub enum ChatAbility {
     Export,
 }
 
-/// The application's account, as the chat's routes see it: a person, by the account's key, who may do what the
-/// application says.
-///
-/// ```ignore
-/// impl ChatUser for User {
-///     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
-///         self.has_permission(match ability { ChatAbility::Use => "chat.use", /* … */ }).await
-///     }
-///
-///     async fn account(id: i64) -> laravel::Result<Option<Self>> {
-///         User::query().find(id).await
-///     }
-/// }
-/// ```
-pub trait ChatUser: Authenticatable<Id = i64> {
+/// Whoever acts in the chat: a person signed in, or an AI agent through MCP, as a member of conversations, who may do
+/// what the application says.
+pub trait ChatAccount: Send + Sync {
+    /// Who acts, as a member of conversations.
+    fn member(&self) -> Member;
+
     /// Whether the account may do `ability`.
     ///
     /// It runs under the lock all openings share when the MCP tools `chat_direct_open` and `chat_channel_open` call it:
     /// keep it fast.
     fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
+}
 
-    /// The account whose [`auth_id`](Authenticatable::auth_id) is `id`, when it is there. The chat asks for it where no
-    /// session names the account: at the signed address of an upload, which asks the account again what it may do
-    /// when it is used.
-    fn account(id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
-
-    /// The account as a member of conversations.
+impl<A: ChatAccount + ?Sized> ChatAccount for &A {
     fn member(&self) -> Member {
-        Member::Person(self.auth_id())
+        (**self).member()
     }
+
+    fn may(&self, ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
+        (**self).may(ability)
+    }
+}
+
+/// The application's account, as the chat's routes see it: a person who signs in, and through it, the accounts a
+/// signed address may name, people and agents alike.
+///
+/// ```ignore
+/// impl ChatAccount for User {
+///     fn member(&self) -> Member {
+///         Member::Person(self.id)
+///     }
+///
+///     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
+///         self.has_permission(match ability { ChatAbility::Use => "chat.use", /* … */ }).await
+///     }
+/// }
+///
+/// impl ChatUser for User {
+///     type Account = User;
+///
+///     async fn account(member: Member) -> laravel::Result<Option<User>> {
+///         match member {
+///             Member::Person(id) => User::query().find(id).await,
+///             _ => Ok(None),
+///         }
+///     }
+/// }
+/// ```
+pub trait ChatUser: ChatAccount + Authenticatable<Id = i64> {
+    /// Who may act at a signed address and through the MCP tools: the user itself, or, in an application with AI
+    /// agents, a type that is either.
+    type Account: ChatAccount;
+
+    /// The account `member` names, when it is there. The chat asks for it where no session names the account: at a
+    /// signed address, which asks the account again what it may do when it is used.
+    fn account(member: Member) -> impl Future<Output = laravel::Result<Option<Self::Account>>> + Send;
 }
 
 /// How the application shows a member: their name and, if they have one, the address of their picture.

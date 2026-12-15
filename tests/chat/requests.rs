@@ -4,7 +4,7 @@ use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, Context, ConversationId, MEMBER_UNREACHABLE, MENTION_EVERYONE_NOT_ALLOWED, MembersChanged,
+    ChatAccount, Context, ConversationId, MEMBER_UNREACHABLE, MENTION_EVERYONE_NOT_ALLOWED, MembersChanged,
     MessageDeleted, NewChannel, ONLY_THE_AUTHOR, Role, Typing, membership_of, open_channel,
 };
 use serde_json::json;

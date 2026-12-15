@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use laravel::broadcast;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, ChatAbility, ChatUser, Context, NewChannel, Status, Title, assert_ui_current, beat, open_channel,
+    Availability, ChatAbility, ChatAccount, Context, NewChannel, Status, Title, assert_ui_current, beat, open_channel,
     open_direct, set_status,
 };
 use serde_json::{Value, json};

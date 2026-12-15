@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 
 use super::shown::{Found, ShownMessage, ShownMessages, ShownThread};
-use super::{Actor, Profiled, conversation_seen_by, member_of, parsed};
+use super::{Profiled, conversation_seen_by, member_of, parsed};
 use crate::messages::{
     FILE_TOO_LARGE, MENTION_EVERYONE_NOT_ALLOWED, TOO_MANY_FILES, VOICE_DURATION_INVALID, VOICE_HAS_NO_TEXT,
     VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
@@ -17,8 +17,8 @@ use crate::messages::{
 use crate::refused::{invalid, refused};
 use crate::rows::MessageRow;
 use crate::{
-    Body, ChatAbility, ChatUser, ClientRef, ConversationId, Emoji, FileName, Member, Message, MessageId, Messages,
-    NewAttachment, NewMessage, Page, Search, Sent, Uploads,
+    Body, ChatAbility, ChatAccount, ChatUser, ClientRef, ConversationId, Emoji, FileName, Member, Message, MessageId,
+    Messages, NewAttachment, NewMessage, Page, Search, Sent, Uploads,
 };
 
 /// Which page of messages: the newest, or before or after a message.
@@ -132,7 +132,7 @@ impl From<NewMessageInput> for Outgoing {
 
 /// Sends `outgoing` to the conversation `id` as `actor`, with its files stored first: the message as sent, or as sent
 /// before under the same `client_ref`. The files of a message that isn't sent are deleted again.
-pub(crate) async fn sent(id: ConversationId, actor: &impl Actor, outgoing: Outgoing) -> laravel::Result<Sent> {
+pub(crate) async fn sent(id: ConversationId, actor: &impl ChatAccount, outgoing: Outgoing) -> laravel::Result<Sent> {
     let uploaded = outgoing.files;
     let uploads = laravel::resolve::<Uploads>().await?;
     check_files(&uploaded, &uploads)?;
@@ -257,7 +257,7 @@ pub(crate) async fn update<U: ChatUser>(
 }
 
 /// `actor` changes the text of their message `id` into the one `input` holds.
-pub(crate) async fn edited(id: MessageId, actor: &impl Actor, input: EditInput) -> laravel::Result<Message> {
+pub(crate) async fn edited(id: MessageId, actor: &impl ChatAccount, input: EditInput) -> laravel::Result<Message> {
     let body = parsed("body", Body::parse(&input.body))?;
     if body.mentions_everyone() && !actor.may(ChatAbility::MentionEveryone).await? {
         return Err(refused(MENTION_EVERYONE_NOT_ALLOWED));
@@ -276,7 +276,7 @@ pub(crate) async fn destroy<U: ChatUser>(
 }
 
 /// `actor` deletes the message `id`: their own, or another member's as a moderator.
-pub(crate) async fn deleted(id: MessageId, actor: &impl Actor) -> laravel::Result<()> {
+pub(crate) async fn deleted(id: MessageId, actor: &impl ChatAccount) -> laravel::Result<()> {
     let author = db::table("chat_messages")
         .filter(col("id").eq(id))
         .first::<MessageRow>()

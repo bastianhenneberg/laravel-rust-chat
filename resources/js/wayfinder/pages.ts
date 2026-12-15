@@ -2,7 +2,7 @@
 // The props of the Inertia pages, from the Rust types their handlers render.
 
 /**
- * What someone may do in the chat; the application answers it in [`ChatUser::may`].
+ * What someone may do in the chat; the application answers it in [`ChatAccount::may`].
  */
 export type ChatAbility = "use" | "create_groups" | "create_channels" | "mention_everyone" | "moderate" | "use_voice" | "export";
 

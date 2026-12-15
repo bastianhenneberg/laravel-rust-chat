@@ -1,4 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
 import { type ChatMember, type ChatProfiled, type ChatShownMessage } from '@/wayfinder/pages';
 
 import { memberKey } from './api';
@@ -20,6 +21,19 @@ export function useMentionNames(people: Record<string, ChatProfiled>) {
         return (member: ChatMember) =>
             gone.has(memberKey(member)) ? t('chat.message.deleted_account') : nameOf(member);
     };
+}
+
+/** Tells an AI agent from a person wherever the chat names a member: an agent writes as itself, not as someone. */
+export function AgentBadge({ member }: { member: ChatMember | null | undefined }) {
+    const { t } = useTranslation();
+    if (member?.kind !== 'agent') {
+        return null;
+    }
+    return (
+        <Badge variant="secondary" className="shrink-0" title={t('chat.agent_hint')}>
+            {t('chat.agent')}
+        </Badge>
+    );
 }
 
 function initials(name: string): string {

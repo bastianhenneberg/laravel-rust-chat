@@ -11,7 +11,7 @@ use laravel::http::client::{self, Request};
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, ClientRef, Endpoint, EndpointId, Member, NewMessage, SignedWebhooks, WebhookDelivery, WebhookSecret,
+    ChatAccount, ClientRef, Endpoint, EndpointId, Member, NewMessage, SignedWebhooks, WebhookDelivery, WebhookSecret,
     WebhookSubscribers, add_members, delete, open_direct, remove_member, send,
 };
 use serde_json::{Value, json};

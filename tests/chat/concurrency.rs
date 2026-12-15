@@ -370,7 +370,7 @@ async fn a_part_waiting_for_a_deletion_finds_the_message_deleted(app: Applicatio
 #[laravel::test(app = crate::web::mcp::mcp_on_the_database)]
 #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
 async fn an_mcp_message_sent_twice_at_the_same_time_is_sent_once(app: Application) -> laravel::Result<()> {
-    use laravel_rust_chat::ChatUser;
+    use laravel_rust_chat::ChatAccount;
     use serde_json::json;
 
     use crate::web::User;
@@ -412,7 +412,7 @@ mod opening {
     use laravel::broadcast;
     use laravel::db::{self, col};
     use laravel::testing::prelude::*;
-    use laravel_rust_chat::{ChatUser, Context, NewChannel, NewMessage, open_channel, open_direct, send};
+    use laravel_rust_chat::{ChatAccount, Context, NewChannel, NewMessage, open_channel, open_direct, send};
     use serde_json::{Value, json};
 
     use super::ROUNDS;

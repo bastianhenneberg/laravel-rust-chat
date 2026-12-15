@@ -5,7 +5,7 @@ use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, ChatUser, Status, StatusChanged, StatusNote, open_direct, remove_member, set_status, statuses_for,
+    Availability, ChatAccount, Status, StatusChanged, StatusNote, open_direct, remove_member, set_status, statuses_for,
 };
 use serde_json::json;
 

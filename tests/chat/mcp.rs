@@ -6,7 +6,7 @@ use laravel::db::{self, col};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatAbility, ChatUser, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED, MESSAGES, MessageAppended,
+    ChatAbility, ChatAccount, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED, MESSAGES, MessageAppended,
     MessageId, NewAttachment, NewMessage, VOICE_NOT_ALLOWED, send,
 };
 use serde_json::{Value, json};
@@ -213,7 +213,7 @@ fn pace(app: &Application, calls: &mut u32) {
 
 /// `url` with the account it was signed for changed from `from` to `to`.
 fn forged(url: &str, from: &User, to: &User) -> String {
-    let changed = url.replace(&format!("/{}?", from.id), &format!("/{}?", to.id));
+    let changed = url.replace(&format!("/{}?", from.in_address()), &format!("/{}?", to.in_address()));
     assert_ne!(changed, url, "{url}");
     changed
 }
@@ -630,6 +630,48 @@ async fn a_file_is_handed_out_through_its_address_to_a_member_only(app: Applicat
 }
 
 #[laravel::test(app = create_app)]
+async fn an_agents_upload_address_names_the_agent_and_sends_as_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _disk = storage::fake("local")?;
+    let ada = User::admin("Ada").await?;
+    let assistant = User::using("Assistant").await?;
+    let direct = laravel_rust_chat::open_direct(ada.member(), ASSISTANT).await?;
+    let token = token(&assistant).await?;
+
+    let given = done(
+        &app,
+        &token,
+        "chat_attachment_upload_url",
+        json!({ "conversation": direct.id.get() }),
+    )
+    .await;
+    let url = given["url"].as_str().unwrap().to_owned();
+    let as_person = url.replace("/a%3A1?", &format!("/p%3A{}?", assistant.id));
+    let file = || laravel::http::client::Attachment::fake_image("chart.png", 4, 4);
+    let forged = app
+        .post(&as_person)
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "A chart")])
+        .await;
+    let sent = app
+        .post(&url)
+        .header("accept", "application/json")
+        .attach("files[]", file())
+        .form(vec![("body", "A chart")])
+        .await;
+
+    assert!(url.contains("/a%3A1?"), "{url}");
+    assert_ne!(as_person, url);
+    forged
+        .assert_forbidden()
+        .assert_json_path("message", json!("Invalid signature."));
+    sent.assert_created()
+        .assert_json_path("author", json!({ "kind": "agent", "id": 1 }));
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
 async fn files_are_sent_through_an_upload_address_as_its_member(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _disk = storage::fake("local")?;
@@ -659,7 +701,7 @@ async fn files_are_sent_through_an_upload_address_as_its_member(app: Application
         .attach("files[]", file())
         .form(vec![("body", "<@all>")])
         .await;
-    let as_ada = url.replace(&format!("/{}?", grace.id), &format!("/{}?", ada.id));
+    let as_ada = url.replace(&format!("/{}?", grace.in_address()), &format!("/{}?", ada.in_address()));
     assert_ne!(as_ada, url);
     let raised = app
         .post(url.replace("everyone=0", "everyone=1"))

@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.1.2. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.2.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.1.2"
+tag = "v0.2.0"
 features = ["ui", "mcp"]
 ```
 
@@ -96,11 +96,12 @@ für die Nachrichten gespeichert ist.
 
 ## Was die Anwendung beantwortet
 
-Die Routen fragen die Anwendung vier Dinge, je ein Trait, das sie umsetzt:
+Die Routen fragen die Anwendung fünf Dinge, je ein Trait, das sie umsetzt:
 
 | Trait | Übergeben mit | Was es beantwortet |
 |---|---|---|
-| `ChatUser` | dem Kontotyp von `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice`; `account(id)`: das Konto, wo keine Sitzung es nennt |
+| `ChatAccount` | wer handelt: der Benutzer und das Konto eines Agenten | `member()`: wer handelt, eine Person oder ein Agent; `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
+| `ChatUser` | der Kontotyp von `routes::<User>`, ein `ChatAccount`, das sich anmeldet | `type Account`: wer an einer signierten Adresse und über die Werkzeuge handeln darf; `account(member)`: dieses Konto, wo keine Sitzung es nennt |
 | `ChatDirectory` | `ChatServiceProvider::directory` | die Profile von Mitgliedern, gebündelt, die Personen, die eine Erwähnung findet, und wen eine Person in eine Unterhaltung holen darf |
 | `ChatContext` | `ChatServiceProvider::contexts` | wie ein Bezug gezeigt wird, wer daran teilhat und ob jemand, oder wer von mehreren auf einmal (`who_may_open`), seinen Kanal öffnen oder ihm beitreten darf |
 | `ChatEvents` | `ChatServiceProvider::events` | eine neue Nachricht, die anderswo angekündigt wird, etwa als Push, an alle, die sie laut Einstellungen hören, in einem Queue-Job |
@@ -154,13 +155,14 @@ darf. Eine Eingabe, die nicht passt, antwortet mit `422` unter ihrem Feld.
 Mit dem Feature `mcp` gibt `mcp::tools::<User>(area)` die Werkzeuge des Chats an
 [laravel-rust-mcp-access](https://crates.io/crates/laravel-rust-mcp-access), eines je Route: Ein KI-Agent der Anwendung
 liest und schreibt im Chat mit seinem eigenen Token, als er selbst, mit den Rechten, die die Anwendung seinem Konto
-gibt. Wer Tokens hält, implementiert `mcp::ChatHolder`, das das Konto nennt, das der Chat fragt:
+gibt. Wer Tokens hält, implementiert `mcp::ChatHolder`, das das Konto nennt, das der Chat fragt, eine Person oder einen
+Agenten:
 
 ```rust
 impl ChatHolder for User {
     type User = User;
 
-    fn chat_user(&self) -> Option<&User> {
+    fn chat_account(&self) -> Option<impl ChatAccount + '_> {
         Some(self)
     }
 }
@@ -168,7 +170,7 @@ impl ChatHolder for User {
 McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(Area::Chat))
 ```
 
-Die Werkzeuge fragen `ChatUser::may` des Kontos, nicht das Token. Lassen deine Tokens jemanden weniger tun als im
+Die Werkzeuge fragen `ChatAccount::may` des Kontos, nicht das Token. Lassen deine Tokens jemanden weniger tun als im
 Browser, etwa einen Super-Admin, der seine Sonderrechte nur über ein Token hat, das ihm einen Bereich dafür öffnet,
 dann antworte in `may` so, wie das Token der laufenden Anfrage ihn handeln lässt.
 `laravel_rust_api_tokens::current_token()` gibt dieses Token, das des MCP-Aufrufs, und `None` in einer Anfrage ohne
@@ -177,7 +179,7 @@ Token, etwa im Browser:
 ```rust,ignore
 use laravel_rust_api_tokens::current_token;
 
-impl ChatUser for User {
+impl ChatAccount for User {
     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
         let permission = /* die Berechtigung für `ability` */;
         // Über ein Token die Sonderrechte nur mit dem Bereich `super_admin`; `permissions()` hält die der Rollen.
@@ -209,8 +211,10 @@ der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änd
 | `chat_attachment_get` | Name, Typ und Größe einer Datei, mit einer Adresse, die sie in den nächsten fünf Minuten lädt, solange der Inhaber den Chat noch nutzen darf (`Use`) und Mitglied ist |
 | `chat_attachment_upload_url` | Eine Adresse, die in den nächsten fünf Minuten eine Nachricht mit Dateien sendet, als Formular mit `files[]`; sie ist für den Inhaber und die Unterhaltung signiert; beim Senden muss er noch Mitglied sein und den Chat nutzen dürfen (`Use`), und `<@all>` und Sprache brauchen das Recht beim Ausstellen und beim Senden; ein zweites Senden an sie antwortet mit der Nachricht, die sie gesendet hat |
 
-Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert und brauchen keine Sitzung, und wer
-inzwischen gegangen ist, wird abgewiesen. Die Beschreibung eines Werkzeugs ist eine der `MESSAGES` (`chat_tool_…`), die
+Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert, etwa `p:12` oder `a:3`, und
+brauchen keine Sitzung; `ChatUser::account` findet das Konto, das sie nennen, und wer inzwischen gegangen ist, wird
+abgewiesen. Eine Anwendung, deren KI-Agenten eigene Konten haben, etwa Dienstkonten, macht `ChatUser::Account` zu einem
+Typ, der beides sein kann, damit die Adresse eines Agenten als der Agent sendet und lädt. Die Beschreibung eines Werkzeugs ist eine der `MESSAGES` (`chat_tool_…`), die
 `ChatHolder::translate_tool` übersetzt.
 
 ## Webhooks

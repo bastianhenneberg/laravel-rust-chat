@@ -6,7 +6,7 @@ use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel::time::{SignedDuration, Timestamp};
-use laravel_rust_chat::{ChatUser, PresenceChanged, beat, leave, online_of, open_direct, remove_member};
+use laravel_rust_chat::{ChatAccount, PresenceChanged, beat, leave, online_of, open_direct, remove_member};
 use serde_json::json;
 
 use crate::common::count;

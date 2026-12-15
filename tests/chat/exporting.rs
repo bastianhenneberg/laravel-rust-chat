@@ -11,8 +11,8 @@ use laravel::storage;
 use laravel::stream::StreamExt;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, ChatExported, ChatUser, Emoji, Export, FileName, NewAttachment, NewMessage, Status, bookmark, delete,
-    export, react, send, set_status,
+    Availability, ChatAccount, ChatExported, Emoji, Export, FileName, NewAttachment, NewMessage, Status, bookmark,
+    delete, export, react, send, set_status,
 };
 use serde_json::{Value, json};
 
@@ -227,7 +227,7 @@ async fn the_tool_exports_only_the_holders_data_with_an_address_of_the_archive(
         .await
         .assert_ok()
         .assert_download(&format!("chat-export-{}.zip", laravel::now().strftime("%Y-%m-%d")));
-    app.get(path.replace(&format!("/{}?", ada.id), &format!("/{}?", grace.id)))
+    app.get(path.replace(&format!("/{}?", ada.in_address()), &format!("/{}?", grace.in_address())))
         .await
         .assert_forbidden();
     db::table("users")

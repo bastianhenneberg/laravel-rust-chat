@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.1.2. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.2.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.1.2"
+tag = "v0.2.0"
 features = ["ui", "mcp"]
 ```
 
@@ -92,11 +92,12 @@ changing what is stored for the messages.
 
 ## What the application answers
 
-The routes ask the application four things, each a trait it implements:
+The routes ask the application five things, each a trait it implements:
 
 | Trait | Given with | What it answers |
 |---|---|---|
-| `ChatUser` | the account type of `routes::<User>` | `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice`; `account(id)`: the account, where no session names it |
+| `ChatAccount` | whoever acts: the user, and an agent's account | `member()`: who acts, a person or an agent; `may(ChatAbility)`: `Use`, `CreateGroups`, `CreateChannels`, `MentionEveryone`, `Moderate`, `UseVoice` |
+| `ChatUser` | the account type of `routes::<User>`, a `ChatAccount` that signs in | `type Account`: who may act at a signed address and through the tools; `account(member)`: that account, where no session names it |
 | `ChatDirectory` | `ChatServiceProvider::directory` | the profiles of members, in one go, the people found for a mention, and who a person may bring into a conversation |
 | `ChatContext` | `ChatServiceProvider::contexts` | how a context is shown, who takes part in it, and whether someone, or who of several at once (`who_may_open`), may open or join its channel |
 | `ChatEvents` | `ChatServiceProvider::events` | a new message to announce elsewhere, such as a push, to who the settings let hear it, in a queued job |
@@ -149,13 +150,14 @@ field.
 With the feature `mcp`, `mcp::tools::<User>(area)` gives the chat's tools to
 [laravel-rust-mcp-access](https://crates.io/crates/laravel-rust-mcp-access), one for each route: an AI agent of the
 application reads and writes in the chat with its own token, as itself, with the rights the application gives its
-account. The token's holder implements `mcp::ChatHolder`, which names the account the chat asks:
+account. The token's holder implements `mcp::ChatHolder`, which names the account the chat asks, a person or an
+agent:
 
 ```rust
 impl ChatHolder for User {
     type User = User;
 
-    fn chat_user(&self) -> Option<&User> {
+    fn chat_account(&self) -> Option<impl ChatAccount + '_> {
         Some(self)
     }
 }
@@ -163,7 +165,7 @@ impl ChatHolder for User {
 McpAccessServiceProvider::new(laravel_rust_chat::mcp::tools::<User>(Area::Chat))
 ```
 
-The tools ask `ChatUser::may` of the account, not the token. If your tokens let someone do less than in the browser,
+The tools ask `ChatAccount::may` of the account, not the token. If your tokens let someone do less than in the browser,
 such as a super admin who holds their super powers only through a token that opens an area for them, answer in `may`
 as the token of the current request lets them act. `laravel_rust_api_tokens::current_token()` gives that token, the
 one of the MCP call, and `None` in a request without one, such as in the browser:
@@ -171,7 +173,7 @@ one of the MCP call, and `None` in a request without one, such as in the browser
 ```rust,ignore
 use laravel_rust_api_tokens::current_token;
 
-impl ChatUser for User {
+impl ChatAccount for User {
     async fn may(&self, ability: ChatAbility) -> laravel::Result<bool> {
         let permission = /* the permission for `ability` */;
         // Through a token, the super powers only with the area `super_admin`; `permissions()` holds the roles'.
@@ -203,8 +205,10 @@ conversation or a context's channel first takes its turn as every opening does, 
 | `chat_attachment_get` | A file's name, type and size, with an address that downloads it in the next five minutes, while the holder may still `Use` the chat and is a member |
 | `chat_attachment_upload_url` | An address that sends one message with files in the next five minutes, as a form with `files[]`; it is signed for the holder and the conversation; when it is used, the holder must still be a member who may `Use` the chat, and `<@all>` and voice need the right both when it was given and when it is used; posting to it again answers with the message it sent |
 
-A file never passes through MCP itself: its addresses are signed for one member and need no session, and a member who
-left since is refused. A tool's description is one of `MESSAGES` (`chat_tool_…`), which `ChatHolder::translate_tool`
+A file never passes through MCP itself: its addresses are signed for one member, such as `p:12` or `a:3`, and need no
+session; `ChatUser::account` finds the account they name, and a member who left since is refused. An application whose
+AI agents have accounts of their own, such as service accounts, makes `ChatUser::Account` a type that is either, so
+that an agent's address sends and downloads as the agent. A tool's description is one of `MESSAGES` (`chat_tool_…`), which `ChatHolder::translate_tool`
 translates.
 
 ## Webhooks

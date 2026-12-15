@@ -9,7 +9,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{
-    ChatContext, ChatServiceProvider, ChatUser, Context, ContextLink, ConversationId, Member, MembersChanged,
+    ChatAccount, ChatContext, ChatServiceProvider, Context, ContextLink, ConversationId, Member, MembersChanged,
     NewChannel, SyncChannel, archive_context, channel_of, channels_of, conversation, join_channel, membership_of,
     open_channel, opened_channels, remove_member, remove_member_as_moderator, sync_channel,
 };

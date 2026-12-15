@@ -9,6 +9,7 @@ import { memberKey, sameMember, useApi } from './api';
 import { Composer } from './composer';
 import { useRefusalToast, useTranslation } from './i18n';
 import { useTitle } from './list';
+import { AgentBadge } from './people';
 import { ManageConversation } from './manage';
 import { MessageItem } from './message';
 import { QueuedMessages } from './queued';
@@ -135,15 +136,18 @@ export function History({
                     />
                 )}
                 <div className="grid min-w-0 flex-1">
-                    <h2 className="truncate font-semibold">
-                        {contextNamesIt && opened.context_link ? (
-                            <a href={opened.context_link.href} className="underline-offset-4 hover:underline">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <h2 className="truncate font-semibold">
+                            {contextNamesIt && opened.context_link ? (
+                                <a href={opened.context_link.href} className="underline-offset-4 hover:underline">
+                                    <bdi>{title}</bdi>
+                                </a>
+                            ) : (
                                 <bdi>{title}</bdi>
-                            </a>
-                        ) : (
-                            <bdi>{title}</bdi>
-                        )}
-                    </h2>
+                            )}
+                        </h2>
+                        <AgentBadge member={counterpart} />
+                    </div>
                     {counterpartKey && state.statuses[counterpartKey]?.note ? (
                         <span className="truncate text-sm text-muted-foreground">
                             <bdi>{state.statuses[counterpartKey].note}</bdi>

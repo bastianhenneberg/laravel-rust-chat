@@ -82,7 +82,7 @@ pub fn recording() -> Arc<Mutex<Vec<(Driver, String)>>> {
 }
 
 /// The statements that read or write, without those of the transaction itself and without the application's own
-/// reads of what an account may do (`ChatUser::may`), which a measurement of the chat leaves out.
+/// reads of what an account may do (`ChatAccount::may`), which a measurement of the chat leaves out.
 pub fn queries(statements: &Arc<Mutex<Vec<(Driver, String)>>>) -> Vec<String> {
     statements
         .lock()

@@ -83,7 +83,8 @@ mod visible;
 mod webhooks;
 
 pub use application::{
-    ChatAbility, ChatContext, ChatDirectory, ChatEvents, ChatUser, ContextLink, Delivery, Profile, Recipient,
+    ChatAbility, ChatAccount, ChatContext, ChatDirectory, ChatEvents, ChatUser, ContextLink, Delivery, Profile,
+    Recipient,
 };
 pub use archiving::{
     archive, archive_as_moderator, archive_context, delete_conversation, unarchive, unarchive_as_moderator,

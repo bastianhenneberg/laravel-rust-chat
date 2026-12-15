@@ -1,10 +1,11 @@
 //! The addresses the chat's MCP tools hand out to a client without a session: a file to download, and a message with
-//! files to send. Each is signed for one account and lasts five minutes; the signature alone opens it, and when it is
+//! files to send. Each is signed for one member, a person or an agent, and lasts five minutes; the signature alone opens it, and when it is
 //! used, the account must still be allowed to use the chat and be a member of the conversation. An upload address
 //! sends one message: posting to it again answers with the message it sent.
 //!
-//! The routes are those of `routes::<U>`, and an address is signed for the routes of [`ChatHolder::User`]: when the
-//! two types differ, no address is found, and the tool fails with an error that says so.
+//! The routes are those of `routes::<U>`, which find the member's account through [`ChatUser::account`], and an
+//! address is signed for the routes of [`ChatHolder::User`]: when the two types differ, no address is found, and the
+//! tool fails with an error that says so.
 //!
 //! [`ChatHolder::User`]: crate::mcp::ChatHolder::User
 
@@ -12,39 +13,47 @@ use laravel::http::Download;
 use laravel::prelude::*;
 use laravel::url;
 
-use super::Actor;
 use super::attachments::{SIGNED_FOR_MINUTES, handed_out};
 use super::member_of;
 use super::messages::{NewMessageInput, Outgoing, answered, sent};
-use crate::{AttachmentId, ChatAbility, ChatUser, ConversationId, Member};
+use crate::{AttachmentId, ChatAbility, ChatAccount, ChatUser, ConversationId, Member};
 
-/// The address of the attachment `id` for `user`, which the signature alone opens for five minutes.
-pub(crate) fn address_for<U: ChatUser>(id: AttachmentId, user: &U) -> laravel::Result<String> {
+/// The address of the attachment `id` for `account`, which the signature alone opens for five minutes, at the routes of
+/// `U`.
+pub(crate) fn address_for<U: ChatUser>(id: AttachmentId, account: &impl ChatAccount) -> laravel::Result<String> {
     url::temporary_signed_route(
         file_for_account::<U>,
         SIGNED_FOR_MINUTES.minutes(),
         [
             ("attachment", id.get().to_string()),
-            ("account", user.auth_id().to_string()),
+            ("account", account.member().to_string()),
         ],
     )
     .map_err(not_routed::<U>)
 }
 
-/// The address of `user`'s export, which the signature alone opens for five minutes.
-pub(crate) fn export_address_for<U: ChatUser>(user: &U) -> laravel::Result<String> {
+/// The address of `account`'s export, which the signature alone opens for five minutes, at the routes of `U`.
+pub(crate) fn export_address_for<U: ChatUser>(account: &impl ChatAccount) -> laravel::Result<String> {
     url::temporary_signed_route(
         export_for_account::<U>,
         SIGNED_FOR_MINUTES.minutes(),
-        [("account", user.auth_id().to_string())],
+        [("account", account.member().to_string())],
     )
     .map_err(not_routed::<U>)
 }
 
+/// The account a signed address names, by its member's key, such as `p:12`: `404` when it is gone, or the key is none.
+async fn signed_for<U: ChatUser>(key: &str) -> laravel::Result<U::Account> {
+    let Ok(member) = key.parse::<Member>() else {
+        return Err(laravel::abort(404));
+    };
+    U::account(member).await?.or_abort(404)
+}
+
 /// `GET /exports/{account}`, signed: the account's export as one ZIP archive, while it may use the chat and export, asked
 /// when the address is used, without a session.
-pub(crate) async fn export_for_account<U: ChatUser>(Params(account): Params<i64>) -> laravel::Result<Download> {
-    let user = U::account(account).await?.or_abort(404)?;
+pub(crate) async fn export_for_account<U: ChatUser>(Params(account): Params<String>) -> laravel::Result<Download> {
+    let user = signed_for::<U>(&account).await?;
     laravel::abort_unless(
         user.may(ChatAbility::Use).await? && user.may(ChatAbility::Export).await?,
         403,
@@ -68,9 +77,9 @@ fn not_routed<U>(error: laravel::Error) -> laravel::Error {
 /// `GET /files/{attachment}/{account}`, signed: the file, for the account it was signed for while it may use the chat
 /// and is a member of the file's conversation, asked when the address is used, without a session.
 pub(crate) async fn file_for_account<U: ChatUser>(
-    Params((id, account)): Params<(AttachmentId, i64)>,
+    Params((id, account)): Params<(AttachmentId, String)>,
 ) -> laravel::Result<Response> {
-    let user = U::account(account).await?.or_abort(404)?;
+    let user = signed_for::<U>(&account).await?;
     laravel::abort_unless(user.may(ChatAbility::Use).await?, 403)?;
     handed_out(id, user.member()).await
 }
@@ -91,12 +100,12 @@ pub(crate) struct Granted {
 
 /// The account a signed upload address names, which may do what it could when the address was issued and still may:
 /// a token that let it do less than the browser does is gone at the address, and a right taken away since counts.
-struct Uploader<U> {
-    user: U,
+struct Uploader<A> {
+    user: A,
     granted: Granted,
 }
 
-impl<U: ChatUser> Actor for Uploader<U> {
+impl<A: ChatAccount> ChatAccount for Uploader<A> {
     fn member(&self) -> Member {
         self.user.member()
     }
@@ -112,15 +121,18 @@ impl<U: ChatUser> Actor for Uploader<U> {
 }
 
 /// The address at which `user`, a member of the conversation `id`, sends one message with files in the next five
-/// minutes, as a form like the page's, without a session.
-pub(crate) async fn upload_address<U: ChatUser>(id: ConversationId, user: &U) -> laravel::Result<String> {
+/// minutes, as a form like the page's, without a session, at the routes of `U`.
+pub(crate) async fn upload_address<U: ChatUser>(
+    id: ConversationId,
+    user: &impl ChatAccount,
+) -> laravel::Result<String> {
     let could = |may: bool| if may { "1" } else { "0" }.to_owned();
     url::temporary_signed_route(
         store_upload::<U>,
         SIGNED_FOR_MINUTES.minutes(),
         [
             ("conversation", id.get().to_string()),
-            ("account", user.auth_id().to_string()),
+            ("account", user.member().to_string()),
             ("once", format!("upload:{}", laravel::str::uuid())),
             ("voice", could(user.may(ChatAbility::UseVoice).await?)),
             ("everyone", could(user.may(ChatAbility::MentionEveryone).await?)),
@@ -133,11 +145,11 @@ pub(crate) async fn upload_address<U: ChatUser>(id: ConversationId, user: &U) ->
 /// the page sends one: while it may use the chat and is a member of the conversation, asked when the address is used.
 /// `201` with the message, or `200` with the message this address sent before.
 pub(crate) async fn store_upload<U: ChatUser>(
-    Params((id, account)): Params<(ConversationId, i64)>,
+    Params((id, account)): Params<(ConversationId, String)>,
     Query(granted): Query<Granted>,
     request: Request,
 ) -> laravel::Result<Response> {
-    let user = U::account(account).await?.or_abort(404)?;
+    let user = signed_for::<U>(&account).await?;
     laravel::abort_unless(user.may(ChatAbility::Use).await?, 403)?;
     member_of(id, user.member()).await?;
     let input: NewMessageInput = request.validate().await?;

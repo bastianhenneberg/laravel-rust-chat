@@ -14,7 +14,7 @@ import { memberKey, useApi } from './api';
 import { plainText } from './document';
 import { useTranslation } from './i18n';
 import { ClockIcon } from './icons';
-import { MemberAvatar, useMentionNames, useNames } from './people';
+import { AgentBadge, MemberAvatar, useMentionNames, useNames } from './people';
 import { StatusDot, shownAvailability } from './status';
 
 /** The name of a conversation: its title, the title of its context, or the other member of a direct one. */
@@ -115,8 +115,11 @@ export function ConversationList({
                                     )}
                                 </span>
                                 <span className="grid min-w-0 flex-1">
-                                    <span className={`truncate ${unread > 0 ? 'font-semibold' : 'font-medium'}`}>
-                                        <bdi>{title}</bdi>
+                                    <span className="flex min-w-0 items-center gap-2">
+                                        <span className={`truncate ${unread > 0 ? 'font-semibold' : 'font-medium'}`}>
+                                            <bdi>{title}</bdi>
+                                        </span>
+                                        <AgentBadge member={row.counterpart} />
                                     </span>
                                     <span className="truncate text-sm text-muted-foreground">
                                         <bdi>{preview(row, translation, mentionedIn)}</bdi>

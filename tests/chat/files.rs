@@ -8,7 +8,7 @@ use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ChatUser, ConversationId, FILE_TOO_LARGE, MessageTranscribed, TEXT_TURNED_AROUND, TOO_MANY_FILES,
+    ChatAccount, ConversationId, FILE_TOO_LARGE, MessageTranscribed, TEXT_TURNED_AROUND, TOO_MANY_FILES,
     VOICE_DURATION_INVALID, VOICE_HAS_NO_TEXT, VOICE_NEEDS_ONE_RECORDING, VOICE_NOT_ALLOWED,
 };
 use serde_json::json;

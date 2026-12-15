@@ -3,7 +3,7 @@
 
 use laravel::broadcast;
 use laravel::testing::prelude::*;
-use laravel_rust_chat::{ChatAbility, ChatUser, ConversationId, MessageId, NewGroup, create_group};
+use laravel_rust_chat::{ChatAbility, ChatAccount, ConversationId, MessageId, NewGroup, create_group};
 use serde_json::{Value, json};
 
 use crate::common::said;
@@ -125,7 +125,7 @@ fn every_route(c: ConversationId, m: MessageId) -> Vec<Route> {
 pub async fn group_with(owner: &User, members: &[&User]) -> laravel::Result<(ConversationId, MessageId)> {
     let group = create_group(
         owner.member(),
-        NewGroup::new().with_members(members.iter().map(|user| user.member())),
+        NewGroup::new().with_members(members.iter().map(ChatAccount::member)),
     )
     .await?;
     let first = said(group.id, owner.member(), "Hello").await?;

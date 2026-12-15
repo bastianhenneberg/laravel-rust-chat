@@ -4,6 +4,25 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.2.0 – 2026-12-15
+
+### Breaking
+
+- `ChatUser` builds on the new `ChatAccount`: `may` and `member` move there. `ChatUser` names `type Account`, who may
+  act at a signed address and through the tools, and `account(member)` finds it by its member instead of an account's
+  id. An application implements `ChatAccount` for its user and gives `type Account = Self` where only people chat.
+- `mcp::ChatHolder::chat_user` is now `chat_account`, which gives the account behind the token as any `ChatAccount`.
+- A signed address names its member, such as `p:12` or `a:3`, instead of an account's id: an address issued by an
+  earlier version is refused with `404` once the application runs this one; they last five minutes.
+
+### Added
+
+- `ChatAccount`: whoever acts in the chat, a person or an AI agent, with `member()` and `may(ChatAbility)`. An
+  application whose agents have accounts of their own, such as service accounts, lets them use the MCP tools and the
+  signed addresses as themselves.
+- The page marks an AI agent with a badge wherever it names one: in the list of conversations, in the header of a
+  direct conversation, at its messages and among the people found to start a conversation with. Run `laravel chat:ui`.
+
 ## 0.1.2 – 2026-12-15
 
 ### Added

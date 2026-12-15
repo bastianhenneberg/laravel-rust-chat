@@ -22,7 +22,7 @@ import { type ChatAttachment, type ChatShownMessage } from '@/wayfinder/pages';
 import { ChatRefusal, memberKey, sameMember, toast, useApi } from './api';
 import { MessageDocument } from './document';
 import { errorText, useTranslation } from './i18n';
-import { MemberAvatar, useMentionNames, useNames } from './people';
+import { AgentBadge, MemberAvatar, useMentionNames, useNames } from './people';
 import { useChat } from './state';
 import { VoicePlayer } from './player';
 
@@ -166,6 +166,7 @@ export function MessageItem({
                     <span className="font-medium">
                         <bdi>{name}</bdi>
                     </span>
+                    <AgentBadge member={message.author} />
                     <time dateTime={message.created_at} className="text-xs text-muted-foreground">
                         {time(message.created_at, locale)}
                     </time>

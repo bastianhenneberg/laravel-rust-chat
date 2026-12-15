@@ -38,7 +38,9 @@ use crate::messages::{
 };
 use crate::refused::refused;
 use crate::rows::MessageRow;
-use crate::{AttachmentId, ChatAbility, ChatUser, Context, ConversationId, Member, MessageId, ONLY_THE_AUTHOR, Role};
+use crate::{
+    AttachmentId, ChatAbility, ChatAccount, ChatUser, Context, ConversationId, Member, MessageId, ONLY_THE_AUTHOR, Role,
+};
 
 /// A holder of MCP tokens who may be someone the chat asks: the application's account behind a token, a person or an
 /// AI agent.
@@ -49,27 +51,27 @@ use crate::{AttachmentId, ChatAbility, ChatUser, Context, ConversationId, Member
 /// impl ChatHolder for User {
 ///     type User = User;
 ///
-///     fn chat_user(&self) -> Option<&User> {
+///     fn chat_account(&self) -> Option<impl ChatAccount + '_> {
 ///         Some(self)
 ///     }
 /// }
 /// ```
 ///
-/// The tools ask [`ChatUser::may`] of this account, not of the token. An application whose tokens let someone do less
+/// The tools ask [`ChatAccount::may`] of this account, not of the token. An application whose tokens let someone do less
 /// than in the browser, such as one where a super admin holds their super powers only through a token that opens an
 /// area for them, answers there as the token of the current request lets them act: with
 /// `laravel_rust_api_tokens::current_token()`, which is the token of the MCP call.
 ///
-/// An AI agent is an account of its own, such as a service account, whose [`ChatUser::member`] is
-/// [`Member::Agent`]: it writes as itself, with the rights the application gives it.
+/// An AI agent is an account of its own, such as a service account, whose [`ChatAccount::member`] is
+/// [`Member::Agent`]: it writes as itself, with the rights the application gives it. The signed addresses the tools
+/// hand it find it again through [`ChatUser::account`].
 pub trait ChatHolder: McpHolder {
-    /// The application's account, which the chat asks what it may do: the type of `routes::<User>`, whose signed
-    /// routes open the addresses of files the tools hand out.
+    /// The type of `routes::<User>`, whose signed routes open the addresses of files the tools hand out.
     type User: ChatUser;
 
-    /// The account behind the token; none for a holder the chat doesn't know, whom the tools answer "you may not do
-    /// that".
-    fn chat_user(&self) -> Option<&Self::User>;
+    /// The account behind the token, a person or an agent, which the chat asks what it may do; none for a holder the
+    /// chat doesn't know, whom the tools answer "you may not do that".
+    fn chat_account(&self) -> Option<impl ChatAccount + '_>;
 
     /// A tool's description in the holder's language: translate it by its `name`, one of
     /// [`MESSAGES`](crate::MESSAGES), or keep it in `english`.
@@ -529,7 +531,8 @@ impl Action {
     /// Locks what it changes first, then asks for the rights, then for the membership, then reads the arguments, then
     /// does what the route does.
     async fn run<H: ChatHolder>(self, holder: &H, input: Value) -> laravel::Result<Value> {
-        let user = holder.chat_user().or_abort(403)?;
+        let account = holder.chat_account().or_abort(403)?;
+        let user = &account;
         if self.effect() != Effect::Reads {
             if let Some(opening) = self.opening(user.member(), &input) {
                 locked_for_opening(&opening).await?;
@@ -544,7 +547,7 @@ impl Action {
         laravel::abort_unless(may, 403)?;
         let member = user.member();
         if self.names() == Names::Nothing {
-            return self.alone(user, input).await;
+            return self.alone::<H::User>(user, input).await;
         }
         let ConversationKey { conversation } = key(&input).await?;
         // Joining is for who isn't a member yet: the application decides, in the change.
@@ -565,9 +568,12 @@ impl Action {
             Names::Attachment => {
                 let AttachmentKey { attachment } = key(&input).await?;
                 attachment_in(conversation, attachment).await?;
-                answer(&Download::of(attachment, user).await?)
+                answer(&Download::of::<H::User>(attachment, user).await?)
             }
-            Names::Conversation | Names::Nothing => self.in_conversation(user, conversation, own.role, input).await,
+            Names::Conversation | Names::Nothing => {
+                self.in_conversation::<H::User>(user, conversation, own.role, input)
+                    .await
+            }
         }
     }
 
@@ -589,7 +595,7 @@ impl Action {
     }
 
     /// What a tool that names no conversation does.
-    async fn alone(self, user: &impl ChatUser, input: Value) -> laravel::Result<Value> {
+    async fn alone<U: ChatUser>(self, user: &impl ChatAccount, input: Value) -> laravel::Result<Value> {
         let member = user.member();
         match self {
             Self::ConversationsList => answer(&Listing {
@@ -611,7 +617,7 @@ impl Action {
             Self::StatusClear => crate::clear_status(member).await.map(nothing),
             Self::Export => answer(&Exported {
                 export: crate::export(member).await?,
-                download_url: export_address_for(user)?,
+                download_url: export_address_for::<U>(user)?,
                 expires_in_seconds: SIGNED_FOR_MINUTES * 60,
             }),
             _ => unreachable!("{} names a conversation", self.name()),
@@ -619,9 +625,9 @@ impl Action {
     }
 
     /// What a tool does in the conversation it names, for a member of it with `role`.
-    async fn in_conversation(
+    async fn in_conversation<U: ChatUser>(
         self,
-        user: &impl ChatUser,
+        user: &impl ChatAccount,
         conversation: ConversationId,
         role: Role,
         input: Value,
@@ -637,7 +643,7 @@ impl Action {
                 messages: crate::pins_of(conversation, member).await?,
             }),
             Self::AttachmentUploadUrl => answer(&Upload {
-                url: upload_address(conversation, user).await?,
+                url: upload_address::<U>(conversation, user).await?,
                 expires_in_seconds: SIGNED_FOR_MINUTES * 60,
             }),
             Self::MembersAdd => {
@@ -680,7 +686,7 @@ impl Action {
     }
 
     /// What a tool does with the message `message` it names.
-    async fn on_message(self, user: &impl ChatUser, message: MessageId, input: Value) -> laravel::Result<Value> {
+    async fn on_message(self, user: &impl ChatAccount, message: MessageId, input: Value) -> laravel::Result<Value> {
         let member = user.member();
         match self {
             Self::ThreadGet => {
@@ -887,11 +893,11 @@ struct Download {
 }
 
 impl Download {
-    /// The file `id` with the address that hands it out to `user` for the next five minutes.
-    async fn of(id: AttachmentId, user: &impl ChatUser) -> laravel::Result<Self> {
+    /// The file `id` with the address that hands it out to `user` for the next five minutes, at the routes of `U`.
+    async fn of<U: ChatUser>(id: AttachmentId, user: &impl ChatAccount) -> laravel::Result<Self> {
         Ok(Self {
             attachment: crate::attachment(id, user.member()).await?,
-            url: address_for(id, user)?,
+            url: address_for::<U>(id, user)?,
             expires_in_seconds: SIGNED_FOR_MINUTES * 60,
         })
     }
