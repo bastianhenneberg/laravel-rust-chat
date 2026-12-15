@@ -5,9 +5,19 @@ threads, mentions, reactions, pins, bookmarks, drafts and unread counts, in the 
 
 This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](README.de.md)
 
-**In development.** Nothing is released yet. The crate holds the conversations and their messages as a Rust API and as
-JSON routes with their channels, files, voice messages and search, as pages with the feature `ui`, as MCP tools and as
-signed webhooks.
+The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
+voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
+
+Version 0.1.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+repository, and `Cargo.lock` holds its commit.
+
+```toml
+[dependencies.laravel-rust-chat]
+git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
+tag = "v0.1.0"
+features = ["ui", "mcp"]
+```
+
 Report vulnerabilities as described in
 [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-chat/blob/main/SECURITY.md).
 

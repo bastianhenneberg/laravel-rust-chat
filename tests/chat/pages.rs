@@ -252,8 +252,9 @@ async fn the_page_takes_a_fixed_number_of_statements(app: Application) -> larave
     let show = queries(&statements);
 
     // The list takes six: the conversations with their last messages (three), the other member of each direct one,
-    // the statuses and who is online; the application describes the contexts of the channels at once. An opened conversation adds five: the conversation, its members, which show the
-    // reader's membership, and its newest messages with their reactions and files.
+    // the statuses and who is online; the application describes the contexts of the channels at once. An opened
+    // conversation adds five: the conversation, its members, which show the reader's membership, and its newest
+    // messages with their reactions and files.
     assert_eq!(index.len(), 6, "{index:#?}");
     assert_eq!(show.len(), 11, "{show:#?}");
     Ok(())

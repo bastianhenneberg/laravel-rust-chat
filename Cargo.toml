@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-chat"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Conversations for Laravel for Rust applications: direct messages, groups and channels for people and AI agents, with threads, mentions, reactions and unread counts."
@@ -9,7 +9,7 @@ repository = "https://github.com/bastianhenneberg/laravel-rust-chat"
 readme = "README.md"
 keywords = ["laravel", "chat", "messaging", "conversations", "markdown"]
 categories = ["web-programming"]
-# Until its first release, the crate lives in a private repository.
+# A product package never goes to crates.io: an application takes a release by its tag in this repository.
 publish = false
 include = ["/src/**", "/database/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
