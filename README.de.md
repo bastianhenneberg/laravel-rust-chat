@@ -269,10 +269,11 @@ nicht: Seine Mitglieder sähen alle, die zuhören.
 
 Dasselbe gilt für ein Konto, das abgeschaltet wurde oder das Recht verlor, den Chat zu nutzen, während seine Seite
 offen bleibt: Reverb hält die Verbindung, weil es nur beim Abonnieren fragt, und Reverbs Aufruf, der die Verbindungen
-eines Nutzers beendet, erreicht nur Mitglieder eines Presence-Kanals. `ChatDirectory::who_may_hear` sagt deshalb für alle
-Mitglieder einer Änderung auf einmal, wer noch davon hört; der Chat sendet an niemanden, den sie weglässt, und die
-offene Seite hört nichts mehr: keine Nachricht, keinen Namen, keinen Status. Sie läuft in der Transaktion der Änderung
-und sollte deshalb ein Lesezugriff sein.
+eines Nutzers beendet, erreicht nur Mitglieder eines Presence-Kanals. `ChatDirectory::who_may_hear` sagt deshalb für
+alle Mitglieder einer Änderung auf einmal, wer noch davon hört; der Chat sendet an niemanden, den sie weglässt, und die
+offene Seite hört nichts mehr: keine Nachricht, keinen Namen, keinen Status, nicht einmal, dass sie aus einer
+Unterhaltung genommen wurde. Eine neue Nachricht wird ihr auch nicht angekündigt, weder über `ChatEvents` noch als
+Webhook. Sie läuft in der Transaktion der Änderung und sollte deshalb ein Lesezugriff sein.
 
 Tippen läuft über den Server, `POST /conversations/{c}/typing`, der `Typing` mit dem Mitglied aus der Sitzung an die
 anderen Mitglieder sendet und nichts speichert; ein Browser kann nicht im Namen eines anderen tippen. Die Glocke einer

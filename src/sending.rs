@@ -131,11 +131,12 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             attachments,
             forgotten: Vec::new(),
         };
+        let hearing = hearing(std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect()).await?;
         MessageSent {
             conversation_id: conversation.id,
             document: sent.body.as_ref().map(Body::document),
             message: sent.clone(),
-            recipients: hearing(std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect()).await?,
+            recipients: hearing.clone(),
         }
         .dispatch()
         .await?;
@@ -144,7 +145,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
         if sent.kind == MessageKind::Voice {
             transcription::queue(&sent).await?;
         }
-        application::announce(&sent, &others, &mentioned, now).await?;
+        application::announce(&sent, &others, &hearing, &mentioned, now).await?;
         Ok(Sent {
             message: sent,
             is_new: true,

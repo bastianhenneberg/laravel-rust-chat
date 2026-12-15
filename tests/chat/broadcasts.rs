@@ -243,9 +243,13 @@ impl ChatDirectory for OnlyWhoMayUse {
 }
 
 fn create_app_where_only_who_may_use_hears() -> Application {
-    web::configure_chat(ChatServiceProvider::new().directory(OnlyWhoMayUse))
-        .refresh_database()
-        .create()
+    web::configure_chat(
+        ChatServiceProvider::new()
+            .directory(OnlyWhoMayUse)
+            .events(web::Announcer),
+    )
+    .refresh_database()
+    .create()
 }
 
 // A page left open after its account was switched off stays connected to Reverb, which asked only when it subscribed:
@@ -358,5 +362,50 @@ async fn who_may_no_longer_use_the_chat_hears_of_no_change(app: Application) -> 
             "{name} doesn't reach Alan"
         );
     }
+    Ok(())
+}
+
+// Who is taken out after they may no longer use the chat isn't told either: their page hears nothing at all any more.
+#[laravel::test(app = create_app_where_only_who_may_use_hears)]
+async fn who_may_no_longer_use_the_chat_isnt_told_they_were_taken_out(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::may_do("Alan", &[]).await?;
+    let group = laravel_rust_chat::create_group(
+        ada.member(),
+        NewGroup::new().with_members([grace.member(), alan.member()]),
+    )
+    .await?;
+
+    remove_member(group.id, ada.member(), alan.member()).await?;
+
+    broadcasts.assert_broadcasted_where::<MembersChanged>(|event| {
+        event.payload["removed"] == serde_json::json!([{ "kind": "person", "id": alan.id }])
+            && event.channels
+                == [
+                    format!("private-chat.members.person.{}", ada.id),
+                    format!("private-chat.members.person.{}", grace.id),
+                ]
+    });
+    Ok(())
+}
+
+// Nor is a new message announced to them, by a push or by the webhook that goes before it: both are told the same.
+#[laravel::test(app = create_app_where_only_who_may_use_hears)]
+async fn who_may_no_longer_use_the_chat_gets_no_announcement(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::may_do("Alan", &[]).await?;
+    let group = laravel_rust_chat::create_group(
+        ada.member(),
+        NewGroup::new().with_members([grace.member(), alan.member()]),
+    )
+    .await?;
+
+    let sent = said(group.id, ada.member(), "Hello").await?;
+
+    assert_eq!(web::announced(sent.id).await?, [(grace.member().to_string(), false)]);
     Ok(())
 }

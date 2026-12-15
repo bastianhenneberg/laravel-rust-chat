@@ -10,7 +10,8 @@ All notable changes to this crate are documented here. The format follows
 
 - `ChatDirectory::who_may_hear(members)`: who of a change's members still hears of it, asked once for all of them. An
   account switched off, or one that lost the right to use the chat, hears nothing more on a page it kept open, which
-  Reverb keeps connected. Its default lets everyone hear, as before.
+  Reverb keeps connected, not even that it was taken out of a conversation, and gets no push or webhook of a new
+  message. Its default lets everyone hear, as before.
 - `opened_channels_after(after, kind, limit)`: the contexts of the channels opened, one page at a time and of one kind
   if asked, for an application with many channels.
 - `CHANNEL_STAYS_ARCHIVED`, the refusal of bringing back a context's channel by someone who may no longer open it.

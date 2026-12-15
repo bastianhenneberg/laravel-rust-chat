@@ -45,13 +45,18 @@ pub(crate) async fn locked_if_there(id: ConversationId) -> laravel::Result<Optio
 /// doesn't hear of it, and as the application's [`ChatDirectory::who_may_hear`](crate::ChatDirectory::who_may_hear)
 /// lets them.
 pub(crate) async fn recipients(conversation: ConversationId) -> laravel::Result<Vec<Member>> {
+    hearing(members_now(conversation).await?).await
+}
+
+/// The conversation's members now, read after its lock, whoever of them hears of a change.
+pub(crate) async fn members_now(conversation: ConversationId) -> laravel::Result<Vec<Member>> {
     let members: Vec<MemberRow> = db::table("chat_members")
         .filter(col("conversation_id").eq(conversation))
         .filter(col("left_at").is_null())
         .order_by(col("id").asc())
         .get()
         .await?;
-    hearing(members.iter().map(MemberRow::member).collect()).await
+    Ok(members.iter().map(MemberRow::member).collect())
 }
 
 /// Who of `members` hear of a change, as the application's

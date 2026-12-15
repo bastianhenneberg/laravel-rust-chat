@@ -262,7 +262,8 @@ The same holds for an account switched off, or one that lost the right to use th
 Reverb keeps the connection, as it asks only when the page subscribes, and Reverb's call that ends a user's
 connections reaches only members of a presence channel. `ChatDirectory::who_may_hear` therefore says, for all the
 members of a change at once, who still hears of it; the chat sends to nobody it leaves out, so the open page hears
-nothing more: no message, no name, no status. It runs in the change's transaction, so it should be one read.
+nothing more: no message, no name, no status, not even that it was taken out of a conversation. Nor is a new message
+announced to it, through `ChatEvents` or as a webhook. It runs in the change's transaction, so it should be one read.
 
 Typing goes through the server, `POST /conversations/{c}/typing`, which broadcasts `Typing` with the member the session
 names to the other members and keeps nothing; a browser can't type in someone else's name. An application's bell is a

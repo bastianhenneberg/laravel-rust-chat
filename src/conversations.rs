@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::application::Application;
 use crate::events::MembersChanged;
 use crate::locking::{
-    ATTEMPTS, Opening, direct_key, lock_on_sqlite, locked, locked_for_opening, membership, now, recipients, still_open,
+    ATTEMPTS, Opening, direct_key, hearing, lock_on_sqlite, locked, locked_for_opening, members_now, membership, now,
+    still_open,
 };
 use crate::member::any_of;
 use crate::messages::{DIRECT_MEMBERS_FIXED, DIRECT_WITH_ONESELF, ONLY_OWNERS, TOO_MANY_MEMBERS};
@@ -708,7 +709,8 @@ pub(crate) enum How {
     Moderated,
 }
 
-/// Tells of members who joined or left: the members after the change hear of it, and so do who left.
+/// Tells of members who joined or left: the members after the change hear of it, and so do who left, so that their
+/// list lets the conversation go; all of them only as far as they may hear at all.
 pub(crate) async fn members_changed(
     conversation: ConversationId,
     kind: ConversationKind,
@@ -717,11 +719,14 @@ pub(crate) async fn members_changed(
     by: Option<Member>,
     how: How,
 ) -> laravel::Result<()> {
-    let recipients = recipients(conversation)
-        .await?
-        .into_iter()
-        .chain(removed.iter().copied())
-        .collect();
+    let recipients = hearing(
+        members_now(conversation)
+            .await?
+            .into_iter()
+            .chain(removed.iter().copied())
+            .collect(),
+    )
+    .await?;
     #[cfg(feature = "webhooks")]
     crate::webhooks::members_changed(conversation, &added, &removed).await?;
     MembersChanged {

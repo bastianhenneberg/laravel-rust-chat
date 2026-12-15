@@ -154,7 +154,8 @@ pub trait ChatDirectory: Send + Sync + 'static {
     ///
     /// Reverb asks who may listen on a member's channel only when a page subscribes to it. A page that was open when
     /// its account was switched off stays connected until it is closed or loses its connection, but with this, it
-    /// hears nothing more: no message, no name, no status. Without it, everyone a change is for hears of it.
+    /// hears nothing more: no message, no name, no status. Who is left out gets no announcement of a new message
+    /// either, neither through [`ChatEvents`] nor as a webhook. Without it, everyone a change is for hears of it.
     ///
     /// It runs in the transaction of every change of a conversation: keep it to one read.
     fn who_may_hear(&self, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
@@ -493,12 +494,13 @@ impl Application {
     }
 }
 
-/// Queues the announcement of `message` to the `others` of its conversation whose settings let it through at `now`,
-/// when the application announces messages or the chat sends webhooks: every message, or only one that mentions them,
-/// and nothing while muted.
+/// Queues the announcement of `message` to the `others` of its conversation who are `hearing` and whose settings let
+/// it through at `now`, when the application announces messages or the chat sends webhooks: every message, or only one
+/// that mentions them, and nothing while muted. Who may no longer use the chat gets neither a push nor a webhook.
 pub(crate) async fn announce(
     message: &Message,
     others: &[MemberRow],
+    hearing: &[Member],
     mentioned: &[&MemberRow],
     now: Timestamp,
 ) -> laravel::Result<()> {
@@ -508,7 +510,7 @@ pub(crate) async fn announce(
     }
     let recipients: Vec<Recipient> = others
         .iter()
-        .filter(|row| !row.is_muted_at(now))
+        .filter(|row| hearing.contains(&row.member()) && !row.is_muted_at(now))
         .filter_map(|row| {
             let is_mentioned = mentioned.iter().any(|mentioned| mentioned.id == row.id);
             let hears = match row.notify() {
