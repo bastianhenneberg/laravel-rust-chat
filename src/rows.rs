@@ -1,6 +1,6 @@
 //! The rows of the package's tables as they are read, and the values made of them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, FromRow, col};
 use laravel::time::Timestamp;
@@ -146,7 +146,12 @@ impl MessageRow {
         Some(Member::from_columns(self.author_kind?, self.author_id?))
     }
 
-    pub(crate) fn into_message(self, reactions: Vec<Reactions>, attachments: Vec<Attachment>) -> Message {
+    pub(crate) fn into_message(
+        self,
+        reactions: Vec<Reactions>,
+        attachments: Vec<Attachment>,
+        forgotten: Vec<Member>,
+    ) -> Message {
         Message {
             id: self.id,
             conversation_id: self.conversation_id,
@@ -162,6 +167,7 @@ impl MessageRow {
             created_at: self.created_at,
             reactions,
             attachments,
+            forgotten,
         }
     }
 }
@@ -174,7 +180,8 @@ struct ReactionRow {
     emoji: Emoji,
 }
 
-/// The messages of `rows` with their reactions and attachments: two queries, however many messages.
+/// The messages of `rows` with their reactions, attachments and forgotten mentions: three queries, however many
+/// messages.
 pub(crate) async fn loaded(rows: Vec<MessageRow>) -> laravel::Result<Vec<Message>> {
     let ids: Vec<MessageId> = rows.iter().map(|row| row.id).collect();
     if ids.is_empty() {
@@ -204,12 +211,56 @@ pub(crate) async fn loaded(rows: Vec<MessageRow>) -> laravel::Result<Vec<Message
     for attachment in attachments_of(&ids).await? {
         files.entry(attachment.message_id).or_default().push(attachment);
     }
+    let mut forgotten = forgotten_mentions(&rows).await?;
     Ok(rows
         .into_iter()
         .map(|row| {
             let reactions = by_message.remove(&row.id).unwrap_or_default();
             let attachments = files.remove(&row.id).unwrap_or_default();
-            row.into_message(reactions, attachments)
+            let forgotten = forgotten.remove(&row.id).unwrap_or_default();
+            row.into_message(reactions, attachments, forgotten)
+        })
+        .collect())
+}
+
+/// The members each of `rows` mentions in its text whose account is gone since. A message keeps a row for each member
+/// it mentions besides its author, from when it was sent or edited, until [`forget_member`](crate::forget_member)
+/// takes it out with them: a mention without its row is of a forgotten member.
+pub(crate) async fn forgotten_mentions(rows: &[MessageRow]) -> laravel::Result<HashMap<MessageId, Vec<Member>>> {
+    let named: Vec<(MessageId, Vec<Member>)> = rows
+        .iter()
+        .filter_map(|row| {
+            let author = row.author();
+            let mentioned: Vec<Member> = row
+                .body
+                .as_ref()?
+                .mentions()
+                .into_iter()
+                .filter(|member| Some(*member) != author)
+                .collect();
+            (!mentioned.is_empty()).then_some((row.id, mentioned))
+        })
+        .collect();
+    if named.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<MessageId> = named.iter().map(|(id, _)| *id).collect();
+    let kept: HashSet<(MessageId, Member)> = db::table("chat_mentions")
+        .filter(col("message_id").is_in(&ids))
+        .select(["message_id", "member_kind", "member_id"])
+        .get::<(MessageId, MemberKind, i64)>()
+        .await?
+        .into_iter()
+        .map(|(id, kind, member)| (id, Member::from_columns(kind, member)))
+        .collect();
+    Ok(named
+        .into_iter()
+        .filter_map(|(id, mentioned)| {
+            let gone: Vec<Member> = mentioned
+                .into_iter()
+                .filter(|member| !kept.contains(&(id, *member)))
+                .collect();
+            (!gone.is_empty()).then_some((id, gone))
         })
         .collect())
 }

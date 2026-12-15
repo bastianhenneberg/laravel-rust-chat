@@ -22,7 +22,7 @@ import { type ChatAttachment, type ChatShownMessage } from '@/wayfinder/pages';
 import { ChatRefusal, memberKey, sameMember, toast, useApi } from './api';
 import { MessageDocument } from './document';
 import { errorText, useTranslation } from './i18n';
-import { MemberAvatar, useNames } from './people';
+import { MemberAvatar, useMentionNames, useNames } from './people';
 import { useChat } from './state';
 import { VoicePlayer } from './player';
 
@@ -93,6 +93,7 @@ export function MessageItem({
     const api = useApi();
     const { state, dispatch, abilities } = useChat();
     const nameOf = useNames(state.people);
+    const mentionedIn = useMentionNames(state.people);
     const [editing, setEditing] = useState<string | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -147,7 +148,9 @@ export function MessageItem({
     if (message.kind === 'system') {
         return (
             <li className="py-1 text-center text-sm text-muted-foreground">
-                {message.document ? <MessageDocument document={message.document} nameOf={nameOf} /> : null}
+                {message.document ? (
+                    <MessageDocument document={message.document} nameOf={mentionedIn(message)} />
+                ) : null}
             </li>
         );
     }
@@ -197,7 +200,9 @@ export function MessageItem({
                     </form>
                 ) : (
                     <>
-                        {message.document && <MessageDocument document={message.document} nameOf={nameOf} />}
+                        {message.document && (
+                            <MessageDocument document={message.document} nameOf={mentionedIn(message)} />
+                        )}
                         {message.attachments.map((attachment) => (
                             <Attachment key={attachment.id} attachment={attachment} voice={message.kind === 'voice'} />
                         ))}

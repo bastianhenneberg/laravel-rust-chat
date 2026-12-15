@@ -35,21 +35,34 @@ pub struct Forgotten {
 /// a channel, the member who joined first takes over. The text of others' messages stays as it was written, a mention
 /// of them included, which the application no longer names.
 ///
-/// Each conversation is locked while its part is changed, at most 500 messages at a time. Running it again changes
-/// nothing more. The application calls it, or queues [`ForgetMember`], when an account is deleted; it hears of it by
+/// Each conversation is locked while its part is changed, at most 500 messages at a time: they are taken out first,
+/// so that a message they still send meanwhile is refused or becomes a tombstone, too. Running it again changes
+/// nothing more, and finishes what a run that failed left. End the account's sessions and tokens before: a queued
+/// announcement or webhook may still carry a text of theirs it was given before. The application calls it, or queues [`ForgetMember`], when an account is deleted; it hears of it by
 /// [`MemberForgotten`].
 ///
 /// # Errors
 ///
 /// The database's error.
 pub async fn forget_member(member: Member) -> laravel::Result<Forgotten> {
-    let conversations: Vec<ConversationId> = db::table("chat_members")
+    let mut conversations: Vec<ConversationId> = db::table("chat_members")
         .filter(member.is_in_columns("member"))
-        .order_by("conversation_id")
         .pluck("conversation_id")
         .await?;
+    let written_in: Vec<ConversationId> = db::table("chat_messages")
+        .filter(member.is_in_columns("author"))
+        .distinct()
+        .pluck("conversation_id")
+        .await?;
+    conversations.extend(written_in);
+    conversations.sort_unstable();
+    conversations.dedup();
     let mut forgotten = Forgotten::default();
     for conversation in conversations {
+        // Out first: a message they still send meanwhile is refused, or was sent before and becomes a tombstone.
+        if take_out(conversation, member).await? {
+            forgotten.conversations += 1;
+        }
         loop {
             let (messages, files) = turn_into_tombstones(conversation, member).await?;
             forgotten.messages += messages;
@@ -57,9 +70,6 @@ pub async fn forget_member(member: Member) -> laravel::Result<Forgotten> {
             if messages < MESSAGES_PER_BATCH {
                 break;
             }
-        }
-        if take_out(conversation, member).await? {
-            forgotten.conversations += 1;
         }
     }
     db::transaction_with_attempts(ATTEMPTS, async move |_| {

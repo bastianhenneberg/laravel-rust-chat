@@ -393,8 +393,8 @@ months. Each run goes 500 threads at a time, one transaction for each conversati
 `ChatPruned`.
 
 **Archiving and deleting for everyone.** `archive` lets an owner, `archive_as_moderator` a moderator, archive a group
-or a channel: it moves to the archive of every member, nobody sends, edits, reacts, pins or adds members any more
-(`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. A direct
+or a channel: it moves to the archive of every member, nobody sends, edits, reacts, pins, adds members or joins it any
+more (`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. A direct
 conversation stays; each member archives it only for themselves (`DIRECT_STAYS`). `delete_conversation` deletes a
 group or a channel with all its messages and files, for a moderator; the page asks first. They are heard as
 `ConversationArchived`, `ConversationUnarchived` and `ConversationDeleted`.
@@ -408,12 +408,16 @@ exports only their own, with the right `Export`: on the page (`GET /export`), th
 no longer signs in with `laravel chat:export --person {id} --to {file}`. Every export is heard as `ChatExported`, the
 console's with `on_the_console`.
 
-**Erasure (Art. 17).** When an account is deleted, the application dispatches `ForgetMember::new(member)`, or calls
-`forget_member`. The member's messages become tombstones of a deleted account, without author, text or files, so the
-threads they were part of stay readable; their mentions, reactions, pins, bookmarks, memberships, status and presence
-are deleted, and a conversation left without an owner goes to the member who joined it first. It goes 500 messages at a time, may
-run again, and is heard as `MessagesForgotten` by the members and as `MemberForgotten` by the application. Barring an
-account is not the same: its name stays, and so do its messages.
+**Erasure (Art. 17).** When an account is deleted, the application ends its sessions and tokens, then dispatches
+`ForgetMember::new(member)` or calls `forget_member`. The member is taken out of each conversation first, so a message
+they still send meanwhile is refused or forgotten with the rest. Their messages become tombstones of a deleted account,
+without author, text or files, so the threads they were part of stay readable; their mentions, reactions, pins,
+bookmarks, memberships, status and presence are deleted, and so are others' reactions, pins and bookmarks on their
+messages. A conversation left without an owner goes to the member who joined it first. Where others mentioned them,
+the text stays as written, and the page names them "Deleted account" (`Message::forgotten`); such a message can still
+be edited. It goes 500 messages at a time, may run again, finishing what a failed run left, and is heard as
+`MessagesForgotten` by the members and as `MemberForgotten` by the application. An announcement or webhook already
+queued may still carry a text of theirs. Barring an account is not the same: its name stays, and so do its messages.
 
 The events for the audit log: `ChatPruned`, `ChatExported` and `MemberForgotten`, which aren't broadcast, and
 `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` and `MessagesForgotten`, which are.

@@ -417,7 +417,7 @@ Unterhaltung, und sagt mit `ChatPruned`, was er gelöscht hat.
 
 **Für alle archivieren und löschen.** `archive` lässt wen, dem sie gehört, `archive_as_moderator` wen, der moderiert,
 eine Gruppe oder einen Kanal archivieren: Sie wandert ins Archiv jedes Mitglieds, niemand sendet, ändert, reagiert,
-heftet an oder fügt Mitglieder hinzu (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter, und
+heftet an, fügt Mitglieder hinzu oder tritt bei (`CONVERSATION_ARCHIVED`), Lesen, Löschen und Verlassen gehen weiter, und
 `unarchive` holt sie zurück. Eine Direktnachricht bleibt; jedes Mitglied archiviert sie nur für sich
 (`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und Dateien, für
 wen, der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`, `ConversationUnarchived` und
@@ -433,13 +433,19 @@ Recht `Export`: auf der Seite (`GET /export`), über `chat_export` oder, für je
 mit `laravel chat:export --person {id} --to {datei}`. Jeder Export wird als `ChatExported` gehört, der auf der
 Konsole mit `on_the_console`.
 
-**Löschung (Art. 17).** Wird ein Konto gelöscht, schickt die Anwendung `ForgetMember::new(member)` los oder ruft
-`forget_member` auf. Die Nachrichten des Mitglieds werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text
-und Dateien, sodass die Fäden, zu denen sie gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen,
-Lesezeichen, Mitgliedschaften, sein Status und seine Anwesenheit werden gelöscht, und eine Unterhaltung ohne
-Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Es geht 500 Nachrichten auf einmal an, darf erneut laufen und wird von den
-Mitgliedern als `MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Ein Konto zu sperren ist etwas
-anderes: Sein Name bleibt, und seine Nachrichten auch.
+**Löschung (Art. 17).** Wird ein Konto gelöscht, beendet die Anwendung seine Sitzungen und Tokens und schickt dann
+`ForgetMember::new(member)` los oder ruft `forget_member` auf. Das Mitglied wird zuerst aus jeder Unterhaltung
+genommen, sodass eine Nachricht, die es währenddessen noch sendet, abgelehnt oder mit dem Rest vergessen wird. Seine
+Nachrichten werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text und Dateien, sodass die Fäden, zu
+denen sie gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen, Lesezeichen, Mitgliedschaften, sein
+Status und seine Anwesenheit werden gelöscht, ebenso Reaktionen, Anheftungen und Lesezeichen anderer auf seinen
+Nachrichten. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Wo andere es
+erwähnt haben, bleibt der Text, wie er geschrieben wurde, und die Seite nennt es „Gelöschtes Konto“
+(`Message::forgotten`); eine solche Nachricht lässt sich weiter bearbeiten. Es geht 500 Nachrichten auf einmal an,
+darf erneut laufen, wobei es zu Ende bringt, was ein gescheiterter Lauf übrig ließ, und wird von den Mitgliedern als
+`MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Eine Ankündigung oder ein Webhook, schon in der
+Warteschlange, kann noch einen Text von ihm tragen. Ein Konto zu sperren ist etwas anderes: Sein Name bleibt, und
+seine Nachrichten auch.
 
 Die Ereignisse fürs Protokoll: `ChatPruned`, `ChatExported` und `MemberForgotten`, die nicht gesendet werden, und
 `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` und `MessagesForgotten`, die gesendet werden.

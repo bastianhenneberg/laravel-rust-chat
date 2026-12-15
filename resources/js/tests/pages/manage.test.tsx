@@ -153,6 +153,35 @@ describe.each(['de', 'en'])('managing a conversation for everyone (%s)', (locale
         expect(screen.queryByText('Plan?')).toBeNull();
     });
 
+    it('names a member mentioned whose account is gone since as a deleted account', () => {
+        server();
+        const row = group('member');
+        const gone = { kind: 'person' as const, id: 3 };
+        const mentioning = {
+            ...message(6, grace, 'Ask Alan'),
+            document: {
+                blocks: [
+                    {
+                        type: 'paragraph' as const,
+                        content: [
+                            { type: 'text' as const, text: 'Ask ' },
+                            { type: 'mention' as const, member: gone },
+                        ],
+                    },
+                ],
+            },
+            forgotten: [gone],
+        };
+        show(locale, {
+            me: { member: { kind: 'person', id: 1 }, abilities: [] },
+            conversations: [row],
+            opened: opened(row, [mentioning]),
+        });
+
+        const item = screen.getByRole('listitem', { name: t('chat.message.from', { name: 'Grace Hopper' }) });
+        expect(within(item).getByText(t('chat.message.deleted_account'))).toBeTruthy();
+    });
+
     it('offers the export of one’s own data to who may, with a toast', async () => {
         server();
         show(locale, { me: { member: { kind: 'person', id: 1 }, abilities: ['export'] } });

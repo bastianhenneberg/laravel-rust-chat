@@ -32,7 +32,7 @@ All notable changes to this crate are documented here. The format follows
   `ChatPruned`, `ChatExported`, `MemberForgotten`, `ConversationArchived`, `ConversationUnarchived`,
   `ConversationDeleted` and `MessagesForgotten`; `Conversation::archived_at`. The page archives, brings back and deletes
   a conversation for everyone from its header, shows an archived one without a composer, offers the export and names
-  a tombstone's author "Deleted account".
+  a tombstone's author, and a forgotten member another message mentions (`Message::forgotten`), "Deleted account".
 - The dependency `zip` 9.9.0, without its default features: it only writes the export's archive, without compression
   (the files are kept as they were sent), so it brings no compression crate; MIT, the crate most Rust projects use
   for ZIP, maintained by zip-rs (zip2). It adds `zip`, `typed-path`, `constant_time_eq`, `nix` and `cfg_aliases` to

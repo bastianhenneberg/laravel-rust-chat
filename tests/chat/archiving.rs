@@ -4,10 +4,10 @@ use laravel::broadcast;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    CONVERSATION_ARCHIVED, ConversationArchived, ConversationDeleted, ConversationUnarchived, DIRECT_STAYS, Emoji,
-    FileName, NewAttachment, NewMessage, ONLY_OWNERS_ARCHIVE, Refused, Shelf, add_members, archive,
-    archive_as_moderator, conversations_of, delete, delete_conversation, edit, mark_read, open_direct, pin, react,
-    remove_member, send, unarchive, unarchive_as_moderator,
+    CONVERSATION_ARCHIVED, Context, ConversationArchived, ConversationDeleted, ConversationUnarchived, DIRECT_STAYS,
+    Emoji, FileName, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS_ARCHIVE, Refused, Shelf, add_members, archive,
+    archive_as_moderator, conversations_of, delete, delete_conversation, edit, join_channel, mark_read, open_channel,
+    open_direct, pin, react, remove_member, send, unarchive, unarchive_as_moderator,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, count, group_of, said};
@@ -48,6 +48,30 @@ async fn an_owner_archives_a_group_and_nobody_writes_in_it_any_more(_app: Applic
             && event.payload["conversation_id"] == group.id.get()
             && event.payload["by"] == serde_json::json!({ "kind": "person", "id": 1 })
     });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn nobody_joins_an_archived_channel_but_its_members_still_open_it(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let project = Context::new("project", 1)?;
+    let channel = open_channel(ADA, NewChannel::of(project.clone())).await?;
+    archive(channel.id, ADA).await?;
+
+    let refused = [
+        open_channel(GRACE, NewChannel::of(project.clone()).or_join())
+            .await
+            .map(|_| ()),
+        join_channel(channel.id, GRACE).await.map(|_| ()),
+    ];
+
+    for refused in refused {
+        assert_eq!(refusal(&refused.unwrap_err()), Some(CONVERSATION_ARCHIVED));
+    }
+    assert_eq!(count("chat_members").await?, 1);
+    let opened = open_channel(ADA, NewChannel::of(project).or_join()).await?;
+    assert_eq!(opened.id, channel.id);
+    assert_eq!(join_channel(channel.id, ADA).await?.id, channel.id);
     Ok(())
 }
 

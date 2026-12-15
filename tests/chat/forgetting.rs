@@ -8,8 +8,8 @@ use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     Availability, Emoji, FileName, ForgetMember, Forgotten, MemberForgotten, MessagesForgotten, NewAttachment,
-    NewMessage, Page, Role, Status, beat, bookmark, forget_member, membership_of, messages, open_direct, pin, react,
-    send, set_status, thread,
+    NewMessage, Page, Role, Shelf, Status, beat, bookmark, conversations_of, edit, forget_member, membership_of,
+    messages, open_direct, pin, react, send, set_status, thread,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, count, group_of, said, unread};
@@ -105,6 +105,48 @@ async fn nothing_else_of_theirs_is_left(_app: Application) -> laravel::Result<()
         1,
         "Alan keeps his side of the direct conversation"
     );
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn what_others_kept_of_their_messages_goes_with_them(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let hers = said(group.id, GRACE, "Remember this").await?;
+    pin(hers.id, ADA).await?;
+    bookmark(hers.id, ADA).await?;
+    react(hers.id, ADA, Emoji::parse("👍")?).await?;
+
+    forget_member(GRACE).await?;
+
+    assert_eq!(count("chat_pins").await?, 0, "no pinned tombstone");
+    assert_eq!(count("chat_bookmarks").await?, 0);
+    assert_eq!(count("chat_reactions").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_mention_of_them_shows_a_deleted_account_and_its_message_can_still_be_edited(
+    _app: Application,
+) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let message = said(group.id, ADA, "<@p:2> the keys are on the tabel").await?;
+
+    forget_member(GRACE).await?;
+    let edited = edit(message.id, ADA, body("<@p:2> the keys are on the table")).await?;
+
+    assert_eq!(edited.forgotten, [GRACE]);
+    assert_eq!(
+        messages(group.id, ADA, Page::Latest).await?.messages[0].forgotten,
+        [GRACE]
+    );
+    let listed = conversations_of(ADA, Shelf::inbox()).await?;
+    assert_eq!(
+        listed[0].last_message.as_ref().map(|last| last.forgotten.clone()),
+        Some(vec![GRACE])
+    );
+    assert_eq!(count("chat_mentions").await?, 0, "no new row of hers");
+    let new_mention = edit(message.id, ADA, body("<@p:3> has them")).await.unwrap_err();
+    assert_eq!(new_mention.status(), StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }
 

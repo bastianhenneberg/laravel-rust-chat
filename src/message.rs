@@ -97,6 +97,9 @@ pub struct Message {
     pub reactions: Vec<Reactions>,
     /// The files sent with it, in the order they were sent; none once it was deleted.
     pub attachments: Vec<Attachment>,
+    /// The members its text mentions whose account is gone since, as [`forget_member`](crate::forget_member) took
+    /// them out: a page shows them as a deleted account.
+    pub forgotten: Vec<Member>,
 }
 
 /// The members who reacted to a message with one emoji, in the order they did.

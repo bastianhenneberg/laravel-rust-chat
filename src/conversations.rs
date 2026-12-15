@@ -200,6 +200,7 @@ pub async fn create_group(owner: Member, group: NewGroup) -> laravel::Result<Con
 /// # Errors
 ///
 /// - `404` when the channel of the context is there and `owner` isn't a member of it, nor joins it.
+/// - [`Refused`](crate::Refused) (`403`) when `owner` would join it but it was archived for everyone.
 /// - A validation error (`422`) under `members` for more than [`MAX_MEMBERS_AT_ONCE`] members.
 /// - The database's error.
 pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result<Conversation> {
@@ -248,6 +249,7 @@ pub async fn open_channel(owner: Member, channel: NewChannel) -> laravel::Result
 /// # Errors
 ///
 /// - `404` when the conversation isn't there or isn't the channel of a context.
+/// - [`Refused`](crate::Refused) (`403`) when `member` isn't a member of it and it was archived for everyone.
 /// - The database's error.
 pub async fn join_channel(conversation: ConversationId, member: Member) -> laravel::Result<Conversation> {
     join_channel_of_context(conversation, member, Ask::Nobody).await
@@ -282,7 +284,6 @@ pub(crate) async fn join_channel_of_context(
             let application = laravel::resolve::<Application>().await?;
             laravel::abort_unless(application.may_open(member, &context).await?, 404)?;
         }
-        still_open(&conversation)?;
         admit(&conversation, member, now()?).await?;
         conversation.into_conversation()
     })
@@ -297,8 +298,11 @@ async fn admit(conversation: &ConversationRow, member: Member, now: Timestamp) -
         .filter(member.is_in_columns("member"))
         .first()
         .await?;
+    if known.as_ref().is_some_and(|row| row.left_at.is_none()) {
+        return Ok(());
+    }
+    still_open(conversation)?;
     match known {
-        Some(row) if row.left_at.is_none() => return Ok(()),
         Some(row) => rejoin(&[row.id], conversation.last_message_id, now).await?,
         None => {
             join(

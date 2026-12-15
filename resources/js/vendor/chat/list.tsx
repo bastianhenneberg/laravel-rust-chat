@@ -2,12 +2,18 @@ import { Link } from '@inertiajs/react';
 
 import { Badge } from '@/components/ui/badge';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { type ChatMember, type ChatProfiled, type ChatRow, type ChatStatused } from '@/wayfinder/pages';
+import {
+    type ChatMember,
+    type ChatProfiled,
+    type ChatRow,
+    type ChatShownMessage,
+    type ChatStatused,
+} from '@/wayfinder/pages';
 
 import { memberKey, useApi } from './api';
 import { plainText } from './document';
 import { useTranslation } from './i18n';
-import { MemberAvatar, useNames } from './people';
+import { MemberAvatar, useMentionNames, useNames } from './people';
 import { StatusDot, shownAvailability } from './status';
 
 /** The name of a conversation: its title, or the other member of a direct one. */
@@ -22,7 +28,7 @@ export function useTitle(people: Record<string, ChatProfiled>) {
 function preview(
     row: ChatRow,
     { t, tc }: ReturnType<typeof useTranslation>,
-    nameOf: (member: ChatMember) => string,
+    mentionedIn: (message: ChatShownMessage) => (member: ChatMember) => string,
 ): string {
     if (row.membership.draft) {
         return t('chat.list.draft', { text: row.membership.draft });
@@ -38,7 +44,7 @@ function preview(
         return t('chat.voice.message');
     }
     if (message.document) {
-        return plainText(message.document, nameOf, t('chat.everyone'));
+        return plainText(message.document, mentionedIn(message), t('chat.everyone'));
     }
     return message.body ?? tc('chat.list.files', message.attachments.length);
 }
@@ -60,7 +66,7 @@ export function ConversationList({
     const { t } = translation;
     const api = useApi();
     const titleOf = useTitle(people);
-    const nameOf = useNames(people);
+    const mentionedIn = useMentionNames(people);
 
     if (rows.length === 0) {
         return (
@@ -108,7 +114,7 @@ export function ConversationList({
                                         <bdi>{title}</bdi>
                                     </span>
                                     <span className="truncate text-sm text-muted-foreground">
-                                        <bdi>{preview(row, translation, nameOf)}</bdi>
+                                        <bdi>{preview(row, translation, mentionedIn)}</bdi>
                                     </span>
                                 </span>
                                 {unread > 0 && (

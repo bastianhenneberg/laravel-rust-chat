@@ -68,6 +68,8 @@ async fn an_export_holds_their_own_data_and_of_others_only_what_mentions_them(
     let regretted = said(group.id, GRACE, "Wrong room").await?;
     delete(regretted.id, GRACE).await?;
     let mention = said(group.id, ADA, "<@p:2> please look").await?;
+    let withdrawn = said(group.id, ADA, "<@p:2> never mind").await?;
+    delete(withdrawn.id, ADA).await?;
     said(group.id, ALAN, "Alan's own thoughts").await?;
     react(mention.id, GRACE, Emoji::parse("👍")?).await?;
     react(mention.id, ALAN, Emoji::parse("🎉")?).await?;

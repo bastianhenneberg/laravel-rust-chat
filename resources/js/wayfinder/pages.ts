@@ -490,7 +490,12 @@ reactions: Array<ChatReactions>,
 /**
  * The files sent with it, in the order they were sent; none once it was deleted.
  */
-attachments: Array<ChatAttachment>, };
+attachments: Array<ChatAttachment>, 
+/**
+ * The members its text mentions whose account is gone since, as [`forget_member`](crate::forget_member) took
+ * them out: a page shows them as a deleted account.
+ */
+forgotten: Array<ChatMember>, };
 
 /**
  * A page of messages, oldest first, each with its text as a tree.

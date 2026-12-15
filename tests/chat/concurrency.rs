@@ -614,7 +614,7 @@ mod opening {
 mod erasing {
     use laravel::db::{self, col};
     use laravel::testing::prelude::*;
-    use laravel_rust_chat::{MessageId, NewMessage, forget_member, prune, send};
+    use laravel_rust_chat::{MessageId, NewMessage, add_members, forget_member, prune, send};
 
     use super::ROUNDS;
     use crate::common::{self, ADA, GRACE, body, group_of, said};
@@ -672,6 +672,36 @@ mod erasing {
                     assert!(gone, "round {round}: refused although the thread is there: {error:?}");
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// A message the forgotten member still sends meanwhile is refused, or becomes a tombstone like the others:
+    /// nothing with their name or text stays.
+    #[laravel::test(app = common::create_app_on_the_database)]
+    #[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+    async fn a_message_sent_while_its_author_is_forgotten_doesnt_stay(app: Application) -> laravel::Result<()> {
+        common::given_a_database_of_its_own();
+        app.command("migrate:fresh --force").await.assert_successful();
+        let group = group_of(&[GRACE]).await?;
+
+        for round in 0..ROUNDS * 2 {
+            said(group.id, GRACE, &format!("Before {round}")).await?;
+            let (forgotten, sent) = tokio::join!(
+                forget_member(GRACE),
+                send(group.id, GRACE, NewMessage::text(body(&format!("While {round}"))))
+            );
+            forgotten?;
+            if let Err(error) = sent {
+                assert_eq!(error.status(), StatusCode::NOT_FOUND, "round {round}: {error}");
+            }
+            let theirs = db::table("chat_messages")
+                .filter(col("author_kind").eq("person"))
+                .filter(col("author_id").eq(GRACE.id()))
+                .count()
+                .await?;
+            assert_eq!(theirs, 0, "round {round}: a message of theirs stayed");
+            add_members(group.id, ADA, [GRACE]).await?;
         }
         Ok(())
     }

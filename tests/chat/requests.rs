@@ -99,6 +99,28 @@ async fn the_channel_of_a_context_is_opened_or_joined_as_the_application_says(ap
 }
 
 #[laravel::test(app = web::create_app)]
+async fn nobody_joins_an_archived_channel_by_opening_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let channel = open_channel(ada.member(), NewChannel::of(Context::new("project", OPEN_PROJECT)?)).await?;
+    laravel_rust_chat::archive(channel.id, ada.member()).await?;
+
+    let joined = send(
+        &app,
+        "POST",
+        "/chat/channels",
+        Some(&grace),
+        Some(json!({ "context_kind": "project", "context_id": OPEN_PROJECT })),
+    )
+    .await;
+
+    joined.assert_forbidden();
+    assert_eq!(members_of(channel.id.get()).await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
 async fn a_member_of_a_context_joins_its_channel_and_nobody_joins_anything_else(
     app: Application,
 ) -> laravel::Result<()> {

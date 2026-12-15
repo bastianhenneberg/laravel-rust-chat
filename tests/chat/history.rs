@@ -98,7 +98,7 @@ async fn a_thread_takes_four_queries_and_only_a_member_reads_it(_app: Applicatio
 }
 
 #[laravel::test(app = common::create_app)]
-async fn the_list_of_conversations_takes_three_queries_most_recent_first(_app: Application) -> laravel::Result<()> {
+async fn the_list_of_conversations_takes_four_queries_most_recent_first(_app: Application) -> laravel::Result<()> {
     let older = open_direct(ADA, GRACE).await?;
     let newer = group_of(&[ALAN]).await?;
     said(older.id, GRACE, "Old news").await?;
@@ -108,8 +108,9 @@ async fn the_list_of_conversations_takes_three_queries_most_recent_first(_app: A
     let listed = conversations_of(ADA, Shelf::inbox()).await?;
 
     let queries = queries(&statements);
-    // The memberships with their order, the conversations and their last messages.
-    assert_eq!(queries.len(), 3, "{queries:#?}");
+    // The memberships with their order, the conversations, their last messages and the mentions of those that
+    // mention someone.
+    assert_eq!(queries.len(), 4, "{queries:#?}");
     let ids: Vec<_> = listed.iter().map(|listed| listed.conversation.id).collect();
     assert_eq!(ids, [newer.id, older.id]);
     assert_eq!(

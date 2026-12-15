@@ -303,7 +303,6 @@ async fn mentioning(member: Member) -> laravel::Result<Vec<ExportedMention>> {
             col("chat_messages.id").eq(col("chat_mentions.message_id")),
         )
         .filter(member.is_in_columns("chat_mentions.member"))
-        .filter(col("chat_messages.deleted_at").is_null())
         .select(["chat_messages.*"])
         .order_by("chat_messages.id")
         .get()

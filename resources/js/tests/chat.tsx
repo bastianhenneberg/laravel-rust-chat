@@ -48,6 +48,7 @@ export function message(id: number, author: ChatMember, text: string, conversati
         created_at: at,
         reactions: [],
         attachments: [],
+        forgotten: [],
     };
 }
 

@@ -12,7 +12,7 @@ import { Composer } from './composer';
 import { MessageDocument } from './document';
 import { useRefusalToast, useTranslation } from './i18n';
 import { MessageItem } from './message';
-import { useNames } from './people';
+import { useMentionNames, useNames } from './people';
 import { useChat } from './state';
 
 /** What the side panel shows. */
@@ -76,6 +76,7 @@ function Found({
     const api = useApi();
     const { state, dispatch } = useChat();
     const nameOf = useNames(state.people);
+    const mentionedIn = useMentionNames(state.people);
     const refused = useRefusalToast();
 
     if (messages === null) {
@@ -98,7 +99,7 @@ function Found({
                         <bdi>{nameOf(message.author)}</bdi>
                     </span>
                     {message.document ? (
-                        <MessageDocument document={message.document} nameOf={nameOf} />
+                        <MessageDocument document={message.document} nameOf={mentionedIn(message)} />
                     ) : (
                         <p className="text-sm text-muted-foreground">
                             {tc('chat.list.files', message.attachments.length)}

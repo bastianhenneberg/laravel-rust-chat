@@ -126,6 +126,7 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
             created_at: now,
             reactions: Vec::new(),
             attachments,
+            forgotten: Vec::new(),
         };
         MessageSent {
             conversation_id: conversation.id,
@@ -181,6 +182,15 @@ pub async fn edit(id: MessageId, editor: Member, body: Body) -> laravel::Result<
             }
         }
         let mentioned_before = mentions_of(id).await?;
+        // A mention in the text before without its row is of a member who was forgotten: it stays, but as nobody.
+        let forgotten: Vec<Member> = before
+            .body
+            .as_ref()
+            .map_or_else(Vec::new, |body| mentions_of_others(body, editor))
+            .into_iter()
+            .filter(|member| !mentioned_before.contains(member))
+            .collect();
+        mentioned_now.retain(|member| !forgotten.contains(member));
         let added: Vec<Member> = mentioned_now
             .iter()
             .copied()

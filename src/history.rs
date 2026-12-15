@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::locking::membership;
-use crate::rows::{ConversationRow, MemberRow, MessageRow, loaded};
+use crate::rows::{ConversationRow, MemberRow, MessageRow, forgotten_mentions, loaded};
 use crate::{Conversation, ConversationId, Member, Membership, Message, MessageId};
 
 /// How many messages, or conversations, a page holds.
@@ -149,12 +149,16 @@ pub async fn conversations_of(member: Member, shelf: Shelf) -> laravel::Result<V
     let mut last_messages: HashMap<ConversationId, Message> = if last_ids.is_empty() {
         HashMap::new()
     } else {
-        db::table("chat_messages")
+        let rows: Vec<MessageRow> = db::table("chat_messages")
             .filter(col("id").is_in(&last_ids))
-            .get::<MessageRow>()
-            .await?
-            .into_iter()
-            .map(|row| (row.conversation_id, row.into_message(Vec::new(), Vec::new())))
+            .get()
+            .await?;
+        let mut forgotten = forgotten_mentions(&rows).await?;
+        rows.into_iter()
+            .map(|row| {
+                let forgotten = forgotten.remove(&row.id).unwrap_or_default();
+                (row.conversation_id, row.into_message(Vec::new(), Vec::new(), forgotten))
+            })
             .collect()
     };
 

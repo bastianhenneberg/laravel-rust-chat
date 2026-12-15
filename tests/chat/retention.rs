@@ -63,6 +63,21 @@ async fn a_thread_stays_until_its_last_message_is_24_months_old_to_the_day(app: 
 }
 
 #[laravel::test(app = common::create_app)]
+async fn an_empty_group_stays_until_it_was_quiet_for_24_months(app: Application) -> laravel::Result<()> {
+    let opened_at = laravel::now();
+    group_of(&[GRACE]).await?;
+
+    assert_eq!(prune().await?, Pruned::default(), "a group without messages yet stays");
+    app.travel_to(opened_at.plus(24.months()).minus(1.day()));
+    assert_eq!(prune().await?, Pruned::default());
+
+    app.travel_to(opened_at.plus(24.months()).plus(1.day()));
+    assert_eq!(prune().await?.conversations, 1);
+    assert_eq!(count("chat_members").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
 async fn a_reply_keeps_its_whole_thread_and_goes_with_it(app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
     let root = said(group.id, ADA, "Question").await?;
