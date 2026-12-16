@@ -115,8 +115,10 @@ pub use forgetting::{ForgetMember, Forgotten, forget_member};
 pub use history::{
     Listed, Messages, PER_PAGE, Page, Shelf, Thread, bookmarks_of, conversations_of, messages, pins_of, thread,
 };
+pub use http::Profiled;
 #[cfg(feature = "ui")]
-pub use http::pages::{Embedded, embedded};
+pub use http::pages::{Embedded, embedded, people_url};
+pub use http::shown::profiled;
 pub use member::Member;
 pub use message::{ClientRef, Message, MessageId, MessageKind, NewMessage, Reactions};
 pub use messages::*;

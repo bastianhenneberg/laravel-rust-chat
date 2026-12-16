@@ -91,7 +91,11 @@ impl Found {
 }
 
 /// `members` with how the application shows them, in their order; one the application doesn't know is left out.
-pub(crate) async fn profiled(members: &[Member]) -> laravel::Result<Vec<Profiled>> {
+///
+/// # Errors
+///
+/// The application's error.
+pub async fn profiled(members: &[Member]) -> laravel::Result<Vec<Profiled>> {
     if members.is_empty() {
         return Ok(Vec::new());
     }

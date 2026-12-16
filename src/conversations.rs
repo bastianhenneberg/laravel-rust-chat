@@ -346,9 +346,10 @@ pub async fn add_members(
     put_in(conversation, by, members, ActingAs::Member).await
 }
 
-/// Adds `members` to the conversation, as [`add_members`] does, as `moderator`, who needn't own it: the application
-/// lets only who may moderate do it, such as the host of a meeting whose conversation it is. A moderator is a member of
-/// the conversation.
+/// Adds `members` to the conversation, as [`add_members`] does, as `moderator`, who needn't own it.
+///
+/// The application lets only who may moderate do it, such as the host of a meeting whose conversation it is. A
+/// moderator is a member of the conversation.
 ///
 /// # Errors
 ///

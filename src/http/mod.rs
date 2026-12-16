@@ -77,9 +77,9 @@ pub(crate) fn parsed<T>(field: &str, value: Result<T, ParseError>) -> laravel::R
 }
 
 /// A member with how the application shows them.
-#[derive(Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ChatProfiled"))]
-pub(crate) struct Profiled {
+pub struct Profiled {
     member: Member,
     #[serde(flatten)]
     #[cfg_attr(feature = "typescript", ts(flatten))]

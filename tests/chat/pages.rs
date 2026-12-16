@@ -290,6 +290,22 @@ async fn a_conversation_comes_embedded_for_a_page_of_the_application(_app: Appli
     Ok(())
 }
 
+// A page of the application's own finds people through the chat's route, and shows members as the chat does.
+#[laravel::test(app = web::create_app)]
+async fn a_page_of_the_application_finds_and_names_people_as_the_chat(_app: Application) -> laravel::Result<()> {
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+
+    let url = laravel_rust_chat::people_url::<User>()?;
+    let named = serde_json::to_value(laravel_rust_chat::profiled(&[grace.member(), ada.member()]).await?)?;
+
+    assert_eq!(url, "http://localhost/chat/people");
+    assert_eq!(named[0]["member"], person(&grace));
+    assert_eq!(named[0]["name"], format!("Person {}", grace.id));
+    assert_eq!(named[1]["name"], format!("Person {}", ada.id));
+    Ok(())
+}
+
 /// The shadcn/ui components the page uses, as an application that has them keeps them.
 const SHADCN: [&str; 12] = [
     "avatar",

@@ -134,6 +134,16 @@ pub async fn embedded<U: ChatUser>(user: &U, id: ConversationId) -> laravel::Res
     })
 }
 
+/// Where a page finds people and agents, `?q=` their name, whom the reader may write to: up to twenty, as
+/// [`Profiled`] in JSON. A page of the application's own, such as one that invites to a meeting, asks it.
+///
+/// # Errors
+///
+/// When the chat's routes aren't mounted.
+pub fn people_url<U: ChatUser>() -> laravel::Result<String> {
+    Ok(route!(super::messages::people::<U>)?)
+}
+
 /// A conversation as a page of the application shows it beside its own content, from [`embedded`].
 #[derive(Serialize, ts_rs::TS)]
 #[ts(rename = "ChatEmbedded")]
