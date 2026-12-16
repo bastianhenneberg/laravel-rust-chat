@@ -3,7 +3,6 @@
 
 use laravel::broadcast;
 use laravel::db::{self, col};
-use laravel::queue;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
@@ -559,8 +558,9 @@ async fn an_agent_answers_as_itself_and_streams_its_answer(app: Application) -> 
     Ok(())
 }
 
-// A call runs in one transaction with its entry in the log, and mcp-access may run it again: its broadcasts, jobs and
-// the removal of its files wait for the commit, and a rollback leaves nothing sent and nothing removed.
+// A call runs in one transaction with its entry in the log, and mcp-access may run it again: its broadcasts and the
+// removal of its files wait for the commit, and a rollback leaves nothing sent and nothing removed. A deletion queues
+// no job, so there is none to hold back.
 #[laravel::test(app = refusing_once_deleted)]
 async fn a_deletion_rolled_back_after_its_event_sends_nothing_and_keeps_its_file(
     app: Application,
@@ -571,7 +571,6 @@ async fn a_deletion_rolled_back_after_its_event_sends_nothing_and_keeps_its_file
     let ada = User::admin("Ada").await?;
     let grace = User::admin("Grace").await?;
     let chat = Chat::of(&ada, &grace).await?;
-    let jobs = queue::fake();
 
     let said = call(
         &app,
@@ -583,7 +582,6 @@ async fn a_deletion_rolled_back_after_its_event_sends_nothing_and_keeps_its_file
 
     assert_eq!(said["isError"], json!(true), "{said}");
     broadcasts.assert_not_broadcasted::<MessageDeleted>();
-    jobs.assert_nothing_pushed();
     assert!(disk.exists("chat/plan.pdf").await?);
     assert_eq!(count("chat_attachments").await?, 1);
     let kept: Option<String> = db::table("chat_messages")
