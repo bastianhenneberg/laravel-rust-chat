@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.3.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.3.1. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.3.0"
+tag = "v0.3.1"
 features = ["ui", "mcp"]
 ```
 

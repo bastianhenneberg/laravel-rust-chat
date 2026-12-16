@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.3.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.3.1. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.3.0"
+tag = "v0.3.1"
 features = ["ui", "mcp"]
 ```
 
