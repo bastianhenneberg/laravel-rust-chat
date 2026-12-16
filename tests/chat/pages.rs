@@ -260,6 +260,36 @@ async fn the_page_takes_a_fixed_number_of_statements(app: Application) -> larave
     Ok(())
 }
 
+// A page of the application's own, such as a meeting's room, shows a conversation with what the chat's page has of it,
+// in five statements; who isn't a member gets 404 as from the chat's page.
+#[laravel::test(app = web::create_app)]
+async fn a_conversation_comes_embedded_for_a_page_of_the_application(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::may_do("Ada", &[ChatAbility::Use, ChatAbility::Moderate]).await?;
+    let grace = User::using("Grace").await?;
+    let outsider = User::using("Outsider").await?;
+    let (group, _) = group_with(&ada, &[&grace]).await?;
+    said(group, grace.member(), "Ship *it*").await?;
+
+    let statements = recording();
+    let embedded = serde_json::to_value(laravel_rust_chat::embedded(&ada, group).await?)?;
+    let taken = queries(&statements);
+
+    assert_eq!(
+        embedded["me"],
+        json!({ "member": person(&ada), "abilities": ["moderate"] })
+    );
+    assert_eq!(embedded["base"], "http://localhost/chat");
+    assert_eq!(embedded["opened"]["conversation"]["id"], group.get());
+    assert_eq!(embedded["opened"]["messages"]["messages"][1]["body"], "Ship *it*");
+    assert_eq!(embedded["opened"]["members"].as_array().map(Vec::len), Some(2));
+    assert_eq!(taken.len(), 5, "{taken:#?}");
+
+    let refused = laravel_rust_chat::embedded(&outsider, group).await.unwrap_err();
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
 /// The shadcn/ui components the page uses, as an application that has them keeps them.
 const SHADCN: [&str; 12] = [
     "avatar",

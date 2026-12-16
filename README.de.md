@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.3.1. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.4.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.3.1"
+tag = "v0.4.0"
 features = ["ui", "mcp"]
 ```
 
@@ -428,6 +428,23 @@ für die Stelle, an der die Anwendung ihre Toasts zeigt. Der Wortlaut der Seiten
 überschreiben. Eine Ablehnung des Servers erscheint in der Sprache des Lesers, über den Namen ihrer Meldung in
 `MESSAGES`. Ohne das Feature bringt das Crate kein Inertia und kein TypeScript mit; das Feature `typescript` allein
 gibt den Typen `ts_rs::TS`.
+
+### Eigene Aktionen und der Chat auf eigenen Seiten
+
+Eigene Aktionen kommen in den Kopf der offenen Unterhaltung, etwa einen Anruf dort zu starten, mit `ChatSlots` aus
+`vendor/chat/slots`, in einem eigenen Layout um die Seite des Chats:
+
+```tsx
+<ChatSlots.Provider value={{ conversationActions: (conversation) => <StartCall conversation={conversation.id} /> }}>
+    {children}
+</ChatSlots.Provider>
+```
+
+Eine eigene Seite zeigt eine Unterhaltung neben ihrem Inhalt mit `ConversationPanel` aus `vendor/chat/embedded`: Verlauf
+und Eingabe, ohne Liste, Pins und Einstellungen; ein Faden öffnet sich auf der Seite des Chats in einem eigenen Tab. Der
+Handler der Seite liest, was das Panel braucht, mit `laravel_rust_chat::embedded(&user, conversation)` (`404` für wer
+nicht Mitglied ist) und gibt es als Prop weiter, deren Typ `ChatEmbedded` heißt. Das Panel hört den eigenen Kanal mit
+dem Echo, das die Anwendung eingerichtet hat.
 
 ### Ohne Verbindung
 

@@ -15,6 +15,7 @@ import { AgentBadge } from './people';
 import { ManageConversation } from './manage';
 import { MessageItem } from './message';
 import { QueuedMessages } from './queued';
+import { useChatSlots } from './slots';
 import { useChat } from './state';
 import { StatusDot, shownAvailability } from './status';
 
@@ -30,20 +31,26 @@ function useNow(running: boolean): number {
     return now;
 }
 
-/** The conversation open on the page: its messages, the older ones on request, and where to write. */
+/**
+ * The conversation open on the page: its messages, the older ones on request, and where to write. `embedded` in a page
+ * of the application's own, it leaves out what belongs to the chat's page: the way back, the pins and managing it.
+ */
 export function History({
     opened,
     online,
     onPanel,
+    embedded = false,
 }: {
     opened: ChatOpened;
     online: Set<string>;
     onPanel: (panel: { kind: 'thread'; root: number } | { kind: 'pins' }) => void;
+    embedded?: boolean;
 }) {
     const { t, tc } = useTranslation();
     const api = useApi();
     const refused = useRefusalToast();
     const { state, dispatch } = useChat();
+    const { conversationActions } = useChatSlots();
     const titleOf = useTitle(state.people);
     const open = state.open;
     const [loading, setLoading] = useState(false);
@@ -68,6 +75,9 @@ export function History({
         .map(([key]) => state.people[key]?.name ?? t('chat.someone'));
 
     useEffect(() => {
+        if (embedded) {
+            return;
+        }
         api.pins(id)
             .then((pins) => dispatch({ type: 'pins', conversation: id, ids: pins.map((pin) => pin.id) }))
             .catch((error: unknown) => {
@@ -132,11 +142,13 @@ export function History({
         <section aria-label={title} className="flex min-h-0 flex-1 flex-col">
             <header className="flex items-center gap-2 border-b p-3">
                 {/* On a phone the conversation takes the screen: the arrow leads back, and the name keeps the line. */}
-                <Button asChild variant="ghost" size="icon" className="shrink-0 md:hidden">
-                    <Link href={api.base} aria-label={t('chat.back')}>
-                        <ArrowLeftIcon />
-                    </Link>
-                </Button>
+                {!embedded && (
+                    <Button asChild variant="ghost" size="icon" className="shrink-0 md:hidden">
+                        <Link href={api.base} aria-label={t('chat.back')}>
+                            <ArrowLeftIcon />
+                        </Link>
+                    </Button>
+                )}
                 {counterpartKey && presenceKnown && (
                     <StatusDot
                         availability={shownAvailability(state.statuses[counterpartKey], online.has(counterpartKey))}
@@ -172,18 +184,23 @@ export function History({
                         </span>
                     ) : null}
                 </div>
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => onPanel({ kind: 'pins' })}
-                >
-                    <PinIcon />
-                    <span className="sr-only sm:not-sr-only">{t('chat.panels.pins')}</span>
-                    {open?.pins && open.pins.length > 0 ? ` (${open.pins.length})` : ''}
-                </Button>
-                <ManageConversation opened={opened} />
+                {!embedded && (
+                    <>
+                        {conversationActions?.(opened.conversation)}
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="shrink-0"
+                            onClick={() => onPanel({ kind: 'pins' })}
+                        >
+                            <PinIcon />
+                            <span className="sr-only sm:not-sr-only">{t('chat.panels.pins')}</span>
+                            {open?.pins && open.pins.length > 0 ? ` (${open.pins.length})` : ''}
+                        </Button>
+                        <ManageConversation opened={opened} />
+                    </>
+                )}
             </header>
             <div
                 ref={scroller}

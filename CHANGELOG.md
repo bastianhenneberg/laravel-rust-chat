@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.4.0 – 2026-12-17
+
+### Added
+
+- With the feature `ui`: `ChatSlots` (`vendor/chat/slots`), where the application puts actions of its own into the
+  header of the open conversation, such as starting a call there; and `ConversationPanel` (`vendor/chat/embedded`),
+  one conversation's history and where to write for a page of the application's own, such as a meeting's room, with
+  `embedded` and `Embedded` (`ChatEmbedded`), which read what it needs.
+
+### Upgrading
+
+- Run `laravel chat:ui`: it writes the two new files.
+
 ## 0.3.1 – 2026-12-16
 
 ### Added

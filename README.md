@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.3.1. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.4.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.3.1"
+tag = "v0.4.0"
 features = ["ui", "mcp"]
 ```
 
@@ -405,6 +405,23 @@ shows its toasts. The pages' wording comes in German and English (`vendor/chat/i
 the same key in the translations your pages share. A refusal from the server is shown in the reader's language by the
 name of its message in `MESSAGES`. Without the feature the crate brings no Inertia and no TypeScript; the
 `typescript` feature alone gives the types `ts_rs::TS`.
+
+### Your own actions, and the chat in your own pages
+
+Your application adds its own actions to the header of the open conversation, such as starting a call there, with
+`ChatSlots` from `vendor/chat/slots`, around the chat's page in a layout of yours:
+
+```tsx
+<ChatSlots.Provider value={{ conversationActions: (conversation) => <StartCall conversation={conversation.id} /> }}>
+    {children}
+</ChatSlots.Provider>
+```
+
+A page of your own shows one conversation beside its content with `ConversationPanel` from `vendor/chat/embedded`: its
+history and where to write, without the list, the pins or its settings; a thread opens on the chat's page in a tab of
+its own. The handler of the page reads what the panel needs with `laravel_rust_chat::embedded(&user, conversation)`
+(`404` for who isn't a member) and hands it over as a prop, whose type is `ChatEmbedded`. The panel hears the reader's
+channel with the Echo your application configured.
 
 ### Without a connection
 

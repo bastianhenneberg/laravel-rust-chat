@@ -109,6 +109,52 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
     Ok(page.render())
 }
 
+/// The conversation `id` for a page of the application's own, such as the room of a meeting.
+///
+/// It holds who reads and what they may do, the conversation with its newest messages, and where the chat's routes
+/// are; the page shows it with `ConversationPanel` from `vendor/chat/embedded`.
+///
+/// # Errors
+///
+/// `404` when `user` isn't a member of the conversation, or it isn't there.
+pub async fn embedded<U: ChatUser>(user: &U, id: ConversationId) -> laravel::Result<Embedded> {
+    let me = user.member();
+    Ok(Embedded {
+        me: Me {
+            member: me,
+            abilities: abilities_of(user).await?,
+        },
+        opened: Opened {
+            shown: shown(id, me).await?,
+            messages: crate::history::messages_of_member(id, me, crate::Page::Latest)
+                .await?
+                .into(),
+        },
+        base: route!(index::<U>)?,
+    })
+}
+
+/// A conversation as a page of the application shows it beside its own content, from [`embedded`].
+#[derive(Serialize, ts_rs::TS)]
+#[ts(rename = "ChatEmbedded")]
+pub struct Embedded {
+    /// Who reads, and what they may do.
+    me: Me,
+    /// The conversation, with its newest messages.
+    opened: Opened,
+    /// Where the chat's routes are, which the panel's requests start with.
+    base: String,
+}
+
+impl std::fmt::Debug for Embedded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Embedded")
+            .field("member", &self.me.member)
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What `user` may do besides using the chat, as the page offers it.
 async fn abilities_of<U: ChatUser>(user: &U) -> laravel::Result<Vec<ChatAbility>> {
     use ChatAbility::{CreateChannels, CreateGroups, Export, MentionEveryone, Moderate, UseVoice};
