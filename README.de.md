@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.2.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.3.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.2.0"
+tag = "v0.3.0"
 features = ["ui", "mcp"]
 ```
 
@@ -199,11 +199,12 @@ impl ChatAccount for User {
 
 Jedes Werkzeug fragt in dieser Reihenfolge, bevor es den Rest seiner Argumente liest: ob der Inhaber den Chat nutzen
 (`Use`) und tun darf, was das Werkzeug tut (`CreateGroups`, `CreateChannels`), und ob er Mitglied der Unterhaltung ist,
-die es nennt; eine Nachricht oder eine Datei wird mit ihrer Unterhaltung genannt. Wer nicht darf, hört „das darfst du
-nicht“, wer kein Mitglied ist, „nicht gefunden“. Ein Werkzeug, das etwas ändert, sperrt seine Unterhaltung als Erstes
-in seiner Transaktion, bevor die Anwendung etwas gefragt wird, damit es wie die Routen auf eine andere Änderung an ihr
-wartet; wer eine direkte Unterhaltung oder den Kanal eines Kontexts öffnet, wartet zuerst, wie jedes Öffnen, bis er an
-der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änderung-einhält).
+die es nennt; eine Nachricht oder eine Datei wird mit ihrer Unterhaltung genannt. Wer nicht darf, hört den Grund, wie
+ihn die Routen nennen, etwa dass nur ein Eigentümer die Mitglieder ändert, oder „das darfst du nicht“, wo die Ablehnung
+keinen Grund nennt; wer kein Mitglied ist, hört „nicht gefunden“. Ein Werkzeug, das etwas ändert, sperrt seine
+Unterhaltung als Erstes in seiner Transaktion, bevor die Anwendung etwas gefragt wird, damit es wie die Routen auf eine
+andere Änderung an ihr wartet; wer eine direkte Unterhaltung oder den Kanal eines Kontexts öffnet, wartet zuerst, wie
+jedes Öffnen, bis er an der Reihe ist, siehe [Regeln, die jede Änderung einhält](#regeln-die-jede-änderung-einhält).
 
 | Werkzeuge | Was sie tun |
 |---|---|

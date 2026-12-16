@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-chat"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Conversations for Laravel for Rust applications: direct messages, groups and channels for people and AI agents, with threads, mentions, reactions and unread counts."
@@ -55,7 +55,7 @@ icu_properties = "2"
 # files are stored as they were sent, most of them compressed already, so no compression crate comes along.
 zip = { version = "9.9.0", default-features = false }
 # Our own MCP server with tokens, areas and its log (MIT), as the other Laravel for Rust packages use it.
-laravel-rust-mcp-access = { version = "0.9.1", optional = true }
+laravel-rust-mcp-access = { version = "0.10.0", optional = true }
 # HMAC-SHA256 from RustCrypto (MIT/Apache-2.0), which the framework brings: its own HMAC is internal and hex, a
 # Standard Webhooks signature is base64 and checked in constant time.
 hmac = { version = "0.13", optional = true }

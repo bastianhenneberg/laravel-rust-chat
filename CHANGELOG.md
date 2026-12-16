@@ -4,6 +4,22 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.3.0 – 2026-12-16
+
+### Changed
+
+- Built on laravel-rust-mcp-access 0.10, a public dependency of the feature `mcp`. A tool's refusal tells the client
+  why with the message the routes answer with, such as `ONLY_THE_AUTHOR`, `ONLY_OWNERS` or `CHANNEL_STAYS_ARCHIVED`,
+  instead of only that it isn't allowed. A tool call that the database ends for a conflict with another at the same
+  time runs again, three times at most, and then answers `mcp-access.conflict`.
+
+### Upgrading
+
+- Breaking, with `mcp`: raise laravel-rust-mcp-access to `0.10` with the tag `v0.3.0`, as its CHANGELOG describes:
+  `McpHolder::may_reach` takes a `Reach`, `resource` takes the issuer, and `mcp-access.conflict` needs a translation.
+  The chat's tools reach beyond the database only through events, broadcasts and jobs, which wait for the commit, and
+  delete files once it commits, so a call run again does nothing twice.
+
 ## 0.2.1 – 2026-12-15
 
 ### Added

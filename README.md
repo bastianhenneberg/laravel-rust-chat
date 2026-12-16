@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.2.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.3.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.2.0"
+tag = "v0.3.0"
 features = ["ui", "mcp"]
 ```
 
@@ -193,10 +193,11 @@ impl ChatAccount for User {
 
 Each tool asks, in this order, before it reads the rest of its arguments: whether the holder may `Use` the chat and do
 what the tool does (`CreateGroups`, `CreateChannels`), and whether they are a member of the conversation it names; a
-message or a file is named together with its conversation. Who may not hears "you may not do that", who isn't a member
-"not found". A tool that changes something locks its conversation as the first thing its transaction does, before
-the application is asked anything, so that it waits for another change of it as the routes do; opening a direct
-conversation or a context's channel first takes its turn as every opening does, see
+message or a file is named together with its conversation. Who may not hears why, as the routes say it, such as that
+only an owner changes the members, or "you may not do that" where the refusal gives no reason; who isn't a member hears
+"not found". A tool that changes something locks its conversation as the first thing its transaction does, before the
+application is asked anything, so that it waits for another change of it as the routes do; opening a direct conversation
+or a context's channel first takes its turn as every opening does, see
 [Rules every change keeps](#rules-every-change-keeps).
 
 | Tools | What they do |

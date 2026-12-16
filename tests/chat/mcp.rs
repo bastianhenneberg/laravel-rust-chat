@@ -7,8 +7,8 @@ use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     CHANNEL_STAYS_ARCHIVED, ChatAbility, ChatAccount, Context, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED,
-    MESSAGES, MessageAppended, MessageId, NewAttachment, NewChannel, NewMessage, VOICE_NOT_ALLOWED, archive_context,
-    open_channel, send,
+    MESSAGES, MessageAppended, MessageId, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS, ONLY_THE_AUTHOR,
+    VOICE_NOT_ALLOWED, archive_context, open_channel, send,
 };
 use serde_json::{Value, json};
 
@@ -578,11 +578,11 @@ async fn only_the_author_continues_or_edits_a_message(app: Application) -> larav
         json!({ "conversation": c, "message": m, "body": "!" }),
     );
 
-    assert_eq!(appended.await, FORBIDDEN);
-    assert_eq!(edited.await, FORBIDDEN);
+    assert_eq!(appended.await, ONLY_THE_AUTHOR);
+    assert_eq!(edited.await, ONLY_THE_AUTHOR);
     for (tool, field) in [("chat_message_append", "text"), ("chat_message_edit", "body")] {
         let unreadable = json!({ "conversation": c, "message": m, field: 3 });
-        assert_eq!(refused(&app, &token, tool, unreadable).await, FORBIDDEN, "{tool}");
+        assert_eq!(refused(&app, &token, tool, unreadable).await, ONLY_THE_AUTHOR, "{tool}");
     }
     let said: String = db::table("chat_messages")
         .filter(col("id").eq(m))
@@ -862,7 +862,7 @@ async fn who_doesnt_own_a_conversation_adds_nobody_before_their_list_is_read(app
     )
     .await;
 
-    assert_eq!(refused, FORBIDDEN);
+    assert_eq!(refused, ONLY_OWNERS);
     Ok(())
 }
 
@@ -1058,7 +1058,7 @@ async fn the_channel_of_a_record_one_may_no_longer_open_stays_archived(app: Appl
         json!({ "conversation": closed.id }),
     )
     .await;
-    assert_eq!(said, FORBIDDEN);
+    assert_eq!(said, CHANNEL_STAYS_ARCHIVED);
     assert!(is_archived(closed.id).await?);
 
     crate::web::send(

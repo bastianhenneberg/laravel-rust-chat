@@ -355,7 +355,9 @@ pub mod mcp {
     use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
     use laravel_rust_chat::ChatAccount;
     use laravel_rust_chat::mcp::ChatHolder;
-    use laravel_rust_mcp_access::{Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, issue};
+    use laravel_rust_mcp_access::{
+        Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, Reach, issue,
+    };
     use serde_json::Value;
 
     use laravel::foundation::ApplicationBuilder;
@@ -411,7 +413,7 @@ pub mod mcp {
             std::future::ready(Ok(true))
         }
 
-        fn may_reach(&self, _: Chat) -> impl Future<Output = laravel::Result<bool>> + Send {
+        fn may_reach(&self, _: Chat, _: Reach<'_>) -> impl Future<Output = laravel::Result<bool>> + Send {
             std::future::ready(Ok(true))
         }
 
