@@ -496,8 +496,8 @@ Zeit läuft, endet vorher, und ihr Kanal wird mit archiviert. Eine Direktnachric
 nur für sich (`DIRECT_STAYS`). `delete_conversation` löscht eine Gruppe oder einen Kanal mit allen Nachrichten und
 Dateien, für wen, der moderiert; die Seite fragt vorher. Gehört werden sie als `ConversationArchived`,
 `ConversationUnarchived` und `ConversationDeleted`. Verlässt das letzte Mitglied eine Gruppe oder einen Kanal ohne
-Bezug, kann niemand mehr jemanden hineinholen und niemand sie mehr lesen: Sie wird sofort ganz gelöscht, mit Nachrichten
-und Dateien, gehört als `ConversationAbandoned`.
+Bezug, kann niemand mehr jemanden hineinholen und niemand die Unterhaltung mehr lesen: Sie wird sofort ganz gelöscht,
+mit Nachrichten und Dateien, gehört als `ConversationAbandoned`.
 
 **Auskunft und Übertragbarkeit (Art. 15 und 20).** `export` sammelt die eigenen Daten eines Mitglieds: seine Plätze in
 Unterhaltungen, auch verlassene; die Nachrichten, die es geschrieben und nicht gelöscht hat, mit ihren Dateien; wo es
@@ -517,15 +517,15 @@ gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen, Lesezeic
 und seine Anwesenheit werden gelöscht, ebenso Reaktionen, Anheftungen und Lesezeichen anderer auf seinen Nachrichten.
 Von jeder Mitgliedschaft bleibt ein leerer Platz, als vergessen markiert, sodass `sync_channel` es nie wieder aufnimmt,
 auch solange `ChatContext::members` es noch nennt; gelöschte Konten lässt man dort trotzdem aus, weil ein später
-geöffneter Kanal sie aufnähme. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist.
-Eine Direktnachricht, eine Gruppe oder ein Kanal ohne Bezug, in der niemand mehr ist, wird ganz gelöscht, weil niemand
-sie mehr lesen könnte, und als `ConversationAbandoned` gehört; der Kanal eines Bezugs bleibt, weil die Anwendung
-Mitglieder zurückholen kann. Wo andere es erwähnt haben, bleibt der Text, wie er geschrieben wurde, und die Seite nennt
-es „Gelöschtes Konto“ (`Message::forgotten`); eine solche Nachricht lässt sich weiter bearbeiten. Es geht 500
-Nachrichten auf einmal an, darf erneut laufen, wobei es zu Ende bringt, was ein gescheiterter Lauf übrig ließ, und wird
-von den Mitgliedern als `MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Eine Ankündigung oder ein
-Webhook, schon in der Warteschlange, kann noch einen Text von ihm tragen. Ein Konto zu sperren ist etwas anderes: Sein
-Name bleibt, und seine Nachrichten auch.
+geöffneter Kanal sie aufnähme. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Ist
+in einer Direktnachricht, einer Gruppe oder einem Kanal ohne Bezug niemand mehr, wird die Unterhaltung ganz gelöscht,
+weil niemand sie mehr lesen könnte, und als `ConversationAbandoned` gehört; der Kanal eines Bezugs bleibt, weil die
+Anwendung Mitglieder zurückholen kann. Wo andere es erwähnt haben, bleibt der Text, wie er geschrieben wurde, und die
+Seite nennt es „Gelöschtes Konto“ (`Message::forgotten`); eine solche Nachricht lässt sich weiter bearbeiten. Es geht
+500 Nachrichten auf einmal an, darf erneut laufen, wobei es zu Ende bringt, was ein gescheiterter Lauf übrig ließ, und
+wird von den Mitgliedern als `MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Eine Ankündigung oder
+ein Webhook, schon in der Warteschlange, kann noch einen Text von ihm tragen. Ein Konto zu sperren ist etwas anderes:
+Sein Name bleibt, und seine Nachrichten auch.
 
 Die Ereignisse fürs Protokoll: `ChatPruned`, `ChatExported`, `MemberForgotten` und `ConversationAbandoned`, die nicht
 gesendet werden, und `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` und `MessagesForgotten`,

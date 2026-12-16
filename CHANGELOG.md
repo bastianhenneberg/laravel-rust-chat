@@ -20,7 +20,6 @@ All notable changes to this crate are documented here. The format follows
   under the conversation's lock. The channel of a context stays, as the application may bring members back into it.
 - `chat:prune` deletes a conversation without a context that was left without members before, counted in
   `ChatPruned`.
-
 - A member's avatar without a picture shows the initials of their first and last word, each its first letter or
   digit, as an application's own avatars commonly do: "Ada (Test)" is "AT", not "A(", and "E2E Ausrollen4 B" is "EB",
   not "EA". Before, the page took the first sign of the first two words.
