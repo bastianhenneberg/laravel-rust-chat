@@ -1,9 +1,11 @@
 //! Who belongs to a conversation: owners add and remove members, and anyone leaves.
 
+use laravel::event;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    DIRECT_MEMBERS_FIXED, ONLY_OWNERS, Page, Refused, Role, add_members, conversation, membership_of, messages,
-    open_direct, remove_member,
+    Context, ConversationAbandoned, ConversationKind, DIRECT_MEMBERS_FIXED, NewChannel, ONLY_OWNERS, Page, Refused,
+    Role, Title, add_members, conversation, join_channel, membership_of, messages, open_channel, open_direct,
+    remove_member,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, assert_invalid, count, group_of, said, unread};
@@ -134,5 +136,52 @@ async fn who_joins_again_is_listed_after_who_stayed(_app: Application) -> larave
     add_members(group.id, ADA, [GRACE]).await?;
 
     assert_eq!(conversation(group.id, ADA).await?.members, [ADA, ALAN, GRACE]);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_group_goes_whole_when_its_last_member_leaves(_app: Application) -> laravel::Result<()> {
+    let events = event::fake().only::<ConversationAbandoned>();
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, GRACE, "Bye").await?;
+    said(group.id, ADA, "Bye, Grace").await?;
+    let channel = open_channel(ADA, NewChannel::titled(Title::parse("Lunch")?)).await?;
+
+    remove_member(group.id, GRACE, GRACE).await?;
+    assert_eq!(messages(group.id, ADA, Page::Latest).await?.messages.len(), 2);
+    events.assert_not_dispatched::<ConversationAbandoned>();
+    remove_member(group.id, ADA, ADA).await?;
+    remove_member(channel.id, ADA, ADA).await?;
+
+    assert_eq!(
+        count("chat_conversations").await?,
+        0,
+        "nobody could bring anyone back into them"
+    );
+    assert_eq!(count("chat_messages").await?, 0);
+    events.assert_dispatched_where::<ConversationAbandoned>(|abandoned| {
+        (
+            abandoned.conversation_id,
+            abandoned.kind,
+            abandoned.messages,
+            abandoned.files,
+        ) == (group.id, ConversationKind::Group, 2, 0)
+    });
+    events.assert_dispatched_where::<ConversationAbandoned>(|abandoned| {
+        (abandoned.conversation_id, abandoned.kind) == (channel.id, ConversationKind::Channel)
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn the_channel_of_a_context_stays_when_its_last_member_leaves(_app: Application) -> laravel::Result<()> {
+    let channel = open_channel(ADA, NewChannel::of(Context::new("project", 1)?)).await?;
+    said(channel.id, ADA, "Kick-off").await?;
+
+    remove_member(channel.id, ADA, ADA).await?;
+
+    assert_eq!(count("chat_conversations").await?, 1);
+    assert_eq!(join_channel(channel.id, GRACE).await?.id, channel.id);
+    assert_eq!(messages(channel.id, GRACE, Page::Latest).await?.messages.len(), 1);
     Ok(())
 }

@@ -449,22 +449,24 @@ an account that is gone. Each of these tells the application by an event, from w
 application's scheduler has to run (`laravel schedule:run` every minute, or `schedule:work`). A thread of a direct
 conversation, a group or a channel without a context is deleted 24 months after its last message, with its replies,
 files, mentions, reactions, pins and bookmarks; a conversation archived for everyone, a context's channel included, is
-deleted 12 months after it was archived, and one left without messages goes, too. A context's channel keeps its
-messages until it is archived, which `archive_context` does when the application closes the context, such as a
-project. `ChatServiceProvider::retention(Retention { months_after_last_message, months_after_archived })` changes the
-months. Each run goes 500 threads at a time, one transaction for each conversation, and says what it deleted by
-`ChatPruned`.
+deleted 12 months after it was archived, and one left without messages goes, too, and so does one without a context with
+no member left, as a conversation left before version 0.3.1 can be. A context's channel keeps its messages until it is
+archived, which `archive_context` does when the application closes the context, such as a project.
+`ChatServiceProvider::retention(Retention { months_after_last_message, months_after_archived })` changes the months.
+Each run goes 500 threads at a time, one transaction for each conversation, and says what it deleted by `ChatPruned`.
 
-**Archiving and deleting for everyone.** `archive` lets an owner, `archive_as_moderator` a moderator, archive a group
-or a channel: it moves to the archive of every member, nobody sends, edits, reacts, pins, adds members or joins it any
-more (`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. The channel
-of a context comes back that way only while who brings it back may open its context, as `ChatContext::may_open` says:
-one archived as its record was deleted stays in the archive (`CHANNEL_STAYS_ARCHIVED`), unless the application brings it
+**Archiving and deleting for everyone.** `archive` lets an owner, `archive_as_moderator` a moderator, archive a group or
+a channel: it moves to the archive of every member, nobody sends, edits, reacts, pins, adds members or joins it any more
+(`CONVERSATION_ARCHIVED`), reading, deleting and leaving still work, and `unarchive` brings it back. The channel of a
+context comes back that way only while who brings it back may open its context, as `ChatContext::may_open` says: one
+archived as its record was deleted stays in the archive (`CHANNEL_STAYS_ARCHIVED`), unless the application brings it
 back with `unarchive_context`. `archive_context` and `unarchive_context` take the lock all openings share first, so an
-opening of the channel that runs at the same time ends before and its channel is archived with it. A direct
-conversation stays; each member archives it only for themselves (`DIRECT_STAYS`). `delete_conversation` deletes a
-group or a channel with all its messages and files, for a moderator; the page asks first. They are heard as
-`ConversationArchived`, `ConversationUnarchived` and `ConversationDeleted`.
+opening of the channel that runs at the same time ends before and its channel is archived with it. A direct conversation
+stays; each member archives it only for themselves (`DIRECT_STAYS`). `delete_conversation` deletes a group or a channel
+with all its messages and files, for a moderator; the page asks first. They are heard as `ConversationArchived`,
+`ConversationUnarchived` and `ConversationDeleted`. When the last member leaves a group or a channel without a context,
+nobody can bring anyone back into it, and nobody could read it any more: it goes whole at once, with its messages and
+files, heard as `ConversationAbandoned`.
 
 **Access and portability (Art. 15 and 20).** `export` gathers a member's own data: their places in conversations,
 those they left included; the messages they wrote and didn't delete, with their files; where they were mentioned,
@@ -482,15 +484,18 @@ without author, text or files, so the threads they were part of stay readable; t
 bookmarks, drafts, settings, status and presence are deleted, and so are others' reactions, pins and bookmarks on their
 messages. Of each membership an empty place stays, marked as forgotten, so that `sync_channel` never takes them in
 again, even while `ChatContext::members` still names them; leave deleted accounts out there all the same, as a channel
-opened later would take them in. A conversation left without an owner goes to the member who joined it first. Where
-others mentioned them,
-the text stays as written, and the page names them "Deleted account" (`Message::forgotten`); such a message can still
-be edited. It goes 500 messages at a time, may run again, finishing what a failed run left, and is heard as
-`MessagesForgotten` by the members and as `MemberForgotten` by the application. An announcement or webhook already
-queued may still carry a text of theirs. Barring an account is not the same: its name stays, and so do its messages.
+opened later would take them in. A conversation left without an owner goes to the member who joined it first. A direct
+conversation, a group or a channel without a context in which nobody is left goes whole, as nobody could read it any
+more, and is heard as `ConversationAbandoned`; the channel of a context stays, as the application may bring members back
+into it. Where others mentioned them, the text stays as written, and the page names them "Deleted account"
+(`Message::forgotten`); such a message can still be edited. It goes 500 messages at a time, may run again, finishing
+what a failed run left, and is heard as `MessagesForgotten` by the members and as `MemberForgotten` by the application.
+An announcement or webhook already queued may still carry a text of theirs. Barring an account is not the same: its name
+stays, and so do its messages.
 
-The events for the audit log: `ChatPruned`, `ChatExported` and `MemberForgotten`, which aren't broadcast, and
-`ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` and `MessagesForgotten`, which are.
+The events for the audit log: `ChatPruned`, `ChatExported`, `MemberForgotten` and `ConversationAbandoned`, which aren't
+broadcast, and `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` and `MessagesForgotten`, which
+are.
 
 ## Rules every change keeps
 

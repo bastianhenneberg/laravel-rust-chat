@@ -46,7 +46,8 @@ impl Default for Retention {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Pruned {
-    /// Conversations deleted whole: archived ones whose retention ran out, and those left without messages.
+    /// Conversations deleted whole: archived ones whose retention ran out, and those left without messages or without
+    /// members.
     pub conversations: u64,
     /// Messages, replies in threads included.
     pub messages: u64,
@@ -76,7 +77,9 @@ const THREADS_PER_BATCH: u64 = 500;
 /// - each thread of a direct conversation, a group or a channel without a context whose last message is older than
 ///   [`months_after_last_message`](Retention::months_after_last_message), and the conversation once it has no message
 ///   left;
-/// - each conversation archived for everyone longer than [`months_after_archived`](Retention::months_after_archived).
+/// - each conversation archived for everyone longer than [`months_after_archived`](Retention::months_after_archived);
+/// - each conversation without a context that has no member left: since version 0.3.1 one goes at once when its last
+///   member leaves or is forgotten, so only one left before can be found here.
 ///
 /// Each conversation is locked while its part is deleted, at most 500 threads at a time, so that a message sent
 /// meanwhile waits for one batch and a reply keeps its thread. The files go once their deletion is committed. When
@@ -99,6 +102,7 @@ pub async fn prune() -> laravel::Result<Pruned> {
     prune_archived(archive_deadline, &mut pruned).await?;
     prune_threads(thread_deadline, &mut pruned).await?;
     prune_empty(thread_deadline, &mut pruned).await?;
+    prune_abandoned(&mut pruned).await?;
     if !pruned.is_empty() {
         ChatPruned {
             conversations: pruned.conversations,
@@ -219,6 +223,35 @@ async fn prune_empty(deadline: Timestamp, pruned: &mut Pruned) -> laravel::Resul
                 return Ok(None);
             }
             erase_conversation(id).await.map(Some)
+        })
+        .await?;
+        if let Some(erased) = erased {
+            pruned.conversations += 1;
+            pruned.add(erased);
+        }
+    }
+    Ok(())
+}
+
+/// The conversations without a context that have no member left, deleted whole.
+async fn prune_abandoned(pruned: &mut Pruned) -> laravel::Result<()> {
+    let members_left = db::table("chat_members")
+        .select(["conversation_id"])
+        .filter(col("left_at").is_null());
+    let ids: Vec<ConversationId> = db::table("chat_conversations")
+        .filter(col("context_kind").is_null())
+        .filter(col("id").is_not_in(members_left))
+        .order_by("id")
+        .pluck("id")
+        .await?;
+    // Nobody brings anyone into such a conversation, so the list holds after it was read: only a deletion meanwhile
+    // takes one away.
+    for id in ids {
+        let erased = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+            let Some(conversation) = locked_if_there(id).await? else {
+                return Ok(None);
+            };
+            erase_conversation(conversation.id).await.map(Some)
         })
         .await?;
         if let Some(erased) = erased {

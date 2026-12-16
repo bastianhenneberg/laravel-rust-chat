@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use laravel::broadcast;
 use laravel::db::{self, col, values};
+use laravel::event;
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ClientRef, Context, ConversationId, Emoji, Member, MembersChanged, NewChannel, NewMessage, append, archive_context,
-    bookmark, delete, edit, join_channel, mark_read, membership_of, open_channel, open_direct, pin, react,
-    remove_member, send,
+    ClientRef, Context, ConversationAbandoned, ConversationId, Emoji, Member, MembersChanged, NewChannel, NewMessage,
+    append, archive_context, bookmark, delete, edit, forget_member, join_channel, mark_read, membership_of,
+    open_channel, open_direct, pin, react, remove_member, send,
 };
 
 use crate::common::{self, ADA, GRACE, ROBOT, body, count, group_of, rows_of, said, unread};
@@ -335,6 +336,45 @@ async fn joins_and_a_removal_waiting_in_turn_keep_one_membership(app: Applicatio
     assert_eq!(told.first(), Some(&true), "{told:?}");
     let is_in = membership_of(channel.id, GRACE).await.is_ok();
     assert_eq!(told.last(), Some(&is_in), "{told:?}");
+    Ok(())
+}
+
+/// The last member leaving while the one before them is forgotten: whichever comes second finds nobody left and
+/// deletes the conversation, once, and neither fails.
+#[laravel::test(app = common::create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in CHAT_CONCURRENCY"]
+async fn leaving_last_while_the_one_before_is_forgotten_deletes_once(app: Application) -> laravel::Result<()> {
+    common::given_a_database_of_its_own();
+    app.command("migrate:fresh --force").await.assert_successful();
+    let events = event::fake().only::<ConversationAbandoned>();
+
+    for forgotten_first in [true, false] {
+        let group = group_of(&[GRACE]).await?;
+        said(group.id, GRACE, "Bye").await?;
+
+        let held = task::spawn(holding(group.id));
+        a_moment().await;
+        let (first, second) = if forgotten_first {
+            let forgetting = task::spawn(async { forget_member(GRACE).await.map(|_| ()) });
+            a_moment().await;
+            (forgetting, task::spawn(remove_member(group.id, ADA, ADA)))
+        } else {
+            let leaving = task::spawn(remove_member(group.id, ADA, ADA));
+            a_moment().await;
+            (leaving, task::spawn(async { forget_member(GRACE).await.map(|_| ()) }))
+        };
+        held.await??;
+        first.await??;
+        second.await??;
+
+        assert_eq!(
+            count("chat_conversations").await?,
+            0,
+            "forgotten first: {forgotten_first}"
+        );
+        assert_eq!(count("chat_messages").await?, 0, "forgotten first: {forgotten_first}");
+    }
+    events.assert_dispatched_times::<ConversationAbandoned>(2);
     Ok(())
 }
 

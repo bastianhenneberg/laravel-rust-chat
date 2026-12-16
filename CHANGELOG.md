@@ -6,7 +6,20 @@ All notable changes to this crate are documented here. The format follows
 
 ## 0.3.1 – unreleased
 
+### Added
+
+- `ConversationAbandoned`, for the application's audit log: a conversation was deleted with all its messages and files,
+  as its last member left or was forgotten. It isn't broadcast.
+
 ### Fixed
+
+- A direct conversation, a group or a channel without a context in which nobody is left goes whole at once, when its
+  last member leaves (`remove_member`) or is forgotten (`forget_member`, `ForgetMember`), with its messages and files:
+  nobody could read it any more, nor bring anyone back into it. Before, its tombstones and empty places stayed until
+  the retention ran out, 24 months after the last message. The change runs in the transaction that took the member out,
+  under the conversation's lock. The channel of a context stays, as the application may bring members back into it.
+- `chat:prune` deletes a conversation without a context that was left without members before, counted in
+  `ChatPruned`.
 
 - A member's avatar without a picture shows the initials of their first and last word, each its first letter or
   digit, as an application's own avatars commonly do: "Ada (Test)" is "AT", not "A(", and "E2E Ausrollen4 B" is "EB",

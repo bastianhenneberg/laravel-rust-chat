@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::conversations::{LeftHow, hand_over};
-use crate::erasing::{count_unread_again, remove_files_after_commit};
+use crate::erasing::{count_unread_again, erase_if_abandoned, remove_files_after_commit};
 use crate::events::{MemberForgotten, MembersChanged, MessagesForgotten};
 use crate::locking::{ATTEMPTS, locked_if_there, now, recipients};
 use crate::rows::{MemberRow, attachments_of};
@@ -36,7 +36,9 @@ pub struct Forgotten {
 /// first takes over. Of their place in a conversation only an empty row stays, marked as forgotten, so that
 /// [`sync_channel`](crate::sync_channel) never brings them back, even while the application's
 /// [`ChatContext::members`](crate::ChatContext::members) still names them. The text of others' messages stays as it
-/// was written, a mention of them included, which a page shows as a deleted account.
+/// was written, a mention of them included, which a page shows as a deleted account. A direct conversation, a group or
+/// a channel without a context in which nobody is left goes whole, as nobody could read it any more: the application
+/// hears of it by [`ConversationAbandoned`](crate::ConversationAbandoned).
 ///
 /// Each conversation is locked while its part is changed, at most 500 messages at a time: they are taken out first,
 /// so that a message they still send meanwhile is refused or becomes a tombstone, too. Running it again changes
@@ -56,8 +58,13 @@ pub async fn forget_member(member: Member) -> laravel::Result<Forgotten> {
     let mut forgotten = Forgotten::default();
     for conversation in conversations {
         // Out first: a message they still send meanwhile is refused, or was sent before and becomes a tombstone.
-        if take_out(conversation, member).await? {
-            forgotten.conversations += 1;
+        match take_out(conversation, member).await? {
+            Place::LeftBefore => {}
+            Place::TakenOut => forgotten.conversations += 1,
+            Place::GoneWithConversation => {
+                forgotten.conversations += 1;
+                continue;
+            }
         }
         loop {
             let (messages, files) = turn_into_tombstones(conversation, member).await?;
@@ -203,12 +210,12 @@ async fn count_replies_again(roots: &[MessageId]) -> laravel::Result<()> {
 
 /// Takes `member` out of the conversation with what they left in it: mentions of them, their reactions, pins and
 /// bookmarks, their settings and draft, handing it over when they owned it. Their place stays, empty and marked
-/// [`LeftHow::Forgotten`], so that a channel following its context never brings them back. Returns whether they had a
-/// place in it that wasn't forgotten yet.
-async fn take_out(conversation: ConversationId, member: Member) -> laravel::Result<bool> {
+/// [`LeftHow::Forgotten`], so that a channel following its context never brings them back. A conversation without a
+/// context that has nobody left goes whole.
+async fn take_out(conversation: ConversationId, member: Member) -> laravel::Result<Place> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let Some(conversation) = locked_if_there(conversation).await? else {
-            return Ok(false);
+            return Ok(Place::LeftBefore);
         };
         let messages_here = || {
             db::table("chat_messages")
@@ -233,7 +240,7 @@ async fn take_out(conversation: ConversationId, member: Member) -> laravel::Resu
             .first()
             .await?;
         let Some(place) = place.filter(|place| place.left_how != Some(LeftHow::Forgotten)) else {
-            return Ok(false);
+            return Ok(Place::LeftBefore);
         };
         db::table("chat_members")
             .filter(col("id").eq(place.id))
@@ -268,7 +275,20 @@ async fn take_out(conversation: ConversationId, member: Member) -> laravel::Resu
             .dispatch()
             .await?;
         }
-        Ok(true)
+        if erase_if_abandoned(&conversation).await? {
+            return Ok(Place::GoneWithConversation);
+        }
+        Ok(Place::TakenOut)
     })
     .await
+}
+
+/// What [`take_out`] found of a forgotten member's place in a conversation.
+enum Place {
+    /// Forgotten by a run before, or the conversation is gone.
+    LeftBefore,
+    /// Taken out now, empty and marked forgotten.
+    TakenOut,
+    /// Taken out now, and the conversation went with it, as nobody was left.
+    GoneWithConversation,
 }

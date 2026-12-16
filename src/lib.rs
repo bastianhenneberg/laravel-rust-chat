@@ -102,10 +102,10 @@ pub use draft::Draft;
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use events::{
-    BROADCAST_TEXT_BYTES, Change, ChatExported, ChatPruned, ConversationArchived, ConversationDeleted,
-    ConversationUnarchived, MemberForgotten, MembersChanged, MessageAppended, MessageDeleted, MessageEdited,
-    MessageSent, MessageTranscribed, MessagesForgotten, PinChanged, PresenceChanged, ReactionChanged, ReadUpTo,
-    StatusChanged, Typing,
+    BROADCAST_TEXT_BYTES, Change, ChatExported, ChatPruned, ConversationAbandoned, ConversationArchived,
+    ConversationDeleted, ConversationUnarchived, MemberForgotten, MembersChanged, MessageAppended, MessageDeleted,
+    MessageEdited, MessageSent, MessageTranscribed, MessagesForgotten, PinChanged, PresenceChanged, ReactionChanged,
+    ReadUpTo, StatusChanged, Typing,
 };
 pub use export::{
     Export, ExportedBookmark, ExportedConversation, ExportedFile, ExportedMention, ExportedMessage, ExportedReaction,

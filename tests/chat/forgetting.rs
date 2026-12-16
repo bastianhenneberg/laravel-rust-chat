@@ -9,9 +9,10 @@ use laravel::event::{self, Event};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Availability, Draft, Emoji, FileName, ForgetMember, Forgotten, MemberForgotten, MessagesForgotten, NewAttachment,
-    NewMessage, Notify, Page, Preferences, Role, Shelf, Status, beat, bookmark, conversations_of, edit, forget_member,
-    membership_of, messages, open_direct, pin, react, save_draft, send, set_preferences, set_status, thread,
+    Availability, Context, ConversationAbandoned, ConversationKind, Draft, Emoji, FileName, ForgetMember, Forgotten,
+    MemberForgotten, MessagesForgotten, NewAttachment, NewChannel, NewMessage, Notify, Page, Preferences, Role, Shelf,
+    Status, beat, bookmark, conversations_of, edit, forget_member, join_channel, membership_of, messages, open_channel,
+    open_direct, pin, react, save_draft, send, set_preferences, set_status, thread,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, count, group_of, said, unread};
@@ -295,5 +296,75 @@ async fn the_job_forgets_and_many_messages_go_in_batches(_app: Application) -> l
         1_100
     );
     assert_eq!(unread(group.id, ADA).await?, (0, 0));
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_conversation_goes_whole_when_the_last_one_in_it_is_forgotten(_app: Application) -> laravel::Result<()> {
+    let events = event::fake().only::<ConversationAbandoned>();
+    let disk = storage::fake("local")?;
+    storage::disk("local")?.put("chat/alan.txt", b"alan".to_vec()).await?;
+    let direct = open_direct(GRACE, ALAN).await?;
+    said(direct.id, GRACE, "Lunch?").await?;
+    let file = NewAttachment::stored("local", "chat/alan.txt", FileName::parse("alan.txt")?, "text/plain", 4);
+    send(
+        direct.id,
+        ALAN,
+        NewMessage::text(body("The menu")).with_attachments(vec![file]),
+    )
+    .await?;
+
+    forget_member(GRACE).await?;
+    assert_eq!(
+        messages(direct.id, ALAN, Page::Latest).await?.messages.len(),
+        2,
+        "Alan is still in it, with her message as a tombstone"
+    );
+    events.assert_not_dispatched::<ConversationAbandoned>();
+
+    let alan = forget_member(ALAN).await?;
+
+    assert_eq!(
+        (alan.conversations, alan.messages),
+        (1, 0),
+        "his messages went with the conversation"
+    );
+    for table in [
+        "chat_conversations",
+        "chat_members",
+        "chat_messages",
+        "chat_attachments",
+    ] {
+        assert_eq!(count(table).await?, 0, "{table}");
+    }
+    disk.assert_missing("chat/alan.txt").await;
+    events.assert_dispatched_times::<ConversationAbandoned>(1);
+    events.assert_dispatched_where::<ConversationAbandoned>(|abandoned| {
+        (
+            abandoned.conversation_id,
+            abandoned.kind,
+            abandoned.messages,
+            abandoned.files,
+        ) == (direct.id, ConversationKind::Direct, 2, 1)
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn the_channel_of_a_context_stays_when_the_last_one_in_it_is_forgotten(_app: Application) -> laravel::Result<()> {
+    let events = event::fake().only::<ConversationAbandoned>();
+    let channel = open_channel(GRACE, NewChannel::of(Context::new("project", 1)?)).await?;
+    said(channel.id, GRACE, "Kick-off").await?;
+
+    forget_member(GRACE).await?;
+
+    assert_eq!(
+        count("chat_conversations").await?,
+        1,
+        "the application may bring members back into it"
+    );
+    assert_eq!(count("chat_messages").await?, 1);
+    events.assert_not_dispatched::<ConversationAbandoned>();
+    assert_eq!(join_channel(channel.id, ALAN).await?.id, channel.id);
     Ok(())
 }

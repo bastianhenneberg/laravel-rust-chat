@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::application::Application;
+use crate::erasing::erase_if_abandoned;
 use crate::events::MembersChanged;
 use crate::locking::{
     ATTEMPTS, Opening, direct_key, hearing, lock_on_sqlite, locked, locked_for_opening, members_now, membership, now,
@@ -396,7 +397,9 @@ pub async fn add_members(
 /// Takes `member` out of the conversation, as `by`: an owner, or `member` themselves, who leaves.
 ///
 /// Their messages stay; their draft, their settings and their bookmarks of its messages go. When the last owner
-/// leaves, the member who joined first owns the conversation.
+/// leaves, the member who joined first owns the conversation. When the last member leaves a group or a channel without
+/// a context, nobody can bring anyone back into it: it goes whole, which the application hears of by
+/// [`ConversationAbandoned`](crate::ConversationAbandoned).
 ///
 /// # Errors
 ///
@@ -461,7 +464,8 @@ async fn take_out(conversation: ConversationId, by: Member, member: Member, remo
             Some(by),
             how,
         )
-        .await
+        .await?;
+        erase_if_abandoned(&conversation).await.map(|_| ())
     })
     .await
 }

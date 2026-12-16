@@ -42,6 +42,12 @@ impl ConversationRow {
         self.archived_at.is_none() && (self.kind != ConversationKind::Channel || self.context_kind.is_none())
     }
 
+    /// Whether the conversation belongs to a context, whose channel takes members back when the application says
+    /// so; into any other only a member brings someone.
+    pub(crate) const fn belongs_to_context(&self) -> bool {
+        self.context_kind.is_some()
+    }
+
     pub(crate) fn into_conversation(self) -> laravel::Result<Conversation> {
         let context = self.context()?;
         Ok(Conversation {

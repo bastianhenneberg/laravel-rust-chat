@@ -1,11 +1,12 @@
-//! Deleting for good: threads whose retention ran out, conversations deleted for everyone, with everything that hangs
-//! on their messages, and their files once the deletion is committed.
+//! Deleting for good: threads whose retention ran out, conversations deleted for everyone or left without members, with
+//! everything that hangs on their messages, and their files once the deletion is committed.
 
 use laravel::db::{self, col, values};
 use laravel::storage;
 
+use crate::events::ConversationAbandoned;
 use crate::reading::count_unread;
-use crate::rows::{MemberRow, attachments_of};
+use crate::rows::{ConversationRow, MemberRow, attachments_of};
 use crate::{Attachment, ConversationId, MessageId};
 
 /// Deletes the threads of `roots`, roots and replies, in the conversation, which the caller locked: their mentions,
@@ -76,6 +77,38 @@ pub(crate) async fn erase_conversation(conversation: ConversationId) -> laravel:
     let erased = (messages.len() as u64, files.len() as u64);
     remove_files_after_commit(files).await?;
     Ok(erased)
+}
+
+/// Deletes the conversation, which the caller locked, when no member is left in it and none can come back, and tells
+/// the application by [`ConversationAbandoned`]: nobody could read it any more. The channel of a context stays, as the
+/// application may bring members back into it. Returns whether it was deleted.
+pub(crate) async fn erase_if_abandoned(conversation: &ConversationRow) -> laravel::Result<bool> {
+    if !is_abandoned(conversation).await? {
+        return Ok(false);
+    }
+    let (messages, files) = erase_conversation(conversation.id).await?;
+    ConversationAbandoned {
+        conversation_id: conversation.id,
+        kind: conversation.kind,
+        messages,
+        files,
+    }
+    .dispatch()
+    .await?;
+    Ok(true)
+}
+
+/// Whether the conversation, which the caller locked, has no member left and belongs to no context.
+async fn is_abandoned(conversation: &ConversationRow) -> laravel::Result<bool> {
+    if conversation.belongs_to_context() {
+        return Ok(false);
+    }
+    let anyone_left = db::table("chat_members")
+        .filter(col("conversation_id").eq(conversation.id))
+        .filter(col("left_at").is_null())
+        .exists()
+        .await?;
+    Ok(!anyone_left)
 }
 
 /// Counts again what the members who hadn't read up to `newest_erased` haven't read: some of it is gone.

@@ -1,13 +1,13 @@
 //! Retention: threads go 24 months after their last message, archived conversations 12 months after they were
 //! archived, the channel of a context stays while it isn't archived, and nothing that hung on a message is left.
 
-use laravel::db::{self, col};
+use laravel::db::{self, col, values};
 use laravel::event;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     ChatPruned, ChatServiceProvider, Context, Emoji, FileName, NewChannel, NewMessage, Pruned, Retention, archive,
-    archive_context, bookmark, open_channel, pin, prune, react,
+    archive_context, bookmark, open_channel, open_direct, pin, prune, react,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, count, group_of, said, unread};
@@ -246,5 +246,37 @@ async fn the_command_prunes_and_says_how_much(app: Application) -> laravel::Resu
         .assert_error_output_contains("Deleted 1 conversations, 1 messages and 0 files.");
 
     assert_eq!(db::table("chat_messages").filter(col("id").gt(0)).count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn a_conversation_left_without_members_before_goes_at_the_next_run(_app: Application) -> laravel::Result<()> {
+    let events = event::fake().only::<ChatPruned>();
+    let direct = open_direct(GRACE, ALAN).await?;
+    said(direct.id, GRACE, "Lunch?").await?;
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, ADA, "Still here").await?;
+    let channel = open_channel(ADA, NewChannel::of(Context::new("project", 1)?)).await?;
+    // Everyone out, as forgetting or leaving left a conversation before it went at once.
+    db::table("chat_members")
+        .filter(col("conversation_id").is_in([direct.id, channel.id]))
+        .update(values! { left_at: laravel::now(), left_how: "forgotten" })
+        .await?;
+    db::table("chat_members")
+        .filter(col("conversation_id").eq(group.id))
+        .filter(col("member_id").eq(GRACE.id()))
+        .update(values! { left_at: laravel::now(), left_how: "self" })
+        .await?;
+
+    let pruned = prune().await?;
+
+    assert_eq!((pruned.conversations, pruned.messages, pruned.files), (1, 1, 0));
+    let left: Vec<i64> = db::table("chat_conversations").order_by("id").pluck("id").await?;
+    assert_eq!(
+        left,
+        [group.id.get(), channel.id.get()],
+        "Ada is still in the group, and the channel has a context"
+    );
+    events.assert_dispatched_where::<ChatPruned>(|pruned| (pruned.conversations, pruned.messages) == (1, 1));
     Ok(())
 }

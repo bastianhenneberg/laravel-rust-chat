@@ -1,13 +1,13 @@
 //! Every change locks its conversation first: before it reads anything else or writes, so that two changes of one
 //! conversation wait for each other instead of deadlocking.
 
-use laravel::db::Driver;
+use laravel::db::{self, Driver, col, values};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     Context, Emoji, NewChannel, NewMessage, Preferences, add_members, append, archive, archive_as_moderator, bookmark,
-    delete, delete_as_moderator, delete_conversation, edit, forget_member, join_channel, mark_read, open_channel, pin,
-    prune, react, remove_member, remove_member_as_moderator, save_draft, send, set_preferences, unarchive,
-    unarchive_as_moderator, unbookmark, unpin, unreact,
+    delete, delete_as_moderator, delete_conversation, edit, forget_member, join_channel, mark_read, open_channel,
+    open_direct, pin, prune, react, remove_member, remove_member_as_moderator, save_draft, send, set_preferences,
+    unarchive, unarchive_as_moderator, unbookmark, unpin, unreact,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
@@ -143,6 +143,38 @@ async fn pruning_and_forgetting_lock_each_conversation_before_they_read_or_write
     let statements = recording();
     prune().await?;
     assert_each_conversation_locked_first(&statements.lock().unwrap());
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
+async fn deleting_a_conversation_nobody_is_left_in_locks_it_first(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, GRACE, "Hello").await?;
+    remove_member(group.id, GRACE, GRACE).await?;
+    locks_first!(s, remove_member(group.id, ADA, ADA));
+
+    let direct = open_direct(GRACE, ALAN).await?;
+    let other = open_direct(GRACE, ADA).await?;
+    said(direct.id, ALAN, "Hello").await?;
+    said(other.id, ADA, "Hello").await?;
+    forget_member(ALAN).await?;
+    forget_member(ADA).await?;
+    let statements = recording();
+    forget_member(GRACE).await?;
+    assert_each_conversation_locked_first(&statements.lock().unwrap());
+    assert_eq!(common::count("chat_conversations").await?, 0);
+
+    for one in [ALAN, ADA] {
+        let direct = open_direct(GRACE, one).await?;
+        db::table("chat_members")
+            .filter(col("conversation_id").eq(direct.id))
+            .update(values! { left_at: laravel::now(), left_how: "forgotten" })
+            .await?;
+    }
+    let statements = recording();
+    prune().await?;
+    assert_each_conversation_locked_first(&statements.lock().unwrap());
+    assert_eq!(common::count("chat_conversations").await?, 0);
     Ok(())
 }
 

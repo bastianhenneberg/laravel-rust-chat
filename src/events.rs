@@ -325,6 +325,24 @@ pub struct ConversationDeleted {
     pub recipients: Vec<Member>,
 }
 
+/// A conversation was deleted with all its messages and files, as its last member left or was forgotten.
+///
+/// It was a direct conversation, a group or a channel without a context, into which nobody can be brought back, so
+/// nobody could read it any more. The numbers only, for the application's audit log; it isn't broadcast, as nobody is
+/// left to hear it.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct ConversationAbandoned {
+    /// The conversation, which is gone.
+    pub conversation_id: ConversationId,
+    /// What kind of conversation it was.
+    pub kind: ConversationKind,
+    /// How many messages were deleted with it, tombstones included.
+    pub messages: u64,
+    /// How many files were deleted with it.
+    pub files: u64,
+}
+
 /// [`prune`](crate::prune) deleted what the chat's retention no longer keeps: the numbers only, for the application's
 /// audit log. It isn't broadcast.
 #[derive(Clone, Copy, Debug, Event)]
