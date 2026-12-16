@@ -350,11 +350,12 @@ pub async fn send(
 /// out whoever may not do what they do.
 #[cfg(feature = "mcp")]
 pub mod mcp {
+    use laravel::event::Event;
     use laravel::testing::TestResponse;
     use laravel::testing::prelude::*;
     use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
-    use laravel_rust_chat::ChatAccount;
     use laravel_rust_chat::mcp::ChatHolder;
+    use laravel_rust_chat::{ChatAccount, MessageDeleted};
     use laravel_rust_mcp_access::{
         Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, Reach, issue,
     };
@@ -433,6 +434,16 @@ pub mod mcp {
 
     pub fn create_app() -> Application {
         with_mcp(configure())
+    }
+
+    /// The application with its tools and a listener in the transaction that refuses every deletion of a message once
+    /// the chat told of it.
+    pub fn refusing_once_deleted() -> Application {
+        with_mcp(configure().with_events(|events, _| {
+            events.listen_at_dispatch(async |_: Event<MessageDeleted>| -> laravel::Result<()> {
+                Err(laravel::abort_with(409, "The message is kept."))
+            });
+        }))
     }
 
     /// The application with its tools on the database as it is, for the tests that change one at the same time.

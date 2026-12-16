@@ -3,18 +3,21 @@
 
 use laravel::broadcast;
 use laravel::db::{self, col};
+use laravel::queue;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     CHANNEL_STAYS_ARCHIVED, ChatAbility, ChatAccount, Context, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED,
-    MESSAGES, MessageAppended, MessageId, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS, ONLY_THE_AUTHOR,
-    VOICE_NOT_ALLOWED, archive_context, open_channel, send,
+    MESSAGES, MessageAppended, MessageDeleted, MessageId, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS,
+    ONLY_THE_AUTHOR, VOICE_NOT_ALLOWED, archive_context, open_channel, send,
 };
 use serde_json::{Value, json};
 
 use crate::common::{body, count, unread};
 use crate::routes::group_with;
-use crate::web::mcp::{FORBIDDEN, NOT_FOUND, call, create_app, done, invalid, reading_token, refused, rpc, token};
+use crate::web::mcp::{
+    FORBIDDEN, NOT_FOUND, call, create_app, done, invalid, reading_token, refused, refusing_once_deleted, rpc, token,
+};
 use crate::web::{ASSISTANT, OPEN_PROJECT, User};
 
 /// What the tools name: a group of Ada and Grace, Ada's first message in it with a file, and the channel of the
@@ -553,6 +556,41 @@ async fn an_agent_answers_as_itself_and_streams_its_answer(app: Application) -> 
         .map(|event| event.payload["body"].as_str().unwrap_or_default().to_owned())
         .collect();
     assert_eq!(appended, ["Let me look", "Let me look that up."]);
+    Ok(())
+}
+
+// A call runs in one transaction with its entry in the log, and mcp-access may run it again: its broadcasts, jobs and
+// the removal of its files wait for the commit, and a rollback leaves nothing sent and nothing removed.
+#[laravel::test(app = refusing_once_deleted)]
+async fn a_deletion_rolled_back_after_its_event_sends_nothing_and_keeps_its_file(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let disk = storage::fake("local")?;
+    disk.put("chat/plan.pdf", b"%PDF".to_vec()).await?;
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let jobs = queue::fake();
+
+    let said = call(
+        &app,
+        &token(&ada).await?,
+        "chat_message_delete",
+        json!({ "conversation": chat.conversation.get(), "message": chat.message.get() }),
+    )
+    .await;
+
+    assert_eq!(said["isError"], json!(true), "{said}");
+    broadcasts.assert_not_broadcasted::<MessageDeleted>();
+    jobs.assert_nothing_pushed();
+    assert!(disk.exists("chat/plan.pdf").await?);
+    assert_eq!(count("chat_attachments").await?, 1);
+    let kept: Option<String> = db::table("chat_messages")
+        .filter(col("id").eq(chat.message.get()))
+        .value("body")
+        .await?;
+    assert_eq!(kept.as_deref(), Some("The plan"));
     Ok(())
 }
 
