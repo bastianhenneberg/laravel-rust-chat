@@ -82,7 +82,7 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | `messages(conversation, member, Page::Latest)` | A page of 50 messages with their reactions and files, without the replies in threads, in four queries; `Page::Before(id)` reads further back, `Page::After(id)` catches up |
 | `thread(root, member, page)` | A message and a page of its replies, in four queries |
 | `search(member, Search::words("rechnung"))` | The messages with the words in the member's conversations, newest first; see [Search](#search) |
-| `delete_as_moderator(message, moderator)`, `remove_member_as_moderator(…)` | What a moderator does, as a member of the conversation |
+| `delete_as_moderator(message, moderator)`, `add_members_as_moderator(…)`, `remove_member_as_moderator(…)` | What a moderator does, as a member of the conversation |
 | `unread_of(member)` | What the bell counts across a member's conversations, as each one's `Notify` lets it |
 
 Each member has three counters: `unread_count`, the messages of others after the one they read that weren't deleted;

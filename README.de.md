@@ -86,7 +86,7 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | `messages(conversation, member, Page::Latest)` | Eine Seite mit 50 Nachrichten samt Reaktionen und Dateien, ohne die Antworten in Fäden, in vier Abfragen; `Page::Before(id)` liest weiter zurück, `Page::After(id)` holt auf |
 | `thread(root, member, page)` | Eine Nachricht und eine Seite ihrer Antworten, in vier Abfragen |
 | `search(member, Search::words("rechnung"))` | Die Nachrichten mit den Wörtern in den Unterhaltungen des Mitglieds, die neuesten zuerst; siehe [Suche](#suche) |
-| `delete_as_moderator(message, moderator)`, `remove_member_as_moderator(…)` | Was eine Moderatorin tut, als Mitglied der Unterhaltung |
+| `delete_as_moderator(message, moderator)`, `add_members_as_moderator(…)`, `remove_member_as_moderator(…)` | Was eine Moderatorin tut, als Mitglied der Unterhaltung |
 | `unread_of(member)` | Was die Glocke über alle Unterhaltungen eines Mitglieds zählt, wie es `Notify` der jeweiligen zulässt |
 
 Jedes Mitglied hat drei Zähler: `unread_count`, die nicht gelöschten Nachrichten anderer nach der zuletzt gelesenen;

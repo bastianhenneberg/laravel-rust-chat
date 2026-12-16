@@ -231,7 +231,7 @@ pub struct MembersChanged {
     pub by: Option<Member>,
     /// Whether the conversation was opened with this change, its first members joining it.
     pub opened: bool,
-    /// Whether a moderator took a member out, rather than an owner, or a member who left.
+    /// Whether a moderator added or took out members, rather than an owner, or a member who left.
     pub by_moderator: bool,
     /// Who hears of it, each on their own channel: the conversation's members when it happened.
     #[event(skip)]

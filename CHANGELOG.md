@@ -12,6 +12,8 @@ All notable changes to this crate are documented here. The format follows
   header of the open conversation, such as starting a call there; and `ConversationPanel` (`vendor/chat/embedded`),
   one conversation's history and where to write for a page of the application's own, such as a meeting's room, with
   `embedded` and `Embedded` (`ChatEmbedded`), which read what it needs.
+- `add_members_as_moderator`: adds members as a moderator, who needn't own the conversation, such as the host of a
+  meeting whose conversation it is. `MembersChanged` says `by_moderator` for it, as for a moderator's removal.
 
 ### Upgrading
 

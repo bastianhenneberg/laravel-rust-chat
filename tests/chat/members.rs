@@ -4,8 +4,8 @@ use laravel::event;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     Context, ConversationAbandoned, ConversationKind, DIRECT_MEMBERS_FIXED, NewChannel, ONLY_OWNERS, Page, Refused,
-    Role, Title, add_members, conversation, join_channel, membership_of, messages, open_channel, open_direct,
-    remove_member,
+    Role, Title, add_members, add_members_as_moderator, conversation, join_channel, membership_of, messages,
+    open_channel, open_direct, remove_member,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, assert_invalid, count, group_of, said, unread};
@@ -37,6 +37,25 @@ async fn only_an_owner_adds_members(_app: Application) -> laravel::Result<()> {
         Some(ONLY_OWNERS)
     );
     assert_eq!(count("chat_members").await?, 2);
+    Ok(())
+}
+
+// A moderator, such as the host of a meeting whose conversation it is, adds members without owning it; a direct
+// conversation keeps its two, and who isn't a member learns nothing.
+#[laravel::test(app = common::create_app)]
+async fn a_moderator_adds_members_without_owning_the_conversation(_app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    let direct = open_direct(ADA, GRACE).await?;
+
+    add_members_as_moderator(group.id, GRACE, [ALAN, ROBOT]).await?;
+    let into_direct = add_members_as_moderator(direct.id, ADA, [ALAN]).await.unwrap_err();
+    let stranger = add_members_as_moderator(direct.id, ALAN, [ROBOT]).await.unwrap_err();
+
+    assert_eq!(membership_of(group.id, ALAN).await?.role, Role::Member);
+    assert_eq!(membership_of(group.id, GRACE).await?.role, Role::Member);
+    assert_invalid(&into_direct, "members", DIRECT_MEMBERS_FIXED);
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+    assert_eq!(count("chat_members").await?, 6);
     Ok(())
 }
 

@@ -95,8 +95,8 @@ pub use body::{Block, Body, Document, Inline, MAX_BODY_CHARS, MAX_MENTIONS, MAX_
 pub use context::Context;
 pub use conversation::{Conversation, ConversationId, ConversationKind, Membership, Notify, Role};
 pub use conversations::{
-    MAX_MEMBERS_AT_ONCE, NewChannel, NewGroup, Present, add_members, context_of, conversation, create_group,
-    join_channel, open_channel, open_direct, remove_member, remove_member_as_moderator,
+    MAX_MEMBERS_AT_ONCE, NewChannel, NewGroup, Present, add_members, add_members_as_moderator, context_of,
+    conversation, create_group, join_channel, open_channel, open_direct, remove_member, remove_member_as_moderator,
 };
 pub use draft::Draft;
 pub use emoji::Emoji;

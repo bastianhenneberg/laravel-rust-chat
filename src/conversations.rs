@@ -343,10 +343,44 @@ pub async fn add_members(
     by: Member,
     members: impl IntoIterator<Item = Member>,
 ) -> laravel::Result<()> {
+    put_in(conversation, by, members, ActingAs::Member).await
+}
+
+/// Adds `members` to the conversation, as [`add_members`] does, as `moderator`, who needn't own it: the application
+/// lets only who may moderate do it, such as the host of a meeting whose conversation it is. A moderator is a member of
+/// the conversation.
+///
+/// # Errors
+///
+/// - `404` when the conversation isn't there or `moderator` isn't a member of it.
+/// - A validation error (`422`) under `members` for a direct conversation, or for more than
+///   [`MAX_MEMBERS_AT_ONCE`] members.
+/// - The database's error.
+pub async fn add_members_as_moderator(
+    conversation: ConversationId,
+    moderator: Member,
+    members: impl IntoIterator<Item = Member>,
+) -> laravel::Result<()> {
+    put_in(conversation, moderator, members, ActingAs::Moderator).await
+}
+
+async fn put_in(
+    conversation: ConversationId,
+    by: Member,
+    members: impl IntoIterator<Item = Member>,
+    acting: ActingAs,
+) -> laravel::Result<()> {
     let members = others(by, &members.into_iter().collect::<Vec<_>>())?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
-        may_add_to(conversation.kind, &membership(conversation.id, by).await?)?;
+        let by_row = membership(conversation.id, by).await?;
+        match acting {
+            ActingAs::Member => may_add_to(conversation.kind, &by_row)?,
+            ActingAs::Moderator if conversation.kind == ConversationKind::Direct => {
+                return Err(invalid("members", DIRECT_MEMBERS_FIXED));
+            }
+            ActingAs::Moderator => {}
+        }
         still_open(&conversation)?;
         if members.is_empty() {
             return Ok(());
@@ -381,15 +415,11 @@ pub async fn add_members(
             return Ok(());
         }
         touch(conversation.id).await?;
-        members_changed(
-            conversation.id,
-            conversation.kind,
-            added,
-            Vec::new(),
-            Some(by),
-            How::Changed,
-        )
-        .await
+        let how = match acting {
+            ActingAs::Member => How::Changed,
+            ActingAs::Moderator => How::Moderated,
+        };
+        members_changed(conversation.id, conversation.kind, added, Vec::new(), Some(by), how).await
     })
     .await
 }
@@ -408,7 +438,7 @@ pub async fn add_members(
 /// - A validation error (`422`) under `members` for a direct conversation.
 /// - The database's error.
 pub async fn remove_member(conversation: ConversationId, by: Member, member: Member) -> laravel::Result<()> {
-    take_out(conversation, by, member, Remover::Member).await
+    take_out(conversation, by, member, ActingAs::Member).await
 }
 
 /// Takes `member` out of the conversation, as [`remove_member`] does, as `moderator`, who needn't own it: the
@@ -424,37 +454,37 @@ pub async fn remove_member_as_moderator(
     moderator: Member,
     member: Member,
 ) -> laravel::Result<()> {
-    take_out(conversation, moderator, member, Remover::Moderator).await
+    take_out(conversation, moderator, member, ActingAs::Moderator).await
 }
 
-/// Who takes a member out of a conversation: a member, who must own it unless they leave, or a moderator.
+/// Who adds members to a conversation or takes one out: a member, who must own it unless they leave, or a moderator.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Remover {
+enum ActingAs {
     Member,
     Moderator,
 }
 
-async fn take_out(conversation: ConversationId, by: Member, member: Member, remover: Remover) -> laravel::Result<()> {
+async fn take_out(conversation: ConversationId, by: Member, member: Member, acting: ActingAs) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let conversation = locked(conversation).await?;
         let by_row = membership(conversation.id, by).await?;
         if conversation.kind == ConversationKind::Direct {
             return Err(invalid("members", DIRECT_MEMBERS_FIXED));
         }
-        if remover == Remover::Member && by != member && by_row.role != Role::Owner {
+        if acting == ActingAs::Member && by != member && by_row.role != Role::Owner {
             return Err(refused(ONLY_OWNERS));
         }
         let leaving = membership(conversation.id, member).await?;
-        let left_how = match remover {
-            Remover::Moderator => LeftHow::ByModerator,
-            Remover::Member if by == member => LeftHow::Themselves,
-            Remover::Member => LeftHow::ByOwner,
+        let left_how = match acting {
+            ActingAs::Moderator => LeftHow::ByModerator,
+            ActingAs::Member if by == member => LeftHow::Themselves,
+            ActingAs::Member => LeftHow::ByOwner,
         };
         leave(conversation.id, &leaving, left_how).await?;
         touch(conversation.id).await?;
-        let how = match remover {
-            Remover::Member => How::Changed,
-            Remover::Moderator => How::Moderated,
+        let how = match acting {
+            ActingAs::Member => How::Changed,
+            ActingAs::Moderator => How::Moderated,
         };
         members_changed(
             conversation.id,

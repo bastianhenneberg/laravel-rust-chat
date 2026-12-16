@@ -4,10 +4,10 @@
 use laravel::db::{self, Driver, col, values};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, append, archive, archive_as_moderator, bookmark,
-    delete, delete_as_moderator, delete_conversation, edit, forget_member, join_channel, mark_read, open_channel,
-    open_direct, pin, prune, react, remove_member, remove_member_as_moderator, save_draft, send, set_preferences,
-    unarchive, unarchive_as_moderator, unbookmark, unpin, unreact,
+    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, add_members_as_moderator, append, archive,
+    archive_as_moderator, bookmark, delete, delete_as_moderator, delete_conversation, edit, forget_member,
+    join_channel, mark_read, open_channel, open_direct, pin, prune, react, remove_member, remove_member_as_moderator,
+    save_draft, send, set_preferences, unarchive, unarchive_as_moderator, unbookmark, unpin, unreact,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
@@ -110,6 +110,7 @@ async fn every_change_locks_the_conversation_before_it_reads_or_writes(_app: App
     locks_first!(s, remove_member(group.id, ADA, ALAN));
     locks_first!(s, add_members(group.id, ADA, [ALAN]));
     locks_first!(s, remove_member_as_moderator(group.id, GRACE, ALAN));
+    locks_first!(s, add_members_as_moderator(group.id, GRACE, [ALAN]));
     let channel = open_channel(ADA, NewChannel::of(Context::new("project", 1)?)).await?;
     locks_first!(s, join_channel(channel.id, ALAN));
     let other = said(group.id, ADA, "Moderate me").await?;

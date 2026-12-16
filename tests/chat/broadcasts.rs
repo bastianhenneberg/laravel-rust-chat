@@ -9,9 +9,9 @@ use laravel_rust_chat::{
     Availability, BROADCAST_TEXT_BYTES, ChatAccount, ChatDirectory, ChatServiceProvider, ClientRef,
     ConversationArchived, ConversationDeleted, ConversationUnarchived, Emoji, MAX_BODY_CHARS, Member, MembersChanged,
     MessageAppended, MessageDeleted, MessageEdited, MessageSent, MessagesForgotten, NewGroup, NewMessage, PinChanged,
-    PresenceChanged, Profile, ReactionChanged, ReadUpTo, Status, StatusChanged, Typing, add_members, append, archive,
-    beat, delete, delete_conversation, edit, forget_member, mark_read, open_direct, pin, react, remove_member,
-    remove_member_as_moderator, send, set_status, unarchive, unpin,
+    PresenceChanged, Profile, ReactionChanged, ReadUpTo, Status, StatusChanged, Typing, add_members,
+    add_members_as_moderator, append, archive, beat, delete, delete_conversation, edit, forget_member, mark_read,
+    open_direct, pin, react, remove_member, remove_member_as_moderator, send, set_status, unarchive, unpin,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, ROBOT, body, group_of, said};
@@ -200,13 +200,23 @@ async fn a_change_of_members_says_how_it_came_about(_app: Application) -> larave
     add_members(group.id, ADA, [ALAN]).await?;
     remove_member(group.id, ADA, GRACE).await?;
     remove_member_as_moderator(group.id, ADA, ALAN).await?;
+    add_members_as_moderator(group.id, ADA, [ALAN]).await?;
 
     let how: Vec<(bool, bool)> = broadcasts
         .broadcasted::<MembersChanged>()
         .iter()
         .map(|event| (event.payload["opened"] == true, event.payload["by_moderator"] == true))
         .collect();
-    assert_eq!(how, [(true, false), (false, false), (false, false), (false, true)]);
+    assert_eq!(
+        how,
+        [
+            (true, false),
+            (false, false),
+            (false, false),
+            (false, true),
+            (false, true)
+        ]
+    );
     Ok(())
 }
 
