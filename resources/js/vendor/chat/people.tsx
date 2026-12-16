@@ -36,13 +36,19 @@ export function AgentBadge({ member }: { member: ChatMember | null | undefined }
     );
 }
 
+// The first and the last word give their first letter or digit, as the application's own avatars do: "Ada (Test)" is
+// "AT", not "A(", and a word of signs gives none.
 function initials(name: string): string {
-    return name
+    const firsts = name
         .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase() ?? '')
-        .join('');
+        .map((word) => word.match(/[\p{L}\p{N}]/u)?.[0])
+        .filter((first) => first !== undefined);
+
+    if (firsts.length === 0) {
+        return '';
+    }
+
+    return (firsts[0] + (firsts.length > 1 ? firsts[firsts.length - 1] : '')).toUpperCase();
 }
 
 export function MemberAvatar({

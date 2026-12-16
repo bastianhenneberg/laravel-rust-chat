@@ -4,6 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.3.1 – unreleased
+
+### Fixed
+
+- A member's avatar without a picture shows the initials of their first and last word, each its first letter or
+  digit, as an application's own avatars commonly do: "Ada (Test)" is "AT", not "A(", and "E2E Ausrollen4 B" is "EB",
+  not "EA". Before, the page took the first sign of the first two words.
+
 ## 0.3.0 – 2026-12-16
 
 ### Changed
