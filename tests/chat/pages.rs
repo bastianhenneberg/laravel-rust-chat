@@ -272,7 +272,7 @@ async fn a_conversation_comes_embedded_for_a_page_of_the_application(_app: Appli
     said(group, grace.member(), "Ship *it*").await?;
 
     let statements = recording();
-    let embedded = serde_json::to_value(laravel_rust_chat::embedded(&ada, group).await?)?;
+    let embedded = serde_json::to_value(laravel_rust_chat::embedded::<User>(&ada, group).await?)?;
     let taken = queries(&statements);
 
     assert_eq!(
@@ -285,7 +285,7 @@ async fn a_conversation_comes_embedded_for_a_page_of_the_application(_app: Appli
     assert_eq!(embedded["opened"]["members"].as_array().map(Vec::len), Some(2));
     assert_eq!(taken.len(), 5, "{taken:#?}");
 
-    let refused = laravel_rust_chat::embedded(&outsider, group).await.unwrap_err();
+    let refused = laravel_rust_chat::embedded::<User>(&outsider, group).await.unwrap_err();
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
     Ok(())
 }

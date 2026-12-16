@@ -16,7 +16,8 @@ use crate::application::ContextLink;
 use crate::context::Context;
 use crate::member::MemberKind;
 use crate::{
-    ChatAbility, ChatUser, Conversation, ConversationId, ConversationKind, Listed, Member, Membership, Shelf, Status,
+    ChatAbility, ChatAccount, ChatUser, Conversation, ConversationId, ConversationKind, Listed, Member, Membership,
+    Shelf, Status,
 };
 
 /// `GET /`: the user's conversations, none of them opened.
@@ -112,17 +113,18 @@ pub(crate) async fn page<U: ChatUser>(user: &U, opened: Option<ConversationId>) 
 /// The conversation `id` for a page of the application's own, such as the room of a meeting.
 ///
 /// It holds who reads and what they may do, the conversation with its newest messages, and where the chat's routes
-/// are; the page shows it with `ConversationPanel` from `vendor/chat/embedded`.
+/// are; the page shows it with `ConversationPanel` from `vendor/chat/embedded`. `U` is the type whose routes the
+/// application mounted, `reader` any account, such as one [`ChatUser::account`] found.
 ///
 /// # Errors
 ///
-/// `404` when `user` isn't a member of the conversation, or it isn't there.
-pub async fn embedded<U: ChatUser>(user: &U, id: ConversationId) -> laravel::Result<Embedded> {
-    let me = user.member();
+/// `404` when `reader` isn't a member of the conversation, or it isn't there.
+pub async fn embedded<U: ChatUser>(reader: &impl ChatAccount, id: ConversationId) -> laravel::Result<Embedded> {
+    let me = reader.member();
     Ok(Embedded {
         me: Me {
             member: me,
-            abilities: abilities_of(user).await?,
+            abilities: abilities_of(reader).await?,
         },
         opened: Opened {
             shown: shown(id, me).await?,
@@ -166,7 +168,7 @@ impl std::fmt::Debug for Embedded {
 }
 
 /// What `user` may do besides using the chat, as the page offers it.
-async fn abilities_of<U: ChatUser>(user: &U) -> laravel::Result<Vec<ChatAbility>> {
+async fn abilities_of(user: &impl ChatAccount) -> laravel::Result<Vec<ChatAbility>> {
     use ChatAbility::{CreateChannels, CreateGroups, Export, MentionEveryone, Moderate, UseVoice};
 
     let mut abilities = Vec::new();
