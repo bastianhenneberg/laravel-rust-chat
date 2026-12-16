@@ -90,6 +90,18 @@ impl Profiled {
     pub(crate) const fn new(member: Member, profile: Profile) -> Self {
         Self { member, profile }
     }
+
+    /// The member.
+    #[must_use]
+    pub const fn member(&self) -> Member {
+        self.member
+    }
+
+    /// How the application shows them.
+    #[must_use]
+    pub const fn profile(&self) -> &Profile {
+        &self.profile
+    }
 }
 
 /// What the application gave the chat.
