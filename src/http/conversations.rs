@@ -126,12 +126,12 @@ pub(crate) async fn store_channel<U: ChatUser>(user: Authenticated<U>, request: 
     // The opening's lock first, as the MCP tool takes it: whether the user may open the channel, and who takes part in
     // the context, are then read as they are when it opens, and a sync after a change of the context waits for it.
     let opening = input.context()?.map(Opening::Context);
-    let channel = db::transaction_with_attempts(ATTEMPTS, async |_| {
+    let channel = Box::pin(db::transaction_with_attempts(ATTEMPTS, async |_| {
         if let Some(opening) = &opening {
             locked_for_opening(opening).await?;
         }
         opened_channel(owner, &input).await
-    })
+    }))
     .await?;
     Ok(Created(channel).into_response())
 }

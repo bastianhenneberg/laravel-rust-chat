@@ -153,10 +153,10 @@ async fn nothing_is_broadcast_or_announced_of_a_change_that_is_rolled_back(_app:
     drop(setting_up);
     let broadcasts = broadcast::fake();
 
-    let rolled_back = db::transaction(async |_| {
+    let rolled_back = Box::pin(db::transaction(async |_| {
         said(c, ada.member(), "Never mind").await?;
         Err::<(), _>(laravel::abort(409))
-    })
+    }))
     .await;
 
     assert_eq!(rolled_back.unwrap_err().status(), StatusCode::CONFLICT);

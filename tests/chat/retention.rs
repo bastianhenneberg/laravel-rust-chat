@@ -249,6 +249,22 @@ async fn the_command_prunes_and_says_how_much(app: Application) -> laravel::Resu
     Ok(())
 }
 
+// The scheduler runs a command deep in its own frames, which in a debug build take most of a test thread's 2 MiB:
+// the pruning runs in a task of its own to get through.
+#[laravel::test(app = common::create_app)]
+async fn the_scheduler_prunes_at_three(app: Application) -> laravel::Result<()> {
+    let group = group_of(&[GRACE]).await?;
+    said(group.id, ADA, "Gone soon").await?;
+    let three_after_two_years: laravel::time::Timestamp = "2029-02-01T03:00:00Z".parse()?;
+    app.travel_to(three_after_two_years);
+
+    app.command("schedule:run").await.assert_successful();
+
+    assert_eq!(count("chat_messages").await?, 0);
+    assert_eq!(count("chat_conversations").await?, 0);
+    Ok(())
+}
+
 #[laravel::test(app = common::create_app)]
 async fn a_conversation_left_without_members_before_goes_at_the_next_run(_app: Application) -> laravel::Result<()> {
     let events = event::fake().only::<ChatPruned>();

@@ -181,11 +181,11 @@ async fn archiving_a_context_waits_for_an_opening_of_its_channel(app: Applicatio
     let opening = task::spawn({
         let context = context.clone();
         async move {
-            db::transaction(async move |_| {
+            Box::pin(db::transaction(async move |_| {
                 let channel = open_channel(ADA, NewChannel::of(context)).await?;
                 tokio::time::sleep(Duration::from_millis(800)).await;
                 Ok(channel)
-            })
+            }))
             .await
         }
     });

@@ -127,7 +127,7 @@ async fn measuring_a_conversation_of_ten_thousand_messages(app: Application) -> 
     let back = timed("page from the middle", messages(group.id, ADA, Page::Before(middle))).await?;
     let sent = timed(
         "send with a mention",
-        send(group.id, ADA, NewMessage::text(body("Hi <@p:2>"))),
+        Box::pin(send(group.id, ADA, NewMessage::text(body("Hi <@p:2>")))),
     )
     .await?;
     let first: i64 = db::table("chat_messages")

@@ -75,7 +75,7 @@ pub async fn unarchive_as_moderator(conversation: ConversationId, moderator: Mem
 ///
 /// The database's error.
 pub async fn archive_context(context: &Context) -> laravel::Result<Option<Conversation>> {
-    Box::pin(set_context_archived(context, true)).await
+    set_context_archived(context, true).await
 }
 
 /// Brings the channel of `context` back, as the application does when the context comes back from its archive.
@@ -86,13 +86,13 @@ pub async fn archive_context(context: &Context) -> laravel::Result<Option<Conver
 ///
 /// The database's error.
 pub async fn unarchive_context(context: &Context) -> laravel::Result<Option<Conversation>> {
-    Box::pin(set_context_archived(context, false)).await
+    set_context_archived(context, false).await
 }
 
-/// Boxed by its callers: the change's transaction inside this one would make every caller's future large.
+/// The transaction is boxed: the change's transaction inside it would make every caller's future large.
 async fn set_context_archived(context: &Context, is_archived: bool) -> laravel::Result<Option<Conversation>> {
     let context = context.clone();
-    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked_for_opening(&Opening::Context(context.clone())).await?;
         match channel_of(&context).await? {
             Some(channel) => Ok(Some(
@@ -100,7 +100,7 @@ async fn set_context_archived(context: &Context, is_archived: bool) -> laravel::
             )),
             None => Ok(None),
         }
-    })
+    }))
     .await
 }
 

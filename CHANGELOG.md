@@ -4,6 +4,25 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.5.0 – 2026-12-17
+
+### Changed
+
+- Built on laravel-rust 0.4, laravel-rust-wayfinder 0.4 with `ui` and laravel-rust-mcp-access 0.11 with `mcp`.
+
+### Fixed
+
+- `chat:prune` gets through when the scheduler runs it in a debug build of laravel-rust 0.4. The scheduler's own frames
+  take most of the 2 MiB of a worker or test thread there, and the pruning on top of them overflowed it and aborted
+  the process. The pruning now runs in a task of its own, which starts at the foot of the stack, with the command's
+  context and tracing span, and the command waits for it. Release builds were not affected.
+
+### Upgrading
+
+- Breaking: raise laravel-rust to `0.4` as its `docs/upgrade.md` describes, with `ui` laravel-rust-wayfinder to `0.4`
+  and with `mcp` laravel-rust-mcp-access to `0.11`, and take this crate with the tag `v0.5.0`. An application on
+  laravel-rust 0.3 stays on `v0.4.0`.
+
 ## 0.4.0 – 2026-12-17
 
 ### Added
