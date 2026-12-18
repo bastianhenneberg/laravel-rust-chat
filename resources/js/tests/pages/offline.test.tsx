@@ -261,7 +261,7 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
         network(true);
 
         await waitFor(async () => expect((await queued())[0]?.refusal).not.toBeNull());
-        expect(await keptConversation(10)).toBeNull();
+        await waitFor(async () => expect(await keptConversation(10)).toBeNull());
     });
 
     it('offers to send into the conversation what was written in a thread that is gone since', async () => {
