@@ -350,6 +350,12 @@ eingeschlossen, als Download vom Typ `application/octet-stream`, immer mit `nosn
 `Content-Security-Policy: sandbox` und `Cache-Control: private, no-store`. Eine Seite, die eine lange Aufnahme
 abspielt, holt nach fünf Minuten eine frische Adresse. Wird eine Nachricht gelöscht, werden ihre Dateien gelöscht.
 
+Der Chat löscht nur die Dateien seiner Nachrichten, jede über den Pfad, der mit ihr gespeichert ist, und sucht nie auf
+einer Disk nach anderen: die Dateien hochgeladener Formulare, unter `chat/` mit zufälligem Namen, und die Dateien, die
+eine Anwendung mit `NewAttachment::stored` übergibt. Eine solche Datei gehört von da an dem Chat und geht mit ihrer
+Nachricht; eine Datei, die die Anwendung selbst behält, übergibt sie deshalb als Kopie. Auf der Disk dürfen auch die
+eigenen Dateien der Anwendung liegen, `local` eingeschlossen.
+
 Eine Sprachnachricht ist eine Aufnahme, ohne Text. Mit einem `Transcriber`, `ChatServiceProvider::transcribe_with`,
 gibt ein Queue-Job sie nach dem Senden an den Spracherkennungsdienst der Anwendung, behält den Text bei der Datei,
 macht ihn durchsuchbar und sendet `MessageTranscribed`; er versucht es fünfmal. Ohne einen haben Sprachnachrichten

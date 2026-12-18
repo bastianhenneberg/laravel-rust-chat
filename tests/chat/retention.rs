@@ -132,6 +132,58 @@ async fn nothing_that_hung_on_a_pruned_message_is_left_not_even_its_file(app: Ap
 }
 
 #[laravel::test(app = common::create_app)]
+async fn pruning_deletes_only_the_files_of_pruned_messages_and_leaves_the_rest_of_the_disk(
+    app: Application,
+) -> laravel::Result<()> {
+    let disk = storage::fake("local")?;
+    let foreign = [
+        "plan.txt",
+        "invoices/plan.txt",
+        "chat/plan",
+        "chat/plan.txt.bak",
+        "chat/Plan.txt",
+        "chat/old/plan.txt",
+    ];
+    for path in foreign.iter().chain(&["chat/plan.txt", "chat/agenda.txt"]) {
+        storage::disk("local")?.put(path, b"kept".to_vec()).await?;
+    }
+    let attachment = |path: &str, name: &str| -> laravel::Result<_> {
+        Ok(laravel_rust_chat::NewAttachment::stored(
+            "local",
+            path,
+            FileName::parse(name)?,
+            "text/plain",
+            4,
+        ))
+    };
+    let old = group_of(&[GRACE]).await?;
+    laravel_rust_chat::send(
+        old.id,
+        ADA,
+        NewMessage::text(body("Plan")).with_attachments(vec![attachment("chat/plan.txt", "plan.txt")?]),
+    )
+    .await?;
+    app.travel(25.months());
+    let recent = group_of(&[ALAN]).await?;
+    laravel_rust_chat::send(
+        recent.id,
+        ADA,
+        NewMessage::text(body("Agenda")).with_attachments(vec![attachment("chat/agenda.txt", "agenda.txt")?]),
+    )
+    .await?;
+
+    let pruned = prune().await?;
+
+    assert_eq!((pruned.messages, pruned.files), (1, 1));
+    disk.assert_missing("chat/plan.txt").await;
+    disk.assert_exists("chat/agenda.txt").await;
+    for path in foreign {
+        disk.assert_exists(path).await;
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::create_app)]
 async fn what_was_unread_and_is_pruned_no_longer_counts(app: Application) -> laravel::Result<()> {
     let group = group_of(&[GRACE]).await?;
     said(group.id, ADA, "Old, for <@p:2>").await?;

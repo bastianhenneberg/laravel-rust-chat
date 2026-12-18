@@ -133,7 +133,8 @@ pub struct Uploads {
     pub max_file_bytes: u64,
     /// The most files of one message: 10 unless the application says.
     pub max_files: usize,
-    /// The disk the files are kept on, which must not be public: `local` unless the application says.
+    /// The disk the files are kept on, which must not be public: `local` unless the application says. The chat
+    /// deletes only the files its messages hold, so the disk may hold the application's files too.
     pub disk: &'static str,
 }
 
@@ -162,6 +163,9 @@ pub struct NewAttachment {
 impl NewAttachment {
     /// The file at `path` on the disk `disk`, named `name`, of the type `media_type` read from its first bytes and
     /// `size` bytes long.
+    ///
+    /// From then on the file belongs to the chat: it is deleted with its message, by a member, a moderator or
+    /// [`prune`](crate::prune). Hand over a copy of a file the application keeps for itself.
     pub fn stored(disk: &str, path: &str, name: FileName, media_type: &str, size: u64) -> Self {
         Self {
             disk: disk.to_owned(),

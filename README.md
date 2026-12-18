@@ -332,6 +332,12 @@ of type `application/octet-stream`, always with `nosniff`, `Content-Security-Pol
 `Cache-Control: private, no-store`. A page that plays a long recording asks for a fresh address once five minutes
 have passed. Deleting a message deletes its files.
 
+The chat deletes only the files its messages hold, each by the path stored with it, and never looks through a disk for
+others: the files of uploads, kept under `chat/` with a random name, and the files an application hands over with
+`NewAttachment::stored`. Such a file belongs to the chat from then on and goes with its message, so hand over a copy of
+a file the application keeps for itself. The disk may therefore hold the application's own files as well, `local`
+included.
+
 A voice message is one recording, without text. With a `Transcriber`, `ChatServiceProvider::transcribe_with`, a
 queued job hands it to the application's speech-to-text service once the message is sent, keeps the text with the
 file, makes it searchable and broadcasts `MessageTranscribed`; it tries five times. Without one, voice messages have no
