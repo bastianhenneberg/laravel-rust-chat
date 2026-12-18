@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.5.1 – 2026-12-18
+
+### Changed
+
+- The lockfile takes laravel-rust-api-tokens 0.7.2, laravel-rust-mcp-access 0.11.2, laravel-rust-wayfinder 0.4.1,
+  rmcp 3.16, tracing 0.1.45, zip 9.10 and mail-builder 2.0.2. What the crate asks for stays the same.
+- The agent skills under `.agents/skills` are those of laravel-rust 0.4.0, which find the framework's documentation
+  with `docs-path.mjs`.
+- The README and `NewAttachment::stored` say which files the chat deletes: only those its messages hold, by the path
+  stored with each, never others it finds on a disk. A file handed over with `NewAttachment::stored` belongs to the
+  chat from then on and goes with its message, and the disk may hold the application's own files as well. A test puts
+  foreign files beside the chat's on the disk and shows that `chat:prune` leaves them.
+
 ## 0.5.0 – 2026-12-17
 
 ### Changed
