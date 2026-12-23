@@ -4,6 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.6.0 – 2026-12-23
+
+### Changed
+
+- Built on laravel-rust 0.5, laravel-rust-wayfinder 0.5 with `ui` and laravel-rust-mcp-access 0.12 with `mcp`; the
+  lockfile takes laravel-rust-support 0.1.4. An application moves to laravel-rust 0.5 together with the packages; a
+  chat for 0.4 doesn't fit beside them.
+
 ## 0.5.1 – 2026-12-18
 
 ### Changed
