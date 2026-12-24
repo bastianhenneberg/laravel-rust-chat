@@ -17,6 +17,7 @@ The chat's messages come with their German translation, in the language of the r
 2. `ChatHolder::translate_tool` is gone: delete it from your holder. A tool's description comes in the language
    `McpHolder::speaking` sets, from the same translations.
 3. `Refused` is no longer `Copy`. Its `message` stays the English text; it displays in the request's language.
+4. Run `laravel chat:ui` again: the comment of `vendor/chat/i18n.ts` changed with the language the server answers in.
 
 ### Added
 
