@@ -6,16 +6,40 @@ All notable changes to this crate are documented here. The format follows
 
 ## Unreleased
 
+The chat's messages come with their German translation, in the language of the request.
+
+### Upgrading
+
+1. `MESSAGES` is gone, and with it the names an application translated the messages under. Delete the translations
+   under `validation.chat_…`: German comes with the package. For another language or your own wording, add the English
+   text to your `lang/<locale>.json`, which wins over the package's. The language is the framework's, `APP_LOCALE` or
+   `lang::set_locale`, which laravel-rust-localization sets from 0.8.1 on.
+2. `ChatHolder::translate_tool` is gone: delete it from your holder. A tool's description comes in the language
+   `McpHolder::speaking` sets, from the same translations.
+3. `Refused` is no longer `Copy`. Its `message` stays the English text; it displays in the request's language.
+
+### Added
+
+- The German translation of every message, `lang/de.json`, looked up by the framework.
+
 ### Changed
 
 - Built on laravel-rust-support 0.2 and, with `mcp`, laravel-rust-mcp-access 0.13; the lockfile takes
   laravel-rust-wayfinder 0.5.1. An application raises laravel-rust-mcp-access to 0.13 and laravel-rust-api-tokens to
-  0.9 in the same step, as their upgrade notes describe.
+  0.9 in the same step, as their upgrade notes describe. A tool's refusal with a reason other than `403` and `404`,
+  such as a listener's `409`, now reaches the client with that reason and is logged as `denied`.
+- A refusal (`403`), a validation error (`422`) and a tool's description come in the request's language, through
+  `lang::get!`, instead of in English for the application to translate afterwards, which laravel-rust-localization 0.9
+  no longer does.
 
 ### Fixed
 
 - The chat's pages show the wording an application overrides with laravel-rust-localization 0.9 as well, which shares
   every text by its whole key (`"chat.title"`) instead of in groups. Both forms work.
+
+### Removed
+
+- `MESSAGES`, the names to translate the messages under, and `ChatHolder::translate_tool`.
 
 ## 0.6.0 – 2026-12-23
 

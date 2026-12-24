@@ -16,6 +16,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use laravel::db::{self, col};
+use laravel::lang;
 use laravel::prelude::*;
 use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments};
 use serde::{Deserialize, Serialize};
@@ -72,13 +73,6 @@ pub trait ChatHolder: McpHolder {
     /// The account behind the token, a person or an agent, which the chat asks what it may do; none for a holder the
     /// chat doesn't know, whom the tools answer "you may not do that".
     fn chat_account(&self) -> Option<impl ChatAccount + '_>;
-
-    /// A tool's description in the holder's language: translate it by its `name`, one of
-    /// [`MESSAGES`](crate::MESSAGES), or keep it in `english`.
-    fn translate_tool(&self, name: &str, english: &'static str) -> String {
-        let _ = name;
-        english.to_owned()
-    }
 }
 
 /// The chat's tools in `area` of the application, one for each route:
@@ -120,7 +114,7 @@ pub trait ChatHolder: McpHolder {
 /// | `chat_conversation_delete` | `Moderate` | deletes a group or a channel for everyone |
 /// | `chat_export` | `Export` | exports the holder's own data, with a five-minute address of the ZIP archive |
 ///
-/// Their descriptions come in the holder's language through [`ChatHolder::translate_tool`].
+/// Their descriptions come in the holder's language, the one [`McpHolder::speaking`] sets.
 ///
 /// ```ignore
 /// let tools = laravel_rust_chat::mcp::tools::<User>(Area::Chat);
@@ -744,9 +738,8 @@ impl<H: ChatHolder> Tool<H> for ChatTool<H> {
         self.action.effect()
     }
 
-    fn description(&self, user: &H) -> String {
-        let name = format!("chat_tool_{}", self.action.name().trim_start_matches("chat_"));
-        user.translate_tool(&name, self.action.description())
+    fn description(&self, _: &H) -> String {
+        lang::get!(self.action.description())
     }
 
     fn input_schema(&self) -> Map<String, Value> {

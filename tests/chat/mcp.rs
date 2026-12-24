@@ -7,8 +7,8 @@ use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
     CHANNEL_STAYS_ARCHIVED, ChatAbility, ChatAccount, Context, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED,
-    MESSAGES, MessageAppended, MessageDeleted, MessageId, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS,
-    ONLY_THE_AUTHOR, VOICE_NOT_ALLOWED, archive_context, open_channel, send,
+    MessageAppended, MessageDeleted, MessageId, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS, ONLY_THE_AUTHOR,
+    VOICE_NOT_ALLOWED, archive_context, open_channel, send,
 };
 use serde_json::{Value, json};
 
@@ -242,6 +242,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
     let reading = reading_token(&ada).await?;
 
     let all = rpc(&app, &writing, "tools/list", json!({})).await.json();
+    let german: serde_json::Map<String, Value> = serde_json::from_str(include_str!("../../lang/de.json"))?;
     let read = rpc(&app, &reading, "tools/list", json!({})).await.json();
 
     let names = |listed: &Value| -> Vec<String> {
@@ -271,12 +272,8 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
     );
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
-        let name = tool["name"].as_str().unwrap();
-        let text = format!("chat_tool_{}", name.trim_start_matches("chat_"));
-        assert!(
-            MESSAGES.contains(&(text.as_str(), tool["description"].as_str().unwrap())),
-            "{name}"
-        );
+        let description = tool["description"].as_str().unwrap();
+        assert!(german.contains_key(description), "{}", tool["name"]);
     }
     Ok(())
 }
@@ -562,7 +559,7 @@ async fn an_agent_answers_as_itself_and_streams_its_answer(app: Application) -> 
 // removal of its files wait for the commit, and a rollback leaves nothing sent and nothing removed. A deletion queues
 // no job, so there is none to hold back.
 #[laravel::test(app = refusing_once_deleted)]
-async fn a_deletion_rolled_back_after_its_event_sends_nothing_and_keeps_its_file(
+async fn a_deletion_rolled_back_after_its_event_tells_why_sends_nothing_and_keeps_its_file(
     app: Application,
 ) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
@@ -581,6 +578,12 @@ async fn a_deletion_rolled_back_after_its_event_sends_nothing_and_keeps_its_file
     .await;
 
     assert_eq!(said["isError"], json!(true), "{said}");
+    assert_eq!(said["content"][0]["text"], json!("The message is kept."));
+    let outcome: Option<String> = db::table("mcp_actions")
+        .filter(col("tool").eq("chat_message_delete"))
+        .value("outcome")
+        .await?;
+    assert_eq!(outcome.as_deref(), Some("denied"));
     broadcasts.assert_not_broadcasted::<MessageDeleted>();
     assert!(disk.exists("chat/plan.pdf").await?);
     assert_eq!(count("chat_attachments").await?, 1);

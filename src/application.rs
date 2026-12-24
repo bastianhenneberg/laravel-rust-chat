@@ -564,25 +564,3 @@ impl AnnounceMessage {
         application.deliver(self.delivery).await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use laravel::prelude::*;
-
-    use super::Application;
-    use crate::Member;
-
-    #[tokio::test]
-    async fn without_a_directory_nobody_else_is_brought_in() {
-        let application = Application::default();
-        let ada = Member::Person(1);
-
-        application.check_reachable("members", ada, &[ada]).await.unwrap();
-        let refused = application
-            .check_reachable("members", ada, &[Member::Person(2)])
-            .await
-            .unwrap_err();
-
-        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-}

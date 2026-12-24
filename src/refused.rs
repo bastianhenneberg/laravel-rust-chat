@@ -3,34 +3,40 @@
 use std::fmt;
 
 use laravel::errors::Status;
+use laravel::lang;
 use laravel::validation::InvalidInput;
 
 /// A change that someone may not make, such as editing another member's message: it answers `403 Forbidden` with
-/// its message, one of [`MESSAGES`](crate::MESSAGES).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Status)]
+/// its message in the current language.
+#[derive(Clone, Debug, PartialEq, Eq, Status)]
 #[status(403)]
 #[non_exhaustive]
 pub struct Refused {
-    /// Why, as one of [`MESSAGES`](crate::MESSAGES).
+    /// Why, as the English text of one of the package's messages, the key of its translation.
     pub message: &'static str,
+    translated: String,
 }
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message)
+        f.write_str(&self.translated)
     }
 }
 
 impl std::error::Error for Refused {}
 
-/// The refusal with `message`.
+/// The refusal with `message`, in the current language.
 pub(crate) fn refused(message: &'static str) -> laravel::Error {
-    Refused { message }.into()
+    Refused {
+        message,
+        translated: lang::get!(message),
+    }
+    .into()
 }
 
-/// The validation error (`422`) with `message` under `field`.
+/// The validation error (`422`) with `message` under `field`, in the current language.
 pub(crate) fn invalid(field: &str, message: &str) -> laravel::Error {
     let mut errors = InvalidInput::new();
-    errors.add(field, message);
+    errors.add(field, lang::get!(message));
     errors.into()
 }

@@ -6,7 +6,7 @@ use crate::messages::{
     TEXT_TURNED_AROUND, TITLE_INVALID, TOO_MANY_MENTIONS,
 };
 
-/// Why a text isn't one of the package's values. It displays as its message, one of [`MESSAGES`](crate::MESSAGES).
+/// Why a text isn't one of the package's values. It displays as its message in English, the key of its translation.
 ///
 /// ```
 /// use laravel_rust_chat::{Body, ParseError};
@@ -53,8 +53,8 @@ pub enum ParseError {
 }
 
 impl ParseError {
-    /// The error's message: an English sentence, one of [`MESSAGES`](crate::MESSAGES), under which an application
-    /// translates it.
+    /// The error's message: an English sentence, the key of its translation, which the package's answers give in the
+    /// current language.
     #[must_use]
     pub const fn message(self) -> &'static str {
         match self {

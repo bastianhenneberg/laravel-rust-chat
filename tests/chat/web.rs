@@ -436,6 +436,16 @@ pub mod mcp {
         with_mcp(configure())
     }
 
+    /// The application with its tools, in German. It starts in `tests`, without a `lang` of its own: the German is the
+    /// package's.
+    pub fn german() -> Application {
+        with_mcp(
+            configure()
+                .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
+                .with_envs([("APP_LOCALE", "de")]),
+        )
+    }
+
     /// The application with its tools and a listener in the transaction that refuses every deletion of a message once
     /// the chat told of it.
     pub fn refusing_once_deleted() -> Application {

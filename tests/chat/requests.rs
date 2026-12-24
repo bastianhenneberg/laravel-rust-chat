@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::common::{count, queries, recording, said, searches_uncommitted, unread};
 use crate::routes::group_with;
 use crate::web::{self, ASSISTANT, OPEN_PROJECT, User, send};
+use laravel_rust_chat::ChatServiceProvider;
 
 /// How many active members the conversation has.
 async fn members_of(conversation: i64) -> laravel::Result<u64> {
@@ -770,6 +771,40 @@ async fn who_may_not_add_members_hears_so_before_their_list_is_read(app: Applica
         .assert_forbidden();
     }
     assert_eq!(members_of(c.get()).await?, 2);
+    assert_eq!(count("chat_conversations").await?, 1);
+    Ok(())
+}
+
+fn without_a_directory() -> Application {
+    web::configure_chat(ChatServiceProvider::new())
+        .refresh_database()
+        .create()
+}
+
+#[laravel::test(app = without_a_directory)]
+async fn without_a_directory_nobody_else_is_brought_in(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+
+    send(
+        &app,
+        "POST",
+        "/chat/groups",
+        Some(&ada),
+        Some(json!({ "members": [ada.member().to_string()] })),
+    )
+    .await
+    .assert_created();
+    send(
+        &app,
+        "POST",
+        "/chat/groups",
+        Some(&ada),
+        Some(json!({ "members": [grace.member().to_string()] })),
+    )
+    .await
+    .assert_invalid_messages(&[("members", MEMBER_UNREACHABLE)]);
     assert_eq!(count("chat_conversations").await?, 1);
     Ok(())
 }

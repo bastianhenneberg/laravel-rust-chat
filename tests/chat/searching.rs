@@ -133,8 +133,8 @@ async fn filters_narrow_a_search_and_pages_go_back_by_key(_app: Application) -> 
     Ok(())
 }
 
-#[test]
-fn a_search_has_words_and_no_control_characters() {
+#[laravel::test(app = common::create_app)]
+fn a_search_has_words_and_no_control_characters(_app: Application) {
     for refused in ["", "   ", "\u{200b}", "a\u{7}b", "a\u{202E}b", &"x".repeat(201)] {
         assert!(Search::words(refused).is_err(), "{refused:?}");
     }

@@ -221,8 +221,8 @@ jedes Öffnen, bis er an der Reihe ist, siehe [Regeln, die jede Änderung einhä
 Eine Datei geht nie selbst durch MCP: Ihre Adressen sind für ein Mitglied signiert, etwa `p:12` oder `a:3`, und brauchen
 keine Sitzung; `ChatUser::account` findet das Konto, das sie nennen, und wer inzwischen gegangen ist, wird abgewiesen.
 Eine Anwendung, deren KI-Agenten eigene Konten haben, etwa Dienstkonten, macht `ChatUser::Account` zu einem Typ, der
-beides sein kann, damit die Adresse eines Agenten als der Agent sendet und lädt. Die Beschreibung eines Werkzeugs ist
-eine der `MESSAGES` (`chat_tool_…`), die `ChatHolder::translate_tool` übersetzt.
+beides sein kann, damit die Adresse eines Agenten als der Agent sendet und lädt. Die Beschreibung eines Werkzeugs kommt
+in der Sprache, die `McpHolder::speaking` setzt.
 
 ## Webhooks
 
@@ -431,9 +431,8 @@ Jede Änderung antwortet mit einem Toast, ein Fehler immer, bis auf vier, deren 
 Senden, eine Reaktion, Lesen und das Speichern eines Entwurfs. `vendor/chat/toasts.ts` enthält die Texte der Toasts,
 für die Stelle, an der die Anwendung ihre Toasts zeigt. Der Wortlaut der Seiten kommt auf Deutsch und Englisch
 (`vendor/chat/i18n`); jeder Text lässt sich unter demselben Schlüssel in den gemeinsamen Übersetzungen der Seiten
-überschreiben. Eine Ablehnung des Servers erscheint in der Sprache des Lesers, über den Namen ihrer Meldung in
-`MESSAGES`. Ohne das Feature bringt das Crate kein Inertia und kein TypeScript mit; das Feature `typescript` allein
-gibt den Typen `ts_rs::TS`.
+überschreiben. Eine Ablehnung des Servers kommt in der Sprache der Anfrage. Ohne das Feature bringt das Crate kein
+Inertia und kein TypeScript mit; das Feature `typescript` allein gibt den Typen `ts_rs::TS`.
 
 ### Eigene Aktionen und der Chat auf eigenen Seiten
 
@@ -570,8 +569,10 @@ die gesendet werden.
   auf MySQL und MariaDB eine Lücke des Index, und zwei Öffnungen benachbarter Schlüssel warteten dann aufeinander.
 - Wer kein Mitglied ist, bekommt `404`; so bleibt verborgen, dass es die Unterhaltung gibt. Ein Mitglied, das etwas
   nicht darf, bekommt `Refused` (`403`): nur ein Besitzer ändert die Mitglieder, nur der Verfasser ändert oder löscht
-  eine Nachricht. Eingaben, die nicht passen, ergeben einen Validierungsfehler (`422`) unter ihrem Feld, dessen
-  Meldung in `MESSAGES` steht, unter dem Namen, unter dem eine Anwendung sie übersetzt.
+  eine Nachricht. Eingaben, die nicht passen, ergeben einen Validierungsfehler (`422`) unter ihrem Feld. Beide
+  Meldungen kommen in der aktuellen Sprache: Deutsch bringt das Paket in `lang/de.json` mit, und die eigene
+  `lang/<locale>.json` einer Anwendung gewinnt, mit dem englischen Text als Schlüssel, für eine weitere Sprache oder
+  eigenen Wortlaut.
 - Jede Änderung meldet sich mit einem Ereignis, sobald die Transaktion bestätigt ist: `MessageSent`, `MessageEdited`,
   `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` und `MembersChanged`. Sie werden
   auf dem eigenen Kanal `chat.members.person.{id}` jedes Mitglieds gesendet, das die Änderung nach ihrer Sperre liest;

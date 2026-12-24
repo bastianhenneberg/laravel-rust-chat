@@ -12,6 +12,8 @@ mod files;
 mod forgetting;
 mod history;
 #[cfg(feature = "mcp")]
+#[cfg(feature = "mcp")]
+mod languages;
 mod mcp;
 mod measuring;
 mod members;

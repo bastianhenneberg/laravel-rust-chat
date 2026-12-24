@@ -86,6 +86,7 @@ impl ServiceProvider for ChatServiceProvider {
         app.instance(self.uploads);
         app.instance(self.retention);
         app.migrations().add(migrations());
+        app.translations(laravel::embed!("lang"));
         app.discover(env!("CARGO_CRATE_NAME"));
         app.schedule().command("chat:prune").daily_at("03:00");
     }

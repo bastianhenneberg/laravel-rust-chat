@@ -215,8 +215,8 @@ or a context's channel first takes its turn as every opening does, see
 A file never passes through MCP itself: its addresses are signed for one member, such as `p:12` or `a:3`, and need no
 session; `ChatUser::account` finds the account they name, and a member who left since is refused. An application whose
 AI agents have accounts of their own, such as service accounts, makes `ChatUser::Account` a type that is either, so that
-an agent's address sends and downloads as the agent. A tool's description is one of `MESSAGES` (`chat_tool_…`), which
-`ChatHolder::translate_tool` translates.
+an agent's address sends and downloads as the agent. A tool's description comes in the language `McpHolder::speaking`
+sets.
 
 ## Webhooks
 
@@ -408,9 +408,8 @@ refuse both, and the page then hears nothing, or offers no recording.
 Every change answers with a toast, an error always, except for four whose result shows at once in the history: sending,
 a reaction, reading and saving a draft. `vendor/chat/toasts.ts` holds the toasts' texts, for the place your application
 shows its toasts. The pages' wording comes in German and English (`vendor/chat/i18n`); any text can be overridden under
-the same key in the translations your pages share. A refusal from the server is shown in the reader's language by the
-name of its message in `MESSAGES`. Without the feature the crate brings no Inertia and no TypeScript; the
-`typescript` feature alone gives the types `ts_rs::TS`.
+the same key in the translations your pages share. A refusal from the server comes in the request's language. Without
+the feature the crate brings no Inertia and no TypeScript; the `typescript` feature alone gives the types `ts_rs::TS`.
 
 ### Your own actions, and the chat in your own pages
 
@@ -535,8 +534,9 @@ are.
   neighboring keys would then wait for each other.
 - Who isn't a member gets `404`, so a conversation's existence stays hidden. A member who may not do something gets
   `Refused` (`403`): only an owner changes the members, only its author changes or deletes a message. Input that
-  doesn't pass answers with a validation error (`422`) under its field, its message one of `MESSAGES`, under the name
-  an application translates it by.
+  doesn't pass answers with a validation error (`422`) under its field. Both messages come in the current language:
+  the package brings German in `lang/de.json`, and an application's own `lang/<locale>.json` wins, with the English
+  text as the key, for another language or its own wording.
 - Each change tells the application by an event once the transaction commits: `MessageSent`, `MessageEdited`,
   `MessageAppended`, `MessageDeleted`, `ReactionChanged`, `PinChanged`, `ReadUpTo` and `MembersChanged`. They are
   broadcast on the own channel `chat.members.person.{id}` of each member the change reads after its lock; `ReadUpTo`
