@@ -1,10 +1,11 @@
 import { router } from '@inertiajs/react';
-import { useConnectionStatus, useEcho } from '@laravel/echo-react';
-import { within } from '@testing-library/react';
+import { useEcho } from '@laravel/echo-react';
+import { waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
 import { channel, direct, grace, message, opened, server, show, words } from './chat';
+import { subscription } from './subscription';
 
 /** The events the server broadcasts on a member's own channel, as `src/events.rs` lists them, and how far they read. */
 function broadcast(): string[] {
@@ -21,6 +22,87 @@ describe('the page’s channel', () => {
         const heard = vi.mocked(useEcho).mock.calls.map(([name, event]) => [name, event]);
         expect([...new Set(heard.map(([, event]) => String(event).slice(1)))].sort()).toEqual(broadcast());
         expect(new Set(heard.map(([name]) => name))).toEqual(new Set(['chat.members.person.1']));
+    });
+
+    it('catches up what was sent between the server rendering the page and the channel’s subscription', async () => {
+        const reload = vi.spyOn(router, 'reload');
+        const shown = message(10, grace, 'Hallo');
+        const meanwhile = message(11, grace, 'Inzwischen gesendet');
+        const requests = server(({ url }) =>
+            url === '/chat/conversations/10/messages?after=10'
+                ? { body: { messages: [meanwhile], has_more: false } }
+                : undefined,
+        );
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+        const asked = () => requests.mock.calls.map(([config]) => config.url);
+        expect(asked()).not.toContain('/chat/conversations/10/messages?after=10');
+
+        subscription.succeed();
+
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        expect(await within(history).findByText('Inzwischen gesendet')).toBeTruthy();
+        expect(reload).toHaveBeenCalledWith({ only: ['conversations', 'people', 'statuses', 'online'] });
+    });
+
+    it('catches up at once when the channel was subscribed already, as another page left it', async () => {
+        const shown = message(10, grace, 'Hallo');
+        server(({ url }) =>
+            url === '/chat/conversations/10/messages?after=10'
+                ? { body: { messages: [message(11, grace, 'Inzwischen gesendet')], has_more: false } }
+                : undefined,
+        );
+        subscription.succeed();
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        expect(await within(history).findByText('Inzwischen gesendet')).toBeTruthy();
+    });
+
+    it('shows a message the channel and the catching up both bring once, in the order it was sent', async () => {
+        const shown = message(10, grace, 'Hallo');
+        const meanwhile = message(11, grace, 'Inzwischen gesendet');
+        const live = message(12, grace, 'Gerade eben');
+        server(({ url }) =>
+            url === '/chat/conversations/10/messages?after=10'
+                ? { body: { messages: [meanwhile, live], has_more: false } }
+                : undefined,
+        );
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+
+        subscription.succeed();
+        channel().emit('MessageSent', { conversation_id: 10, message: live, document: live.document });
+
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        await within(history).findByText('Inzwischen gesendet');
+        expect(within(history).getAllByText('Gerade eben')).toHaveLength(1);
+        expect(history.textContent?.indexOf('Inzwischen gesendet')).toBeLessThan(
+            history.textContent?.indexOf('Gerade eben') ?? -1,
+        );
+        const link = page.getByRole('link', { name: /Grace Hopper/ });
+        expect(within(link).getByText('Gerade eben')).toBeTruthy();
+    });
+
+    it('catches up a conversation it opens when the list heard of a newer message than the visit brought', async () => {
+        const first = message(10, grace, 'Hallo', 10);
+        const other = message(20, grace, 'Anderswo', 20);
+        const meanwhile = message(21, grace, 'Inzwischen gesendet', 20);
+        const requests = server(({ url }) =>
+            url === '/chat/conversations/20/messages?after=20'
+                ? { body: { messages: [meanwhile], has_more: false } }
+                : undefined,
+        );
+        const rows = [direct(10, grace, first), direct(20, grace, other)];
+        const page = show('de', { conversations: rows, opened: opened(rows[0], [first]) });
+
+        channel().emit('MessageSent', { conversation_id: 20, message: meanwhile, document: meanwhile.document });
+        page.visit({ opened: opened(rows[1], [other]) });
+
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        expect(await within(history).findByText('Inzwischen gesendet')).toBeTruthy();
+        expect(requests.mock.calls.map(([config]) => config.url)).toContain('/chat/conversations/20/messages?after=20');
     });
 
     it('catches up once the connection is back after it was lost, and keeps the thread open', async () => {
@@ -50,12 +132,12 @@ describe('the page’s channel', () => {
             '/chat/conversations/10?thread=10',
         );
         const thread = await page.findByRole('dialog', { name: words('de')('chat.thread.title') });
-        expect(reload).not.toHaveBeenCalled();
+        subscription.succeed();
+        await waitFor(() => expect(threadReads).toBe(1));
+        reload.mockClear();
 
-        vi.mocked(useConnectionStatus).mockReturnValue('reconnecting');
-        page.visit({});
-        vi.mocked(useConnectionStatus).mockReturnValue('connected');
-        page.visit({});
+        subscription.lose();
+        subscription.succeed();
 
         expect(await within(thread).findByText('Im Faden verpasst')).toBeTruthy();
         const history = page.getByRole('list', { name: words('de')('chat.history.label') });

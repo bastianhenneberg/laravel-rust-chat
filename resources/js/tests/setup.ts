@@ -6,6 +6,7 @@ import { afterEach, vi } from 'vite-plus/test';
 
 import { answered } from '../vendor/chat/connection';
 import { forgetChatInThisBrowser } from '../vendor/chat/offline';
+import { subscription } from './subscription';
 
 // The page reads its props through usePage, which a test hands in; the document head belongs to the app around it.
 // Visits and toasts go through the one router and the chat's requests through Inertia's HTTP client, which a test
@@ -17,10 +18,13 @@ vi.mock('@inertiajs/react', async (importOriginal) => ({
     setLayoutProps: vi.fn(),
 }));
 
-vi.mock('@laravel/echo-react', () => ({
-    useEcho: vi.fn(),
-    useConnectionStatus: vi.fn(() => 'connected'),
-}));
+vi.mock('@laravel/echo-react', async () => {
+    const { subscription } = await import('./subscription');
+    return {
+        useEcho: vi.fn(),
+        useChannel: vi.fn(() => ({ channel: () => ({ subscription }) })),
+    };
+});
 
 for (const method of [
     'visit',
@@ -46,6 +50,7 @@ afterEach(async () => {
     await forgetChatInThisBrowser();
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
     answered(200);
+    subscription.forget();
     vi.clearAllMocks();
     vi.useRealTimers();
 });

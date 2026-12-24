@@ -316,7 +316,8 @@ function arrived(state: ChatState, message: ChatShownMessage): ChatState {
         next = { ...next, open: { ...next.open, messages: upsert(next.open.messages, message), typing } };
     }
     const row = next.rows.find((known) => known.conversation.id === message.conversation_id);
-    if (row) {
+    // A message caught up after a newer one the channel brought is not the conversation's newest.
+    if (row && message.id >= (row.last_message?.id ?? 0)) {
         const counted = isNew && fromOthers && !isOpen;
         const updated: ChatRow = {
             ...row,

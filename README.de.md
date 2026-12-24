@@ -287,10 +287,13 @@ Der Chat schickt nichts von Browser zu Browser: Reverb läuft mit `REVERB_APP_AC
 aus lässt Reverb Abonnenten flüstern, und auf einem privaten Kanal kann es den Absender nicht nennen, an der Drossel
 vorbei.
 
-Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite, die sich neu verbindet, nach einem Neustart von Reverb
-oder einem abgerissenen Netz, holt mit `GET /conversations/{c}/messages?after={last}` auf. Die Seiten von `chat:ui`
-tun das für die offene Unterhaltung, lesen die neuesten Antworten des offenen Fadens und die Liste neu und behalten
-den Faden und die älteren Nachrichten, die sie zeigten.
+Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite holt mit
+`GET /conversations/{c}/messages?after={last}` auf, sobald Reverb ihr Abonnement bestätigt, beim ersten Mal für das,
+was zwischen dem Aufbau der Seite am Server und dem Abonnement gesendet wurde, und wieder nach einem Neustart von
+Reverb oder einem abgerissenen Netz. Die Seiten von `chat:ui` tun das für die offene Unterhaltung, lesen die neuesten
+Antworten des offenen Fadens und die Liste neu und behalten den Faden und die älteren Nachrichten, die sie zeigten.
+Eine Unterhaltung, die sie beim Zuhören öffnen, holen sie ebenso nach, wenn die Liste von einer neueren Nachricht
+weiß, als der Server für sie las.
 
 Eine Übertragung, die mehr als `BROADCAST_TEXT_BYTES` (4 000 Bytes) einer Nachricht oder Abschrift trüge, lässt Text,
 Dokument, Abschrift und den `body` der Nachricht weg und sagt `"abridged": true`: Reverb nimmt in einem Aufruf von Haus

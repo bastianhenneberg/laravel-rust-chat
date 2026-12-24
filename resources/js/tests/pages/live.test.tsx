@@ -1,10 +1,10 @@
 import { router } from '@inertiajs/react';
-import { useConnectionStatus } from '@laravel/echo-react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { ada, alan, channel, direct, grace, message, opened, server, show, words } from '../chat';
+import { subscription } from '../subscription';
 
 const flash = vi.spyOn(router, 'flash');
 const visit = vi.spyOn(router, 'visit');
@@ -289,7 +289,7 @@ describe.each(['de', 'en'])('what the page hears (%s)', (locale) => {
             return it;
         };
         const requests = server(({ url }) => (url === '/chat/conversations/12' ? { body: shown() } : undefined));
-        const page = show(locale, { conversations: [direct(10, grace, null)] });
+        show(locale, { conversations: [direct(10, grace, null)] });
         const asked = () => requests.mock.calls.filter(([config]) => config.url === '/chat/conversations/12').length;
         const said = (id: number, text: string) =>
             channel().emit('MessageSent', {
@@ -304,10 +304,8 @@ describe.each(['de', 'en'])('what the page hears (%s)', (locale) => {
         said(21, 'Still archived');
         expect(asked()).toBe(1);
 
-        vi.mocked(useConnectionStatus).mockReturnValue('reconnecting');
-        page.visit({});
-        vi.mocked(useConnectionStatus).mockReturnValue('connected');
-        page.visit({});
+        subscription.lose();
+        subscription.succeed();
         said(22, 'Asked after the reconnect');
         await waitFor(() => expect(asked()).toBe(2));
 

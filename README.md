@@ -275,10 +275,12 @@ sending; for anyone else the key is of no use, as it finds only the author's own
 The chat sends nothing from browser to browser: run Reverb with `REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM=none`. Reverb
 lets subscribers whisper by default, and on a private channel it can't name the sender, past the throttle.
 
-A channel keeps nothing for who isn't listening: a page that reconnects, after a restart of Reverb or a network that
-dropped, catches up with `GET /conversations/{c}/messages?after={last}`. The pages of `chat:ui` do so for the open
-conversation, read the open thread's newest replies and the list again, and keep the thread and the older messages
-they showed.
+A channel keeps nothing for who isn't listening: a page catches up with
+`GET /conversations/{c}/messages?after={last}` each time Reverb confirms its subscription, once it listens, for what was
+sent between the server rendering it and the subscription, and again after a restart of Reverb or a network that
+dropped. The pages of `chat:ui` do so for the open conversation, read the open thread's newest replies and the list
+again, and keep the thread and the older messages they showed. A conversation they open while listening is caught up
+as well when the list heard of a newer message than the server read for it.
 
 A broadcast that would carry more than `BROADCAST_TEXT_BYTES` (4 000 bytes) of a message or a transcript leaves out
 the text, the document, the transcript and the message's `body` and says `"abridged": true`: Reverb takes 10 000 bytes

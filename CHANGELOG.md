@@ -4,6 +4,20 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Upgrading
+
+1. Run `laravel chat:ui` again: the pages catch up once their channel is subscribed, not only after a lost connection.
+
+### Fixed
+
+- A message sent between the server rendering the chat's page and the subscription of its channel shows at once, not
+  only after a reload. The pages catch up each time Reverb confirms the subscription: the first time, and after a lost
+  connection, where they caught up as soon as the connection was back, a moment before the channel listened again. A
+  conversation opened while the page listens is caught up when the list heard of a newer message than the server read
+  for it, and a message caught up after a newer one leaves the newer in the list.
+
 ## 0.7.0 – 2026-12-24
 
 The chat's messages come with their German translation, in the language of the request.

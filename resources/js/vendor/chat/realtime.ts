@@ -1,4 +1,4 @@
-import { useConnectionStatus, useEcho } from '@laravel/echo-react';
+import { useChannel, useEcho } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { type ChatMember } from '@/wayfinder/pages';
@@ -13,6 +13,20 @@ import { type ChatEvent, type ChatEvents } from './state';
 
 /** How often a page that is seen says so; the server writes it at most once a minute. */
 export const BEAT_MS = 30_000;
+
+/** Reverb speaks Pusher's protocol: it confirms each subscription of a channel with this event. */
+const SUBSCRIBED = 'pusher:subscription_succeeded';
+
+/** The part of a Pusher channel the page waits on. */
+type Subscription = {
+    subscribed: boolean;
+    bind(event: string, callback: () => void): unknown;
+    unbind(event: string, callback: () => void): unknown;
+};
+
+function channelOf(me: ChatMember): string {
+    return `chat.members.person.${me.id}`;
+}
 
 function useEvent<Name extends keyof ChatEvents>(
     channel: string,
@@ -30,7 +44,7 @@ export function useChatEvents(me: ChatMember, on: (event: ChatEvent) => void) {
     useEffect(() => {
         heard.current = on;
     });
-    const channel = `chat.members.person.${me.id}`;
+    const channel = channelOf(me);
 
     useEvent(channel, 'MessageSent', heard);
     useEvent(channel, 'MessageEdited', heard);
@@ -51,18 +65,31 @@ export function useChatEvents(me: ChatMember, on: (event: ChatEvent) => void) {
 }
 
 /**
- * Calls `on` each time the connection to Reverb is back after it was lost: a channel keeps nothing for who wasn't
- * listening, so the page reads again what it shows.
+ * Calls `on` each time `me`'s channel is subscribed: once the page listens, and again after a lost connection. A
+ * channel keeps nothing for who wasn't listening, so the page reads again what it shows: what was sent between the
+ * server rendering the page and the subscription, or while the connection was lost.
  */
-export function useReconnected(on: () => void) {
-    const status = useConnectionStatus();
-    const lost = useRef(false);
+export function useSubscribed(me: ChatMember, on: () => void) {
+    const latest = useRef(on);
     useEffect(() => {
-        if (status === 'connected' && lost.current) {
-            on();
+        latest.current = on;
+    });
+    const { channel } = useChannel<'reverb'>(channelOf(me));
+    useEffect(() => {
+        const subscription: Subscription | undefined = channel()?.subscription;
+        if (!subscription) {
+            return;
         }
-        lost.current = status !== 'connected' && (lost.current || status !== 'connecting');
-    }, [status]);
+        const subscribed = () => latest.current();
+        // Subscribed already, as another page left it: what came before this page listened went past it.
+        if (subscription.subscribed) {
+            subscribed();
+        }
+        subscription.bind(SUBSCRIBED, subscribed);
+        return () => {
+            subscription.unbind(SUBSCRIBED, subscribed);
+        };
+    }, [channel]);
 }
 
 /**

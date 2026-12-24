@@ -14,7 +14,7 @@ import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
 import { useKeeping, useOutbox } from '../../../vendor/chat/keeping';
 import { ConversationList } from '../../../vendor/chat/list';
 import { type Panel, panelOf, panelUrl, SidePanel } from '../../../vendor/chat/panels';
-import { useChatEvents, usePresence, useReconnected } from '../../../vendor/chat/realtime';
+import { useChatEvents, usePresence, useSubscribed } from '../../../vendor/chat/realtime';
 import { StartConversation } from '../../../vendor/chat/start';
 import {
     type ChatEvent,
@@ -147,6 +147,12 @@ export default function Index({
         dispatch({ type: 'opened', opened });
         if (opened) {
             dispatch({ type: 'profiles', profiles: opened.profiles });
+            // The channel may have brought a message after the server read the conversation for this visit.
+            const newest = opened.messages.messages.at(-1)?.id ?? 0;
+            const heard = state.rows.find((row) => row.conversation.id === opened.conversation.id)?.last_message;
+            if (heard && heard.id > newest) {
+                missed(opened.conversation.id, newest).catch(refused);
+            }
         }
     }, [opened]);
 
@@ -245,29 +251,35 @@ export default function Index({
     }
 
     useChatEvents(me.member, heard);
-    useReconnected(() => {
+    useSubscribed(me.member, () => {
         archived.current.clear();
         router.reload({ only: ['conversations', 'people', 'statuses', 'online'] });
         caughtUp().catch(refused);
     });
 
     /**
-     * What the open conversation and thread missed while the connection was lost, read after the newest message they
+     * What the open conversation and thread missed while the page didn't listen, read after the newest message they
      * show, so the thread and the older messages read stay open.
      */
     async function caughtUp() {
         const { open, thread } = state;
-        let after = open?.messages.at(-1)?.id ?? 0;
-        let more = open !== null;
-        while (open && more) {
-            const page = await api.after(open.id, after);
-            page.messages.forEach((message) => dispatch({ type: 'sent', message }));
-            after = page.messages.at(-1)?.id ?? after;
-            more = page.has_more && page.messages.length > 0;
+        if (open) {
+            await missed(open.id, open.messages.at(-1)?.id ?? 0);
         }
         if (thread) {
             const missed = await api.thread(thread.root.id);
             missed.replies.messages.forEach((message) => dispatch({ type: 'sent', message }));
+        }
+    }
+
+    /** The messages of `conversation` after the message `after`, page by page. */
+    async function missed(conversation: number, after: number) {
+        let more = true;
+        while (more) {
+            const page = await api.after(conversation, after);
+            page.messages.forEach((message) => dispatch({ type: 'sent', message }));
+            after = page.messages.at(-1)?.id ?? after;
+            more = page.has_more && page.messages.length > 0;
         }
     }
 
