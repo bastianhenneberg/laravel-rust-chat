@@ -58,6 +58,10 @@ impl Search {
     ///
     /// A validation error (`422`) under `q` for text without a word, longer than [`MAX_SEARCH_CHARS`], with a
     /// control character, or with text that turns around.
+    ///
+    /// # Panics
+    ///
+    /// Outside a running application, which looks up the validation error's text in the current language.
     pub fn words(words: &str) -> laravel::Result<Self> {
         Ok(Self {
             words: searched(words)?.to_lowercase(),

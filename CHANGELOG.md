@@ -12,6 +12,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- The crate documentation and `Search::words` say what 0.7.0 left out: a function that may answer with a refusal or
+  a validation error takes its text from `lang::get!`, and like it, panics outside a running application.
 - A message sent between the server rendering the chat's page and the subscription of its channel shows at once, not
   only after a reload. The pages catch up each time Reverb confirms the subscription: the first time, and after a lost
   connection, where they caught up as soon as the connection was back, a moment before the channel listened again. A

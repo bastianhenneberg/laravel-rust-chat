@@ -29,6 +29,11 @@
 //!
 //! A member is a person or an AI agent of the application, by its key ([`Member`]); the package knows nothing else of
 //! them. A message's text is a [`Body`]: `CommonMark` without HTML, read as a tree a page renders as elements.
+//!
+//! A refusal and a validation error answer in the current language, German from the package's `lang/de.json`, and an
+//! application's own `lang/<locale>.json` wins. Their text comes through `lang::get!`, and like it, a function that may
+//! answer with one panics outside a running application: call it in a request, a console command, a job or a test of
+//! the application.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(
     missing_docs,
