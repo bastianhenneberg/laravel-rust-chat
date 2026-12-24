@@ -12,9 +12,15 @@ function translate(locale: string | undefined, translations?: object) {
 
 /** The server's messages, by name, as `src/messages.rs` lists them; the tools' descriptions aren't shown here. */
 function serverMessages(): [string, string][] {
-    return [...source.matchAll(/^\s+([A-Z_]+) = "((?:[^"\\]|\\.)*)";/gm)]
+    return [...source.matchAll(/^pub const ([A-Z_]+): &str =\s*"((?:[^"\\]|\\.)*)";/gm)]
         .filter(([, name]) => !name.startsWith('TOOL_'))
-        .map(([, name, text]) => [name.toLowerCase(), text.replaceAll('\\\\', '\\')]);
+        .map(([, name, text]) => [
+            name.toLowerCase(),
+            text
+                .replace(/\\\n\s*/g, '')
+                .replaceAll('\\"', '"')
+                .replaceAll('\\\\', '\\'),
+        ]);
 }
 
 describe('the wording', () => {
@@ -30,6 +36,7 @@ describe('the wording', () => {
     it('shows each error the server answers with in the reader’s language', () => {
         const de = translate('de');
 
+        expect(serverMessages().length).toBeGreaterThan(15);
         for (const [name, text] of serverMessages()) {
             const key = `chat.errors.${name}` as MessageKey;
             expect(messages.en[key]?.replaceAll('’', "'"), name).toBe(text);
