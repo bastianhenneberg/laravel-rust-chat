@@ -36,7 +36,7 @@ typescript = ["dep:ts-rs"]
 [dependencies]
 laravel-rust = { version = "0.5.0", default-features = false, features = ["database"] }
 # What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't
-# bring): the messages the value types answer with, under their names.
+# bring): the check that the pages are current.
 laravel-rust-support = "0.2.0"
 # serde (MIT/Apache-2.0) comes with the framework: the values are read and written as the strings they stand for.
 serde = { version = "1", features = ["derive"] }

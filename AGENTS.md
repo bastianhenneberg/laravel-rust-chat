@@ -51,7 +51,8 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
   names the case the standard decides.
 - A value is a type made only by parsing, never a string checked later: what isn't valid can't be stored, and two ways
   of writing the same value are one.
-- Every error the package reports as text is in `MESSAGES` (`laravel_rust_support::messages!`), under its name.
+- Every text the package answers with goes through `laravel::lang`, its English as the key, and its German is in
+  `lang/de.json`.
 - The package knows nothing of an application's people, agents, roles or records: a member is a key, a context a kind
   and a key, and who may do what the application answers.
 - Every new dependency is justified (license, maintenance, why the framework doesn't cover it) in a comment next to
@@ -67,7 +68,7 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
   `MessageKind`, `Role` or `Notify` comes with a new migration that replaces the check; the old migrations stay as they
   are.
 - No dead code, leftovers or comments that narrate the code; comments only for a non-obvious *why*.
-- Every text exists in English and German: the package's in `MESSAGES`, translated by the application under their
-  names; the README in both.
+- Every text exists in English and German: the package's German is in `lang/de.json`; the README
+  in both.
 - Semver: anything public (types, functions, routes, page props, translation keys, tables) changes only in a new minor
   version while the crate is 0.x, with a `CHANGELOG.md` entry.
