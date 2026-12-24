@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { ChatRefusal } from '../vendor/chat/api';
 import { errorText, type MessageKey, messages, useTranslation } from '../vendor/chat/i18n';
+import { toasts } from '../vendor/chat/toasts';
+import serverGerman from '../../../lang/de.json';
 import source from '../../../src/messages.rs?raw';
 
 function translate(locale: string | undefined, translations?: object) {
@@ -31,6 +33,18 @@ describe('the wording', () => {
                 expect(text.trim(), `${locale}: ${key}`).not.toBe('');
             }
         }
+    });
+
+    it('addresses the reader as “du” in German, never as “Sie”', () => {
+        const german = [...Object.entries(messages.de), ...Object.entries(toasts.de), ...Object.entries(serverGerman)];
+        // “Sie” before a verb of one person is a thing, such as a message, not the reader.
+        const formal = /\bSie\b(?! (?:wird|geht|ist|hat)\b)|\b(?:Ihnen|Ihre?[mnrs]?)\b/;
+        const informal = /\b(?:du|dich|dir|dein\w*)\b/i;
+
+        for (const [key, text] of german) {
+            expect(text, key).not.toMatch(formal);
+        }
+        expect(german.filter(([, text]) => informal.test(text)).length).toBeGreaterThan(20);
     });
 
     it('shows each error the server answers with in the reader’s language', () => {
