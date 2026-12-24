@@ -46,8 +46,29 @@ describe('the wording', () => {
         expect(errorText(de, new ChatRefusal(429, {}, ''))).toBe(messages.de['chat.errors.too_many']);
     });
 
-    it('takes the application’s wording over its own, and falls back to English for a language it lacks', () => {
-        expect(translate('de', { chat: { title: 'Nachrichten' } })('chat.title')).toBe('Nachrichten');
+    it.each([
+        [
+            'by its whole key',
+            {
+                'chat.title': 'Nachrichten',
+                'chat.members_one': ':count Kollege',
+                'chat.errors.network': 'Kein Netz.',
+            },
+        ],
+        [
+            'in groups',
+            { chat: { title: 'Nachrichten', members_one: ':count Kollege', errors: { network: 'Kein Netz.' } } },
+        ],
+    ])('takes the application’s wording, shared %s, over its own', (_, translations) => {
+        const t = translate('de', translations);
+
+        expect(t('chat.title')).toBe('Nachrichten');
+        expect(t('chat.cancel')).toBe(messages.de['chat.cancel']);
+        expect(useTranslation().tc('chat.members', 1)).toBe('1 Kollege');
+        expect(errorText(t, new ChatRefusal(0, {}, ''))).toBe('Kein Netz.');
+    });
+
+    it('falls back to English for a language it lacks', () => {
         for (const locale of [undefined, 'fr', 'constructor', '__proto__']) {
             expect(translate(locale)('chat.cancel')).toBe('Cancel');
         }
