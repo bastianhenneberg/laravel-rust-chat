@@ -296,9 +296,8 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
             null,
         ]);
         await waitFor(async () => expect(await queued()).toEqual([]));
-        expect(
-            within(screen.getByRole('list', { name: t('chat.history.label') })).getByText('In the thread'),
-        ).toBeTruthy();
+        const history = screen.getByRole('list', { name: t('chat.history.label') });
+        expect(await within(history).findByText('In the thread')).toBeTruthy();
     });
 
     it('shows what was kept since, when the page came from an earlier visit', async () => {
