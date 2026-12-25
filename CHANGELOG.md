@@ -19,6 +19,7 @@ All notable changes to this crate are documented here. The format follows
   connection, where they caught up as soon as the connection was back, a moment before the channel listened again. A
   conversation opened while the page listens is caught up when the list heard of a newer message than the server read
   for it, and a message caught up after a newer one leaves the newer in the list.
+- A list the server read before a message arrived no longer takes that message out of the list again.
 
 ## 0.7.0 – 2026-12-24
 

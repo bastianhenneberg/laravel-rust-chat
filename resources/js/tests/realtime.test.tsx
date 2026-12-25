@@ -4,7 +4,7 @@ import { within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
-import { channel, direct, grace, message, opened, server, show, words } from './chat';
+import { alan, channel, direct, grace, message, opened, server, show, words } from './chat';
 import { subscription } from './subscription';
 
 /** The events the server broadcasts on a member's own channel, as `src/events.rs` lists them, and how far they read. */
@@ -83,6 +83,25 @@ describe('the page’s channel', () => {
         );
         const link = page.getByRole('link', { name: /Grace Hopper/ });
         expect(within(link).getByText('Gerade eben')).toBeTruthy();
+    });
+
+    it('keeps a message the channel brought when the list the server read before it arrives after it', () => {
+        server();
+        const read = () => [
+            direct(20, alan, message(20, alan, 'Anderswo', 20)),
+            direct(10, grace, message(10, grace, 'Hallo')),
+        ];
+        const page = show('de', { conversations: read() });
+        const live = message(21, grace, 'Gerade eben');
+
+        channel().emit('MessageSent', { conversation_id: 10, message: live, document: live.document });
+        page.visit({ conversations: read() });
+
+        const conversations = page.getAllByRole('link', { name: /Grace Hopper|Alan Turing/ });
+        expect(conversations.map((link) => link.textContent)).toEqual([
+            expect.stringContaining('Gerade eben'),
+            expect.stringContaining('Anderswo'),
+        ]);
     });
 
     it('catches up a conversation it opens when the list heard of a newer message than the visit brought', async () => {

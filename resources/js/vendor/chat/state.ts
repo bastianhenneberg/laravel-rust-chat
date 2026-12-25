@@ -330,6 +330,21 @@ function arrived(state: ChatState, message: ChatShownMessage): ChatState {
     return next;
 }
 
+/**
+ * The list as the server read it, but for the conversations the channel brought a newer message of since: these stay
+ * as the page knows them, at the top.
+ */
+function reread(known: ChatRow[], read: ChatRow[]): ChatRow[] {
+    const newer = known.filter((row) =>
+        read.some(
+            ({ conversation, last_message }) =>
+                conversation.id === row.conversation.id && (row.last_message?.id ?? 0) > (last_message?.id ?? 0),
+        ),
+    );
+    const kept = new Set(newer.map((row) => row.conversation.id));
+    return [...newer, ...read.filter((row) => !kept.has(row.conversation.id))];
+}
+
 export function reduce(state: ChatState, action: Action): ChatState {
     switch (action.type) {
         case 'sent':
@@ -370,7 +385,7 @@ export function reduce(state: ChatState, action: Action): ChatState {
         case 'profiles':
             return { ...state, people: { ...state.people, ...byKey(action.profiles) } };
         case 'rows':
-            return { ...state, rows: action.rows };
+            return { ...state, rows: reread(state.rows, action.rows) };
         case 'listed': {
             const listed = state.rows.find((row) => row.conversation.id === action.row.conversation.id);
             if (listed && (listed.last_message?.id ?? 0) >= (action.row.last_message?.id ?? 0)) {
