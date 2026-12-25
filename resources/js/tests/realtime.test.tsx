@@ -297,6 +297,35 @@ describe('the page’s channel', () => {
         ]);
     });
 
+    it('reads only what came since the last time it caught up', async () => {
+        const shown = message(10, grace, 'Hallo');
+        const requests = server(({ url }) => {
+            const after = Number(/\/10\/messages\?after=(\d+)$/.exec(url)?.[1]);
+            const missed = [message(11, grace, 'Verpasst')].filter(({ id }) => id > after);
+            return after ? { body: { messages: missed, has_more: false } } : undefined;
+        });
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        subscription.succeed();
+        await within(history).findByText('Verpasst');
+
+        // The page takes in what it caught up after it is painted, before the connection is lost again.
+        await act(async () => {});
+        subscription.lose();
+        subscription.succeed();
+
+        const asked = requests.mock.calls.map(([{ url }]) => url).filter((url) => url.includes('after='));
+        expect(asked).toEqual(['/chat/conversations/10/messages?after=10', '/chat/conversations/10/messages?after=11']);
+    });
+
+    it('stops listening for the subscription when the page is left', () => {
+        server();
+        show('de').unmount();
+
+        expect(subscription.waiting.size).toBe(0);
+    });
+
     it('catches up a conversation it opens when the list heard of a newer message than the visit brought', async () => {
         const first = message(10, grace, 'Hallo', 10);
         const other = message(20, grace, 'Anderswo', 20);
