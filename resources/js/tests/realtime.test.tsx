@@ -1,7 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import { act, fireEvent, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
 import { ada, alan, channel, direct, grace, message, opened, server, show, words } from './chat';
@@ -109,6 +109,38 @@ describe('the page’s channel', () => {
 
         expect(await within(history).findByText('Verpasst')).toBeTruthy();
         expect(within(history).getAllByText('Eigene')).toHaveLength(1);
+    });
+
+    it('stays at the end when what it catches up comes before the reader’s own newest message', async () => {
+        // The browser lays out each message 100 pixels high; happy-dom lays out nothing.
+        function laidOut(this: HTMLElement) {
+            return this.querySelectorAll('li').length * 100;
+        }
+        const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(laidOut);
+        onTestFinished(() => height.mockRestore());
+        const shown = message(10, grace, 'Hallo');
+        const own = message(12, ada, 'Eigene');
+        server(({ method, url }) => {
+            if (method.toLowerCase() === 'post' && url === '/chat/conversations/10/messages') {
+                return { status: 201, body: own };
+            }
+            return url === '/chat/conversations/10/messages?after=10'
+                ? { body: { messages: [message(11, grace, 'Verpasst'), own], has_more: false } }
+                : undefined;
+        });
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        const scroller = history.closest<HTMLElement>('.overflow-y-auto')!;
+        const text = page.getAllByRole('textbox').at(-1)!;
+        fireEvent.change(text, { target: { value: 'Eigene' } });
+        fireEvent.keyDown(text, { key: 'Enter' });
+        await within(history).findByText('Eigene');
+
+        subscription.succeed();
+        await within(history).findByText('Verpasst');
+
+        expect(scroller.scrollTop).toBe(scroller.scrollHeight);
     });
 
     it('catches up from where it stopped when a message arrives after catching up failed', async () => {

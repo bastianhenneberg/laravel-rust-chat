@@ -104,12 +104,13 @@ export function History({
         return () => document.removeEventListener('visibilitychange', readUpToLast);
     }, [last]);
 
+    // What the page catches up may come before the newest message, the reader's own sent while it didn't listen.
     useLayoutEffect(() => {
         const list = scroller.current;
         if (list && atBottom.current) {
             list.scrollTop = list.scrollHeight;
         }
-    }, [last]);
+    }, [last, open?.completeUpTo]);
 
     useLayoutEffect(() => {
         const list = scroller.current;
