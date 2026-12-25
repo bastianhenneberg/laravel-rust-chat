@@ -268,3 +268,23 @@ async fn input_that_doesnt_pass_is_refused_with_its_field(app: Application) -> l
     }
     Ok(())
 }
+
+#[laravel::test(app = web::create_app)]
+async fn a_member_catches_up_after_a_message_and_nobody_else_does(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let outsider = User::admin("Outsider").await?;
+    let (c, first) = group_with(&ada, &[]).await?;
+    let missed = said(c, ada.member(), "Missed").await?;
+    let path = format!("/chat/conversations/{c}/messages?after={first}");
+
+    send(&app, "GET", &path, None, None).await.assert_status(401);
+    send(&app, "GET", &path, Some(&outsider), None).await.assert_not_found();
+    send(&app, "GET", &path, Some(&ada), None)
+        .await
+        .assert_ok()
+        .assert_json_path("messages.0.id", missed.id)
+        .assert_json_missing_path("messages.1")
+        .assert_json_path("has_more", false);
+    Ok(())
+}
