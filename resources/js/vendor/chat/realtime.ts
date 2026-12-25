@@ -1,10 +1,10 @@
 import { useChannel, useEcho } from '@laravel/echo-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { type Dispatch, useCallback, useEffect, useRef } from 'react';
 
 import { type ChatMember } from '@/wayfinder/pages';
 
 import { type ChatApi, ChatRefusal } from './api';
-import { type ChatEvent, type ChatEvents } from './state';
+import { type Action, type ChatEvent, type ChatEvents } from './state';
 
 // What the page hears: every change in the reader's conversations, and who among the people they share a conversation
 // with is online, on their own channel. The application configures Echo once for all its pages, in `app.tsx`; the
@@ -13,6 +13,9 @@ import { type ChatEvent, type ChatEvents } from './state';
 
 /** How often a page that is seen says so; the server writes it at most once a minute. */
 export const BEAT_MS = 30_000;
+
+/** How many pages of missed messages a page reads; after more, the conversation starts again from its newest page. */
+const MOST_PAGES_MISSED = 10;
 
 /** Reverb speaks Pusher's protocol: it confirms each subscription of a channel with this event. */
 const SUBSCRIBED = 'pusher:subscription_succeeded';
@@ -90,6 +93,28 @@ export function useSubscribed(me: ChatMember, on: () => void) {
             subscription.unbind(SUBSCRIBED, subscribed);
         };
     }, [channel]);
+}
+
+/**
+ * Brings the messages of `conversation` after the message `after` to the page, page by page: `after` is the last one
+ * the server brought it up to without a gap, so the reader's own message, sent while the channel was lost, skips
+ * nothing that others sent before it.
+ */
+export async function catchUp(
+    api: Pick<ChatApi, 'after' | 'newest'>,
+    dispatch: Dispatch<Action>,
+    conversation: number,
+    after: number,
+) {
+    for (let read = 0; read < MOST_PAGES_MISSED; read++) {
+        const { messages, has_more } = await api.after(conversation, after);
+        dispatch({ type: 'caught up', conversation, messages });
+        if (!has_more) {
+            return;
+        }
+        after = messages.at(-1)?.id ?? after;
+    }
+    dispatch({ type: 'newest', conversation, page: await api.newest(conversation) });
 }
 
 /**

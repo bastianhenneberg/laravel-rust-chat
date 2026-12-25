@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { usePage } from '@inertiajs/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -9,6 +9,7 @@ import { ChatSlots } from '../../vendor/chat/slots';
 import Index from '../../pages/vendor/chat/Index';
 
 import { ada, channel, direct, grace, message, opened, people, server, words } from '../chat';
+import { subscription } from '../subscription';
 
 function inLocale(locale: string, url = '/meetings/7/room') {
     vi.mocked(usePage).mockImplementation(
@@ -97,6 +98,71 @@ describe.each(['de', 'en'])('the chat in a page of the application (%s)', (local
                 ([request]) => request.method === 'post' && request.url === '/chat/conversations/10/messages',
             ),
         ).toBe(true);
+    });
+
+    it('catches up what was sent before its channel was subscribed, and again after a lost connection', async () => {
+        const shown = message(5, grace, 'Hello');
+        const requests = server(({ url }) => {
+            if (url === '/chat/conversations/10/messages?after=5') {
+                return { body: { messages: [message(6, grace, 'Meanwhile')], has_more: false } };
+            }
+            return url === '/chat/conversations/10/messages?after=6'
+                ? { body: { messages: [message(7, grace, 'While away')], has_more: false } }
+                : undefined;
+        });
+        inLocale(locale);
+        render(
+            <ConversationPanel
+                embedded={{ me: { member: ada, abilities: [] }, opened: opened(row, [shown]), base: '/chat' }}
+            />,
+        );
+        const history = screen.getByRole('list', { name: t('chat.history.label') });
+        expect(within(history).queryByText('Meanwhile')).toBeNull();
+
+        subscription.succeed();
+
+        expect(await within(history).findByText('Meanwhile')).toBeTruthy();
+
+        // The page takes in what it caught up after it is painted, before the connection is lost again.
+        await act(async () => {});
+        subscription.lose();
+        subscription.succeed();
+
+        expect(await within(history).findByText('While away')).toBeTruthy();
+        expect(requests.mock.calls.map(([{ url }]) => url).filter((url) => url.includes('after='))).toEqual([
+            '/chat/conversations/10/messages?after=5',
+            '/chat/conversations/10/messages?after=6',
+        ]);
+    });
+
+    it('catches up after a lost connection from before the reader’s own message', async () => {
+        const shown = message(5, grace, 'Hello');
+        const own = message(7, ada, 'Mine');
+        const requests = server(({ method, url }) => {
+            if (method.toLowerCase() === 'post' && url === '/chat/conversations/10/messages') {
+                return { status: 201, body: own };
+            }
+            return url === '/chat/conversations/10/messages?after=5'
+                ? { body: { messages: [message(6, grace, 'Missed'), own], has_more: false } }
+                : undefined;
+        });
+        inLocale(locale);
+        render(
+            <ConversationPanel
+                embedded={{ me: { member: ada, abilities: [] }, opened: opened(row, [shown]), base: '/chat' }}
+            />,
+        );
+        const history = screen.getByRole('list', { name: t('chat.history.label') });
+        const text = screen.getByRole('textbox');
+        fireEvent.change(text, { target: { value: 'Mine' } });
+        fireEvent.keyDown(text, { key: 'Enter' });
+        await within(history).findByText('Mine');
+
+        subscription.succeed();
+
+        expect(await within(history).findByText('Missed')).toBeTruthy();
+        expect(within(history).getAllByText('Mine')).toHaveLength(1);
+        expect(requests.mock.calls.map(([{ url }]) => url)).toContain('/chat/conversations/10/messages?after=5');
     });
 
     it('opens a thread on the chat’s page, in a tab of its own', async () => {

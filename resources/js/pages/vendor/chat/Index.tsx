@@ -14,7 +14,7 @@ import { useRefusalToast, useTranslation } from '../../../vendor/chat/i18n';
 import { useKeeping, useOutbox } from '../../../vendor/chat/keeping';
 import { ConversationList } from '../../../vendor/chat/list';
 import { type Panel, panelOf, panelUrl, SidePanel } from '../../../vendor/chat/panels';
-import { useChatEvents, usePresence, useSubscribed } from '../../../vendor/chat/realtime';
+import { catchUp, useChatEvents, usePresence, useSubscribed } from '../../../vendor/chat/realtime';
 import { StartConversation } from '../../../vendor/chat/start';
 import {
     type ChatEvent,
@@ -36,9 +36,6 @@ const A_DAY_MS = 86_400_000;
 
 /** How long the page takes a conversation it found in the archive to stay there, without asking again. */
 const ARCHIVE_KEPT_MS = 300_000;
-
-/** How many pages of missed messages the page reads; after more, the conversation starts again from its newest page. */
-const MOST_PAGES_MISSED = 10;
 
 // Back and Forward mount the page again, from the props its history kept, which are older than what the page heard
 // since. Once a panel's address is left or opened that way, the page starts again from what it held.
@@ -154,7 +151,7 @@ export default function Index({
             const newest = opened.messages.messages.at(-1)?.id ?? 0;
             const heard = state.rows.find((row) => row.conversation.id === opened.conversation.id)?.last_message;
             if (heard && heard.id > newest) {
-                missed(opened.conversation.id, newest).catch(refused);
+                catchUp(api, dispatch, opened.conversation.id, newest).catch(refused);
             }
         }
     }, [opened]);
@@ -267,25 +264,12 @@ export default function Index({
     async function caughtUp() {
         const { open, thread } = state;
         if (open) {
-            await missed(open.id, open.completeUpTo);
+            await catchUp(api, dispatch, open.id, open.completeUpTo);
         }
         if (thread) {
             const missed = await api.thread(thread.root.id);
             missed.replies.messages.forEach((message) => dispatch({ type: 'sent', message }));
         }
-    }
-
-    /** Brings the messages of `conversation` after the message `after` to the page, page by page. */
-    async function missed(conversation: number, after: number) {
-        for (let read = 0; read < MOST_PAGES_MISSED; read++) {
-            const { messages, has_more } = await api.after(conversation, after);
-            dispatch({ type: 'caught up', conversation, messages });
-            if (!has_more) {
-                return;
-            }
-            after = messages.at(-1)?.id ?? after;
-        }
-        dispatch({ type: 'newest', conversation, page: await api.newest(conversation) });
     }
 
     const store = useMemo(() => ({ state, dispatch, abilities: me.abilities }), [state, me.abilities]);

@@ -8,7 +8,7 @@ import { useRefusalToast, useTranslation } from './i18n';
 import { useOutbox } from './keeping';
 import { keepFor } from './offline';
 import { panelUrl } from './panels';
-import { useChatEvents } from './realtime';
+import { catchUp, useChatEvents, useSubscribed } from './realtime';
 import { type ChatEvent, type ChatState, byKey, completed, isAbridged, opening, reduce, Store } from './state';
 
 /** A conversation for a page of the application's own, as `laravel_rust_chat::embedded` gives it. */
@@ -57,6 +57,11 @@ export function ConversationPanel({ embedded }: { embedded: EmbeddedConversation
         }
     }
     useChatEvents(me.member, heard);
+    useSubscribed(me.member, () => {
+        if (state.open) {
+            catchUp(api, dispatch, state.open.id, state.open.completeUpTo).catch(refused);
+        }
+    });
 
     const store = useMemo(() => ({ state, dispatch, abilities: me.abilities }), [state, me.abilities]);
     const online = useMemo(() => new Set<string>(), []);
