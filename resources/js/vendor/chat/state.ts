@@ -339,9 +339,13 @@ function arrived(state: ChatState, message: ChatShownMessage): ChatState {
 
 /** The next messages of the conversation `id` after `completeUpTo`, as the server lists them without a gap. */
 function caughtUp(state: ChatState, id: number, messages: ChatShownMessage[]): ChatState {
+    // The reader opened another meanwhile: the list the server read for it counts these messages already.
+    if (state.open?.id !== id) {
+        return state;
+    }
     const next = messages.reduce((before, message) => reduce(before, { type: 'sent', message }), state);
     const last = messages.at(-1);
-    return last && next.open?.id === id
+    return last && next.open
         ? { ...next, open: { ...next.open, completeUpTo: Math.max(next.open.completeUpTo, last.id) } }
         : next;
 }

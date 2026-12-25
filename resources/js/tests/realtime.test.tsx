@@ -195,6 +195,33 @@ describe('the page’s channel', () => {
         expect(within(history).getByText('Die neueste')).toBeTruthy();
     });
 
+    it('counts a missed message once when the reader opens another conversation while it catches up', async () => {
+        const hello = message(10, grace, 'Hallo');
+        const other = message(5, alan, 'Anderswo', 20);
+        const missed = message(11, grace, 'Verpasst');
+        let missedArrive = () => {};
+        const late = new Promise<void>((resolve) => (missedArrive = resolve));
+        server(async ({ url }) => {
+            if (url === '/chat/conversations/10/messages?after=10') {
+                await late;
+                return { body: { messages: [missed], has_more: false } };
+            }
+            return undefined;
+        });
+        const rows = [direct(10, grace, hello), direct(20, alan, other)];
+        const page = show('de', { conversations: rows, opened: opened(rows[0], [hello]) });
+        await act(async () => {});
+        subscription.succeed();
+        const read = [direct(10, grace, missed, 1), direct(20, alan, other)];
+        page.visit({ conversations: read, opened: opened(read[1], [other]) });
+        const link = page.getByRole('link', { name: /Grace Hopper/ });
+        expect(within(link).getByLabelText(words('de')('chat.list.unread', { count: 1 }))).toBeTruthy();
+
+        await act(async () => missedArrive());
+
+        expect(within(link).getByLabelText(words('de')('chat.list.unread', { count: 1 }))).toBeTruthy();
+    });
+
     it('still knows what it missed when Back mounts the page again', async () => {
         const shown = message(10, grace, 'Hallo');
         const missed = message(11, grace, 'Verpasst');
