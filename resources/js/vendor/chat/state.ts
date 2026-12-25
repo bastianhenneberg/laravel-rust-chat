@@ -19,7 +19,7 @@ import {
 
 import { type ChatApi, memberKey, sameMember } from './api';
 import { type ChatShownThread } from './answers';
-import { type Queued } from './offline';
+import { type KeptOpened, type Queued } from './offline';
 
 /** A message as an event brings it, with its text as a tree beside it. */
 type ChatMessage = Omit<ChatShownMessage, 'document'>;
@@ -503,14 +503,14 @@ function forgotten(message: ChatShownMessage, now: number): ChatShownMessage {
     return { ...deleted(message, now), author: null };
 }
 
-/** The conversation a page opened, as the page holds it. */
-export function opening(opened: ChatOpened | null): Open | null {
+/** The conversation a page opened, as the page holds it; one the browser kept says how far it was complete. */
+export function opening(opened: KeptOpened | null): Open | null {
     return (
         opened && {
             id: opened.conversation.id,
             messages: opened.messages.messages,
             hasMore: opened.messages.has_more,
-            completeUpTo: opened.messages.messages.at(-1)?.id ?? 0,
+            completeUpTo: opened.completeUpTo ?? opened.messages.messages.at(-1)?.id ?? 0,
             pins: null,
             typing: {},
             archivedAt: opened.conversation.archived_at,

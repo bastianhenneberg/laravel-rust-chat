@@ -266,12 +266,13 @@ export function useKeeping({
                     keepConversation(me, {
                         ...opened,
                         messages: { messages: open.messages, has_more: open.hasMore },
+                        completeUpTo: open.completeUpTo,
                     }),
                 ),
             KEEP_PAUSE_MS,
         );
         return () => window.clearTimeout(keeping);
-    }, [opened, state.open?.messages]);
+    }, [opened, state.open?.messages, state.open?.completeUpTo]);
 
     const heard = (event: ChatEvent) => {
         if ('conversation_id' in event.payload) {

@@ -17,6 +17,7 @@ import {
 } from '../../vendor/chat/offline';
 import { answered } from '../../vendor/chat/connection';
 import { ada, channel, direct, grace, message, network, opened, people, server, show, words } from '../chat';
+import { subscription } from '../subscription';
 
 const flash = vi.spyOn(router, 'flash');
 const reload = vi.spyOn(router, 'reload');
@@ -310,6 +311,56 @@ describe.each(['de', 'en'])('the chat without a connection (%s)', (locale) => {
 
         await waitFor(() => expect(screen.queryByText('From the cache')).toBeNull());
         expect(screen.getByText(t('chat.none_open'))).toBeTruthy();
+    });
+
+    it('keeps how far the conversation was complete, below the reader’s own message sent while it didn’t listen', async () => {
+        const ten = direct(10, grace, message(1, grace, 'Hello'));
+        server(({ method, url }) =>
+            method.toLowerCase() === 'post' && url === '/chat/conversations/10/messages'
+                ? { status: 201, body: message(3, ada, 'Mine') }
+                : undefined,
+        );
+        show(
+            locale,
+            { conversations: [ten], opened: opened(ten, [message(1, grace, 'Hello')]) },
+            '/chat/conversations/10',
+        );
+        const history = screen.getByRole('list', { name: t('chat.history.label') });
+        await userEvent.type(screen.getAllByRole('textbox').at(-1)!, 'Mine{Enter}');
+        await within(history).findByText('Mine');
+
+        await waitFor(
+            async () => expect((await keptConversation(10))?.messages.messages.map(({ id }) => id)).toEqual([1, 3]),
+            { timeout: 3000 },
+        );
+        expect((await keptConversation(10))?.completeUpTo).toBe(1);
+    });
+
+    it('catches up a kept conversation from how far it was complete, not from the reader’s own message', async () => {
+        const ten = direct(10, grace, message(3, ada, 'Mine'));
+        await keepFor(ada);
+        await keepList(ada, [ten], people);
+        await keepConversation(ada, {
+            ...opened(ten, [message(1, grace, 'Hello'), message(3, ada, 'Mine')]),
+            completeUpTo: 1,
+        });
+        const requests = server(({ url }) =>
+            url === '/chat/conversations/10/messages?after=1'
+                ? { body: { messages: [message(2, grace, 'Missed'), message(3, ada, 'Mine')], has_more: false } }
+                : undefined,
+        );
+        network(false);
+        show(locale, { conversations: [] }, '/chat/conversations/10');
+        const history = await screen.findByRole('list', { name: t('chat.history.label') });
+        await within(history).findByText('Mine');
+
+        network(true);
+        subscription.succeed();
+
+        expect(await within(history).findByText('Missed')).toBeTruthy();
+        expect(requests.mock.calls.map(([config]) => config.url)).not.toContain(
+            '/chat/conversations/10/messages?after=3',
+        );
     });
 });
 

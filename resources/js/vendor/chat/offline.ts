@@ -35,9 +35,12 @@ export interface Queued {
     thread_gone?: true;
 }
 
+/** A conversation as it was open, and up to which message the page had every one, if it knew. */
+export type KeptOpened = ChatOpened & { completeUpTo?: number };
+
 interface KeptConversation {
     id: number;
-    opened: ChatOpened;
+    opened: KeptOpened;
     kept_at: number;
 }
 
@@ -204,7 +207,7 @@ export async function keepList(me: ChatMember, rows: ChatRow[], people: ChatProf
     });
 }
 
-export async function keptConversation(id: number): Promise<ChatOpened | null> {
+export async function keptConversation(id: number): Promise<KeptOpened | null> {
     const stores = await database();
     const kept = (await done(stores.transaction('conversations').objectStore('conversations').get(id))) as
         | KeptConversation
@@ -212,7 +215,7 @@ export async function keptConversation(id: number): Promise<ChatOpened | null> {
     return kept?.opened ?? null;
 }
 
-export async function keptConversations(): Promise<ChatOpened[]> {
+export async function keptConversations(): Promise<KeptOpened[]> {
     const stores = await database();
     const kept = (await done(
         stores.transaction('conversations').objectStore('conversations').getAll(),
@@ -226,12 +229,12 @@ export async function keptConversations(): Promise<ChatOpened[]> {
  */
 export async function keepConversation(
     me: ChatMember,
-    opened: ChatOpened,
+    opened: KeptOpened,
     now = Date.now(),
     replacing = false,
 ): Promise<void> {
     const messages = opened.messages.messages.slice(-KEPT_MESSAGES);
-    const trimmed: ChatOpened = {
+    const trimmed: KeptOpened = {
         ...opened,
         messages: { messages, has_more: opened.messages.has_more || messages.length < opened.messages.messages.length },
     };
