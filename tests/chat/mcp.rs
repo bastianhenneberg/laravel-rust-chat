@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use crate::common::{body, count, unread};
 use crate::routes::group_with;
 use crate::web::mcp::{
-    FORBIDDEN, NOT_FOUND, call, create_app, done, invalid, reading_token, refused, refusing_once_deleted, rpc, token,
+    FORBIDDEN, NOT_FOUND, call, call_as_agent, create_app, done, invalid, reading_token, refused,
+    refusing_once_deleted, rpc, token,
 };
 use crate::web::{ASSISTANT, OPEN_PROJECT, User};
 
@@ -324,6 +325,48 @@ async fn who_may_not_use_the_chat_is_refused_by_every_tool_before_its_arguments(
     }
 
     assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+/// An agent at one of the application's MCP entrances, which comes without a token: not the chat's own agents.
+#[laravel::test(app = create_app)]
+async fn an_entrances_agent_acts_only_as_far_as_its_person_and_its_access_may(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let alan = User::admin("Alan").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    let nobody = User::may_do("Nobody", &[]).await?.id.to_string();
+    let before = rows().await?;
+    let mut calls = 0;
+
+    for (tool, arguments) in chat.calls(&alan) {
+        let answer = call_as_agent(&app, &nobody, tool, arguments).await;
+        assert_eq!(
+            answer["result"]["content"][0]["text"],
+            json!(FORBIDDEN),
+            "{tool}: {answer}"
+        );
+        pace(&app, &mut calls);
+    }
+    let hello = json!({ "conversation": chat.conversation, "body": "From the agent" });
+    let reading = call_as_agent(&app, &format!("{};read", grace.id), "chat_message_send", hello.clone()).await;
+    assert_eq!(
+        reading["error"]["message"],
+        json!("Unknown tool: chat_message_send"),
+        "{reading}"
+    );
+    assert_eq!(rows().await?, before);
+
+    let sent = call_as_agent(&app, &grace.id.to_string(), "chat_message_send", hello).await;
+    assert_eq!(sent["result"]["isError"], json!(false), "{sent}");
+    let author: Option<(String, i64)> = db::table("chat_messages")
+        .filter(col("body").eq("From the agent"))
+        .select(["author_kind", "author_id"])
+        .first()
+        .await?;
+    assert_eq!(author, Some(("person".to_owned(), grace.id)));
+
     Ok(())
 }
 
