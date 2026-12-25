@@ -112,6 +112,22 @@ export function History({
         }
     }, [last, open?.completeUpTo]);
 
+    // A list that isn't shown has no height to scroll, such as the chat of a meeting's room before it is opened: it
+    // goes to the end once it is shown, unless the reader had scrolled up.
+    useEffect(() => {
+        const list = scroller.current;
+        if (!list) {
+            return;
+        }
+        const resized = new ResizeObserver(() => {
+            if (atBottom.current) {
+                list.scrollTop = list.scrollHeight;
+            }
+        });
+        resized.observe(list);
+        return () => resized.disconnect();
+    }, []);
+
     useLayoutEffect(() => {
         const list = scroller.current;
         if (list) {

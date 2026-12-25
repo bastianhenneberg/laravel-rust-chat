@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { usePage } from '@inertiajs/react';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import { ConversationPanel } from '../../vendor/chat/embedded';
 import { ChatSlots } from '../../vendor/chat/slots';
@@ -163,6 +163,52 @@ describe.each(['de', 'en'])('the chat in a page of the application (%s)', (local
         expect(await within(history).findByText('Missed')).toBeTruthy();
         expect(within(history).getAllByText('Mine')).toHaveLength(1);
         expect(requests.mock.calls.map(([{ url }]) => url)).toContain('/chat/conversations/10/messages?after=5');
+    });
+
+    it('shows the newest message once a panel that was hidden is shown, unless the reader had scrolled up', () => {
+        let resized = () => {};
+        const observed = vi.fn();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(changed: () => void) {
+                    resized = changed;
+                }
+                observe = observed;
+                disconnect() {}
+            },
+        );
+        const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(0);
+        onTestFinished(() => {
+            height.mockRestore();
+            vi.unstubAllGlobals();
+        });
+        server();
+        inLocale(locale);
+        render(
+            <ConversationPanel
+                embedded={{
+                    me: { member: ada, abilities: [] },
+                    opened: opened(row, [message(5, grace, 'Hello')]),
+                    base: '/chat',
+                }}
+            />,
+        );
+        const history = screen.getByRole('list', { name: t('chat.history.label') });
+        const scroller = history.closest<HTMLElement>('.overflow-y-auto')!;
+        expect(scroller.scrollTop).toBe(0);
+        expect(observed).toHaveBeenCalledWith(scroller);
+
+        height.mockReturnValue(900);
+        resized();
+
+        expect(scroller.scrollTop).toBe(900);
+
+        scroller.scrollTop = 100;
+        fireEvent.scroll(scroller);
+        resized();
+
+        expect(scroller.scrollTop).toBe(100);
     });
 
     it('opens a thread on the chat’s page, in a tab of its own', async () => {
