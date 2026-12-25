@@ -5,6 +5,7 @@ use std::io::{Cursor, Read};
 use std::pin::pin;
 
 use laravel::broadcast;
+#[cfg(feature = "mcp")]
 use laravel::db::{self, col, values};
 use laravel::event;
 use laravel::storage;
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said};
 use crate::routes::group_with;
+#[cfg(feature = "mcp")]
 use crate::web::mcp::{self, FORBIDDEN, done, refused, token};
 use crate::web::{self, User};
 
@@ -196,6 +198,7 @@ async fn the_console_writes_a_persons_export_to_a_file(app: Application) -> lara
     Ok(())
 }
 
+#[cfg(feature = "mcp")]
 #[laravel::test(app = mcp::create_app)]
 async fn the_tool_exports_only_the_holders_data_with_an_address_of_the_archive(
     app: Application,
