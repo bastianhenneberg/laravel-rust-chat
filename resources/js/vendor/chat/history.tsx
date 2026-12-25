@@ -126,7 +126,13 @@ export function History({
         setLoading(true);
         try {
             const page = await api.older(id, first.id);
-            dispatch({ type: 'older', conversation: id, messages: page.messages, hasMore: page.has_more });
+            dispatch({
+                type: 'older',
+                conversation: id,
+                before: first.id,
+                messages: page.messages,
+                hasMore: page.has_more,
+            });
         } catch (error) {
             refused(error);
         } finally {

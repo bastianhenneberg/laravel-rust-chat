@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { fireEvent, within } from '@testing-library/react';
+import { act, fireEvent, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
@@ -163,6 +163,36 @@ describe('the page’s channel', () => {
         expect(within(history).queryByText(/Hallo|Verpasst/)).toBeNull();
         expect(page.getByRole('button', { name: words('de')('chat.history.older') })).toBeTruthy();
         expect(requests.mock.calls.filter(([{ url }]) => url.includes('after='))).toHaveLength(10);
+    });
+
+    it('leaves out older messages read before it started again from the newest page', async () => {
+        const shown = message(1000, grace, 'Hallo');
+        let olderArrive = () => {};
+        const older = new Promise<void>((resolve) => (olderArrive = resolve));
+        server(async ({ url }) => {
+            if (url.includes('before=')) {
+                await older;
+                return { body: { messages: [message(999, grace, 'Älter')], has_more: true } };
+            }
+            const after = /messages\?after=(\d+)$/.exec(url)?.[1];
+            if (after) {
+                return { body: { messages: [message(Number(after) + 1, grace, `Verpasst ${after}`)], has_more: true } };
+            }
+            return url === '/chat/conversations/10/messages'
+                ? { body: { messages: [message(5000, grace, 'Die neueste')], has_more: true } }
+                : undefined;
+        });
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown], true) });
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+
+        fireEvent.click(page.getByRole('button', { name: words('de')('chat.history.older') }));
+        subscription.succeed();
+        await within(history).findByText('Die neueste');
+        await act(async () => olderArrive());
+
+        expect(within(history).queryByText('Älter')).toBeNull();
+        expect(within(history).getByText('Die neueste')).toBeTruthy();
     });
 
     it('still knows what it missed when Back mounts the page again', async () => {

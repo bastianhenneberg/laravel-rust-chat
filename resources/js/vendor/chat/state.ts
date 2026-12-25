@@ -131,7 +131,7 @@ export type Action =
     | { type: 'caught up'; conversation: number; messages: ChatShownMessage[] }
     | { type: 'newest'; conversation: number; page: ChatShownMessages }
     | { type: 'changed'; message: ChatShownMessage }
-    | { type: 'older'; conversation: number; messages: ChatShownMessage[]; hasMore: boolean }
+    | { type: 'older'; conversation: number; before: number; messages: ChatShownMessage[]; hasMore: boolean }
     | { type: 'thread'; thread: ChatShownThread | null }
     | { type: 'earlier replies'; root: number; replies: ChatShownMessages }
     | { type: 'pins'; conversation: number; ids: number[] }
@@ -386,7 +386,8 @@ export function reduce(state: ChatState, action: Action): ChatState {
         case 'changed':
             return each(state, action.message.id, () => action.message);
         case 'older':
-            return state.open?.id === action.conversation
+            // Older ones read before the conversation started anew from its newest page would leave a hole before it.
+            return state.open?.id === action.conversation && state.open.messages[0]?.id === action.before
                 ? {
                       ...state,
                       open: {

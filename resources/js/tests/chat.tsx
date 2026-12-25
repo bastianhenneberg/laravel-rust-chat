@@ -109,17 +109,19 @@ type Answer = { status?: number; body?: unknown };
 type Request = { method: string; url: string; data?: unknown };
 
 /**
- * Answers the chat's requests with `answer`, which gets each request and returns its status and JSON body; a request
- * it returns nothing for is answered with `204`, and the pins of a conversation with none. Without a network nothing
- * is answered. The calls are kept for the test to look at.
+ * Answers the chat's requests with `answer`, which gets each request and returns its status and JSON body, or a promise
+ * of them for an answer that comes late; a request it returns nothing for is answered with `204`, and the pins of a
+ * conversation with none. Without a network nothing is answered. The calls are kept for the test to look at.
  */
-export function server(answer: (request: Request) => Answer | undefined = () => undefined) {
+export function server(
+    answer: (request: Request) => Answer | undefined | Promise<Answer | undefined> = () => undefined,
+) {
     const request = vi.fn(async (config: Request) => {
         if (!navigator.onLine) {
             throw Object.assign(new Error('Network Error'), { response: undefined });
         }
         const { status = 200, body = null } =
-            answer(config) ?? (config.url.endsWith('/pins') ? { body: [] } : { status: 204 });
+            (await answer(config)) ?? (config.url.endsWith('/pins') ? { body: [] } : { status: 204 });
         const data = body === null ? '' : JSON.stringify(body);
         if (status >= 400) {
             throw Object.assign(new Error(`HTTP ${status}`), { response: { status, data, headers: {} } });
