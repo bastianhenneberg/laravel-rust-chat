@@ -382,6 +382,8 @@ describe('the page’s channel', () => {
         subscription.succeed();
         // The page has a thread to catch up once the answer to its first read is in, not once it asked.
         await within(thread).findByText('Im Faden gelesen');
+        // It takes the thread in after it is painted, before the connection is lost.
+        await act(async () => {});
         reload.mockClear();
 
         subscription.lose();
