@@ -19,6 +19,10 @@ All notable changes to this crate are documented here. The format follows
   connection, where they caught up as soon as the connection was back, a moment before the channel listened again. A
   conversation opened while the page listens is caught up when the list heard of a newer message than the server read
   for it, and a message caught up after a newer one leaves the newer in the list.
+- A message sent just before the reader's own no longer stays hidden until a reload when the page wasn't listening:
+  the page catches up after the last message the server listed for it, not after the newest it shows. The same holds
+  after catching up failed, and when Back opens the page again. A page that missed more than ten pages of messages
+  starts the conversation again from its newest page instead of reading every one.
 - A list the server read before a message arrived no longer takes that message out of the list again.
 
 ## 0.7.0 – 2026-12-24

@@ -278,9 +278,12 @@ lets subscribers whisper by default, and on a private channel it can't name the 
 A channel keeps nothing for who isn't listening: a page catches up with
 `GET /conversations/{c}/messages?after={last}` each time Reverb confirms its subscription, once it listens, for what was
 sent between the server rendering it and the subscription, and again after a restart of Reverb or a network that
-dropped. The pages of `chat:ui` do so for the open conversation, read the open thread's newest replies and the list
-again, and keep the thread and the older messages they showed. A conversation they open while listening is caught up
-as well when the list heard of a newer message than the server read for it.
+dropped. `{last}` is the last message the server listed for the page, not the newest it shows: the reader's own message,
+sent while the page didn't listen, may be newer than one it missed. The pages of `chat:ui` do so for the open
+conversation, read the open thread's newest replies and the list again, and keep the thread and the older messages they
+showed. After more than ten pages missed, the conversation starts again from its newest page, and the older ones are
+read on request. A conversation they open while listening is caught up as well when the list heard of a newer message
+than the server read for it.
 
 A broadcast that would carry more than `BROADCAST_TEXT_BYTES` (4 000 bytes) of a message or a transcript leaves out
 the text, the document, the transcript and the message's `body` and says `"abridged": true`: Reverb takes 10 000 bytes

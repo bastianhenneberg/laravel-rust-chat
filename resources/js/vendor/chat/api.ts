@@ -97,6 +97,7 @@ export function chatApi(base: string) {
         attachmentUrl: (id: number) => `${base}/attachments/${id}`,
         older: (id: number, before: number) =>
             request<ChatShownMessages>('get', `${conversation(id)}/messages?before=${before}`),
+        newest: (id: number) => request<ChatShownMessages>('get', `${conversation(id)}/messages`),
         after: (id: number, after: number) =>
             request<ChatShownMessages>('get', `${conversation(id)}/messages?after=${after}`),
         send: (id: number, data: FormData | Record<string, unknown>) =>

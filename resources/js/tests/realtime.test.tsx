@@ -1,10 +1,10 @@
 import { router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { within } from '@testing-library/react';
+import { fireEvent, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
-import { alan, channel, direct, grace, message, opened, server, show, words } from './chat';
+import { ada, alan, channel, direct, grace, message, opened, server, show, words } from './chat';
 import { subscription } from './subscription';
 
 /** The events the server broadcasts on a member's own channel, as `src/events.rs` lists them, and how far they read. */
@@ -83,6 +83,110 @@ describe('the page’s channel', () => {
         );
         const link = page.getByRole('link', { name: /Grace Hopper/ });
         expect(within(link).getByText('Gerade eben')).toBeTruthy();
+    });
+
+    it('catches up what came before the reader’s own message, sent while the page didn’t listen', async () => {
+        const shown = message(10, grace, 'Hallo');
+        const missed = message(11, grace, 'Verpasst');
+        const own = message(12, ada, 'Eigene');
+        server(({ method, url }) => {
+            if (method.toLowerCase() === 'post' && url === '/chat/conversations/10/messages') {
+                return { status: 201, body: own };
+            }
+            return url === '/chat/conversations/10/messages?after=10'
+                ? { body: { messages: [missed, own], has_more: false } }
+                : undefined;
+        });
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        const text = page.getAllByRole('textbox').at(-1)!;
+        fireEvent.change(text, { target: { value: 'Eigene' } });
+        fireEvent.keyDown(text, { key: 'Enter' });
+        await within(history).findByText('Eigene');
+
+        subscription.succeed();
+
+        expect(await within(history).findByText('Verpasst')).toBeTruthy();
+        expect(within(history).getAllByText('Eigene')).toHaveLength(1);
+    });
+
+    it('catches up from where it stopped when a message arrives after catching up failed', async () => {
+        const shown = message(10, grace, 'Hallo');
+        const missed = message(11, grace, 'Verpasst');
+        const live = message(12, grace, 'Gerade eben');
+        let failing = true;
+        server(({ url }) => {
+            if (url !== '/chat/conversations/10/messages?after=10') {
+                return undefined;
+            }
+            return failing ? { status: 503 } : { body: { messages: [missed, live], has_more: false } };
+        });
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        subscription.succeed();
+        channel().emit('MessageSent', { conversation_id: 10, message: live, document: live.document });
+        expect(within(history).getByText('Gerade eben')).toBeTruthy();
+
+        failing = false;
+        subscription.lose();
+        subscription.succeed();
+
+        expect(await within(history).findByText('Verpasst')).toBeTruthy();
+        expect(within(history).getAllByText('Gerade eben')).toHaveLength(1);
+    });
+
+    it('starts again from the newest page after more messages than it reads one by one', async () => {
+        const shown = message(10, grace, 'Hallo');
+        const newest = message(5000, grace, 'Die neueste');
+        const requests = server(({ url }) => {
+            const after = /messages\?after=(\d+)$/.exec(url)?.[1];
+            if (after) {
+                const next = message(Number(after) + 1, grace, `Verpasst ${after}`);
+                return { body: { messages: [next], has_more: true } };
+            }
+            return url === '/chat/conversations/10/messages'
+                ? { body: { messages: [newest], has_more: true } }
+                : undefined;
+        });
+        const row = direct(10, grace, shown);
+        const page = show('de', { conversations: [row], opened: opened(row, [shown]) });
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        const live = message(5001, grace, 'Gerade eben');
+
+        subscription.succeed();
+        channel().emit('MessageSent', { conversation_id: 10, message: live, document: live.document });
+
+        expect(await within(history).findByText('Die neueste')).toBeTruthy();
+        expect(within(history).getByText('Gerade eben')).toBeTruthy();
+        expect(within(history).queryByText(/Hallo|Verpasst/)).toBeNull();
+        expect(page.getByRole('button', { name: words('de')('chat.history.older') })).toBeTruthy();
+        expect(requests.mock.calls.filter(([{ url }]) => url.includes('after='))).toHaveLength(10);
+    });
+
+    it('still knows what it missed when Back mounts the page again', async () => {
+        const shown = message(10, grace, 'Hallo');
+        const missed = message(11, grace, 'Verpasst');
+        const live = message(12, grace, 'Gerade eben');
+        server(({ url }) =>
+            url === '/chat/conversations/10/messages?after=10'
+                ? { body: { messages: [missed, live], has_more: false } }
+                : undefined,
+        );
+        const row = direct(10, grace, shown);
+        const props = { conversations: [row], opened: opened(row, [shown]) };
+        const before = show('de', props);
+        channel().emit('MessageSent', { conversation_id: 10, message: live, document: live.document });
+        before.unmount();
+
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        const page = show('de', props);
+        const history = page.getByRole('list', { name: words('de')('chat.history.label') });
+        expect(within(history).getByText('Gerade eben')).toBeTruthy();
+        subscription.succeed();
+
+        expect(await within(history).findByText('Verpasst')).toBeTruthy();
     });
 
     it('keeps a message the channel brought when the list the server read before it arrives after it', () => {

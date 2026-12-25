@@ -97,6 +97,11 @@ export interface Open {
     id: number;
     messages: ChatShownMessage[];
     hasMore: boolean;
+    /**
+     * The last message up to which the server gave the page every one. A newer one it shows, the reader's own or one
+     * from the channel, may have come after others the page missed.
+     */
+    completeUpTo: number;
     /** The ids of its pinned messages, once they are loaded. */
     pins: number[] | null;
     /** Who is typing, until when, by `memberKey`. */
@@ -123,6 +128,8 @@ export interface ChatState {
 export type Action =
     | { type: 'event'; event: ChatEvent; now: number }
     | { type: 'sent'; message: ChatShownMessage }
+    | { type: 'caught up'; conversation: number; messages: ChatShownMessage[] }
+    | { type: 'newest'; conversation: number; page: ChatShownMessages }
     | { type: 'changed'; message: ChatShownMessage }
     | { type: 'older'; conversation: number; messages: ChatShownMessage[]; hasMore: boolean }
     | { type: 'thread'; thread: ChatShownThread | null }
@@ -330,6 +337,28 @@ function arrived(state: ChatState, message: ChatShownMessage): ChatState {
     return next;
 }
 
+/** The next messages of the conversation `id` after `completeUpTo`, as the server lists them without a gap. */
+function caughtUp(state: ChatState, id: number, messages: ChatShownMessage[]): ChatState {
+    const next = messages.reduce((before, message) => reduce(before, { type: 'sent', message }), state);
+    const last = messages.at(-1);
+    return last && next.open?.id === id
+        ? { ...next, open: { ...next.open, completeUpTo: Math.max(next.open.completeUpTo, last.id) } }
+        : next;
+}
+
+/** The open conversation `id` from its newest page on, as if just opened, with what the channel brought since. */
+function startedAnew(state: ChatState, id: number, page: ChatShownMessages): ChatState {
+    if (state.open?.id !== id) {
+        return state;
+    }
+    const completeUpTo = page.messages.at(-1)?.id ?? 0;
+    const since = state.open.messages.filter((message) => message.id > completeUpTo);
+    return {
+        ...state,
+        open: { ...state.open, messages: [...page.messages, ...since], hasMore: page.has_more, completeUpTo },
+    };
+}
+
 /**
  * The list as the server read it, but for the conversations the channel brought a newer message of since: these stay
  * as the page knows them, at the top.
@@ -350,6 +379,10 @@ export function reduce(state: ChatState, action: Action): ChatState {
         case 'sent':
             // The socket may have brought the message, and what happened to it since, before the answer to sending.
             return known(state, action.message.id) ? state : arrived(state, action.message);
+        case 'caught up':
+            return caughtUp(state, action.conversation, action.messages);
+        case 'newest':
+            return startedAnew(state, action.conversation, action.page);
         case 'changed':
             return each(state, action.message.id, () => action.message);
         case 'older':
@@ -477,6 +510,7 @@ export function opening(opened: ChatOpened | null): Open | null {
             id: opened.conversation.id,
             messages: opened.messages.messages,
             hasMore: opened.messages.has_more,
+            completeUpTo: opened.messages.messages.at(-1)?.id ?? 0,
             pins: null,
             typing: {},
             archivedAt: opened.conversation.archived_at,

@@ -290,10 +290,13 @@ vorbei.
 Ein Kanal hebt nichts für die auf, die nicht zuhören: Eine Seite holt mit
 `GET /conversations/{c}/messages?after={last}` auf, sobald Reverb ihr Abonnement bestätigt, beim ersten Mal für das,
 was zwischen dem Aufbau der Seite am Server und dem Abonnement gesendet wurde, und wieder nach einem Neustart von
-Reverb oder einem abgerissenen Netz. Die Seiten von `chat:ui` tun das für die offene Unterhaltung, lesen die neuesten
-Antworten des offenen Fadens und die Liste neu und behalten den Faden und die älteren Nachrichten, die sie zeigten.
-Eine Unterhaltung, die sie beim Zuhören öffnen, holen sie ebenso nach, wenn die Liste von einer neueren Nachricht
-weiß, als der Server für sie las.
+Reverb oder einem abgerissenen Netz. `{last}` ist die letzte Nachricht, die der Server der Seite aufgelistet hat, nicht
+die neueste, die sie zeigt: Die eigene, geschrieben, während die Seite nicht zuhörte, kann neuer sein als eine verpasste.
+Die Seiten von `chat:ui` tun das für die offene Unterhaltung, lesen die neuesten Antworten des offenen Fadens und die
+Liste neu und behalten den Faden und die älteren Nachrichten, die sie zeigten. Nach mehr als zehn verpassten Seiten
+beginnt die Unterhaltung wieder bei ihrer neuesten Seite, und die älteren werden auf Wunsch gelesen. Eine Unterhaltung,
+die sie beim Zuhören öffnen, holen sie ebenso nach, wenn die Liste von einer neueren Nachricht weiß, als der Server für
+sie las.
 
 Eine Übertragung, die mehr als `BROADCAST_TEXT_BYTES` (4 000 Bytes) einer Nachricht oder Abschrift trüge, lässt Text,
 Dokument, Abschrift und den `body` der Nachricht weg und sagt `"abridged": true`: Reverb nimmt in einem Aufruf von Haus
