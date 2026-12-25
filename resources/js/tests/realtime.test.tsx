@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { waitFor, within } from '@testing-library/react';
+import { within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import events from '../../../src/events.rs?raw';
@@ -110,7 +110,8 @@ describe('the page’s channel', () => {
         const root = message(10, grace, 'Hallo');
         const missed = message(11, grace, 'Verpasst');
         const alsoMissed = message(13, grace, 'Auch verpasst');
-        const reply = { ...message(12, grace, 'Im Faden verpasst'), thread_root_id: 10 };
+        const read = { ...message(12, grace, 'Im Faden gelesen'), thread_root_id: 10 };
+        const reply = { ...message(14, grace, 'Im Faden verpasst'), thread_root_id: 10 };
         let threadReads = 0;
         const requests = server(({ url }) => {
             if (url === '/chat/conversations/10/messages?after=10') {
@@ -119,9 +120,14 @@ describe('the page’s channel', () => {
             if (url === '/chat/conversations/10/messages?after=11') {
                 return { body: { messages: [alsoMissed], has_more: false } };
             }
+            if (url === '/chat/conversations/10/messages?after=13') {
+                return { body: { messages: [], has_more: false } };
+            }
             if (url === '/chat/messages/10/thread') {
                 threadReads += 1;
-                return { body: { root, replies: { messages: threadReads > 1 ? [reply] : [], has_more: false } } };
+                return {
+                    body: { root, replies: { messages: threadReads > 1 ? [read, reply] : [read], has_more: false } },
+                };
             }
             return undefined;
         });
@@ -133,7 +139,8 @@ describe('the page’s channel', () => {
         );
         const thread = await page.findByRole('dialog', { name: words('de')('chat.thread.title') });
         subscription.succeed();
-        await waitFor(() => expect(threadReads).toBe(1));
+        // The page has a thread to catch up once the answer to its first read is in, not once it asked.
+        await within(thread).findByText('Im Faden gelesen');
         reload.mockClear();
 
         subscription.lose();

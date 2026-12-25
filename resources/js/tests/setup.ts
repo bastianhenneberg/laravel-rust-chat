@@ -20,10 +20,9 @@ vi.mock('@inertiajs/react', async (importOriginal) => ({
 
 vi.mock('@laravel/echo-react', async () => {
     const { subscription } = await import('./subscription');
-    return {
-        useEcho: vi.fn(),
-        useChannel: vi.fn(() => ({ channel: () => ({ subscription }) })),
-    };
+    // The same function at every render, as Echo's: another one would subscribe the page again.
+    const channel = () => ({ subscription });
+    return { useEcho: vi.fn(), useChannel: vi.fn(() => ({ channel })) };
 });
 
 for (const method of [
