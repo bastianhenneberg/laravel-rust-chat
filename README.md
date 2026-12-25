@@ -281,9 +281,9 @@ sent between the server rendering it and the subscription, and again after a res
 dropped. `{last}` is the last message the server listed for the page, not the newest it shows: the reader's own message,
 sent while the page didn't listen, may be newer than one it missed. The pages of `chat:ui` do so for the open
 conversation, read the open thread's newest replies and the list again, and keep the thread and the older messages they
-showed. After more than ten pages missed, the conversation starts again from its newest page, and the older ones are
-read on request. A conversation they open while listening is caught up as well when the list heard of a newer message
-than the server read for it.
+showed; `ConversationPanel` catches up its conversation the same way. After more than ten pages since it last caught
+up, the conversation starts again from its newest page, and the older ones are read on request. A conversation they
+open while listening is caught up as well when the list heard of a newer message than the server read for it.
 
 A broadcast that would carry more than `BROADCAST_TEXT_BYTES` (4 000 bytes) of a message or a transcript leaves out
 the text, the document, the transcript and the message's `body` and says `"abridged": true`: Reverb takes 10 000 bytes
@@ -431,7 +431,7 @@ A page of your own shows one conversation beside its content with `ConversationP
 history and where to write, without the list, the pins or its settings; a thread opens on the chat's page in a tab of
 its own. The handler of the page reads what the panel needs with `laravel_rust_chat::embedded(&user, conversation)`
 (`404` for who isn't a member) and hands it over as a prop, whose type is `ChatEmbedded`. The panel hears the reader's
-channel with the Echo your application configured.
+channel with the Echo your application configured, and catches up what it missed as the chat's page does.
 
 ### Without a connection
 

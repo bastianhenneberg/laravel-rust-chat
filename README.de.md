@@ -293,8 +293,9 @@ was zwischen dem Aufbau der Seite am Server und dem Abonnement gesendet wurde, u
 Reverb oder einem abgerissenen Netz. `{last}` ist die letzte Nachricht, die der Server der Seite aufgelistet hat, nicht
 die neueste, die sie zeigt: Die eigene, geschrieben, während die Seite nicht zuhörte, kann neuer sein als eine verpasste.
 Die Seiten von `chat:ui` tun das für die offene Unterhaltung, lesen die neuesten Antworten des offenen Fadens und die
-Liste neu und behalten den Faden und die älteren Nachrichten, die sie zeigten. Nach mehr als zehn verpassten Seiten
-beginnt die Unterhaltung wieder bei ihrer neuesten Seite, und die älteren werden auf Wunsch gelesen. Eine Unterhaltung,
+Liste neu und behalten den Faden und die älteren Nachrichten, die sie zeigten; `ConversationPanel` holt seine
+Unterhaltung ebenso nach. Nach mehr als zehn Seiten seit dem letzten Nachholen beginnt die Unterhaltung wieder bei
+ihrer neuesten Seite, und die älteren werden auf Wunsch gelesen. Eine Unterhaltung,
 die sie beim Zuhören öffnen, holen sie ebenso nach, wenn die Liste von einer neueren Nachricht weiß, als der Server für
 sie las.
 
@@ -455,7 +456,7 @@ Eine eigene Seite zeigt eine Unterhaltung neben ihrem Inhalt mit `ConversationPa
 und Eingabe, ohne Liste, Pins und Einstellungen; ein Faden öffnet sich auf der Seite des Chats in einem eigenen Tab. Der
 Handler der Seite liest, was das Panel braucht, mit `laravel_rust_chat::embedded(&user, conversation)` (`404` für wer
 nicht Mitglied ist) und gibt es als Prop weiter, deren Typ `ChatEmbedded` heißt. Das Panel hört den eigenen Kanal mit
-dem Echo, das die Anwendung eingerichtet hat.
+dem Echo, das die Anwendung eingerichtet hat, und holt Verpasstes nach wie die Seite des Chats.
 
 ### Ohne Verbindung
 
