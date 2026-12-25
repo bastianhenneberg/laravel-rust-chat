@@ -191,6 +191,10 @@ impl ChatAccount for User {
 }
 ```
 
+An agent at one of your laravel-rust-mcp-access entrances (`McpEntrance`) comes without a token, so `current_token()` is
+`None` for it as in the browser, and this check would give it the super powers. Leave them out where your entrance's
+`caller` builds the holder, such as with `is_super_admin: false`: an agent then acts with what the person's roles give.
+
 Each tool asks, in this order, before it reads the rest of its arguments: whether the holder may `Use` the chat and do
 what the tool does (`CreateGroups`, `CreateChannels`), and whether they are a member of the conversation it names; a
 message or a file is named together with its conversation. Who may not hears why, as the routes say it, such as that

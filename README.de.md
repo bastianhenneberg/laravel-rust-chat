@@ -197,6 +197,11 @@ impl ChatAccount for User {
 }
 ```
 
+Ein Agent an einem Eingang (`McpEntrance`) von laravel-rust-mcp-access kommt ohne Token: `current_token()` ist für ihn
+`None` wie im Browser, und diese Prüfung gäbe ihm die Sonderrechte. Lassen Sie sie dort weg, wo der `caller` Ihres
+Eingangs den Inhaber baut, etwa mit `is_super_admin: false`; ein Agent handelt dann mit dem, was die Rollen der Person
+geben.
+
 Jedes Werkzeug fragt in dieser Reihenfolge, bevor es den Rest seiner Argumente liest: ob der Inhaber den Chat nutzen
 (`Use`) und tun darf, was das Werkzeug tut (`CreateGroups`, `CreateChannels`), und ob er Mitglied der Unterhaltung ist,
 die es nennt; eine Nachricht oder eine Datei wird mit ihrer Unterhaltung genannt. Wer nicht darf, hört den Grund, wie
