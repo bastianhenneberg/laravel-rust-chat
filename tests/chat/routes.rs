@@ -288,3 +288,23 @@ async fn a_member_catches_up_after_a_message_and_nobody_else_does(app: Applicati
         .assert_json_path("has_more", false);
     Ok(())
 }
+
+/// The query string is lenient, as for every list a link can point to: a page anchor that is no message is left out.
+#[laravel::test(app = web::create_app)]
+async fn an_anchor_that_is_no_message_reads_the_newest_page(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::admin("Ada").await?;
+    let (c, first) = group_with(&ada, &[]).await?;
+    let newest = said(c, ada.member(), "Newest").await?;
+
+    for anchor in ["after", "before"] {
+        let path = format!("/chat/conversations/{c}/messages?{anchor}=first");
+        send(&app, "GET", &path, Some(&ada), None)
+            .await
+            .assert_ok()
+            .assert_json_path("messages.0.id", first)
+            .assert_json_path("messages.1.id", newest.id)
+            .assert_json_path("has_more", false);
+    }
+    Ok(())
+}
