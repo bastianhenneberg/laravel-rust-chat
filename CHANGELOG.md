@@ -4,6 +4,27 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.7.2 – 2026-12-25
+
+### Upgrading
+
+1. Run `laravel chat:ui` again.
+
+### Fixed
+
+- `ConversationPanel`, the conversation in a page of the application such as a meeting's room, catches up what it
+  missed as the chat's page does: once its channel is subscribed, after a lost connection, and from before the reader's
+  own message sent meanwhile. It caught up nothing before, so a message sent meanwhile showed only after a reload.
+- The chat in a panel that was hidden, such as a meeting's room before the reader opens it, shows the newest message once
+  it is shown, unless the reader had scrolled up. It opened at the oldest one it had loaded.
+- A page opened from what the browser kept catches up from the last message it had without a gap, not from the newest
+  it shows: one sent just before the reader's own while the page didn't listen no longer stays missing.
+- Older messages that arrive after the conversation started again from its newest page are left out instead of leaving
+  a hole before it.
+- A conversation left while it caught up no longer counts its missed messages as unread a second time.
+- After a lost connection the newest message, the reader's own, stays in view when what was caught up comes before it.
+- The README says that the limit of ten pages counts since the page last caught up.
+
 ## 0.7.1 – 2026-12-25
 
 ### Upgrading
