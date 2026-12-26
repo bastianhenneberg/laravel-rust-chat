@@ -9,13 +9,13 @@ English: [README.md](README.md)
 Das Crate enthält die Unterhaltungen und ihre Nachrichten als Rust-API und als JSON-Routen mit ihren Kanälen, Dateien,
 Sprachnachrichten und Suche, als Seiten mit dem Feature `ui`, als MCP-Werkzeuge und als signierte Webhooks.
 
-Version 0.9.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
+Version 0.10.0. Als Produkt-Paket kommt es nicht auf crates.io: Eine Anwendung bezieht ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.9.0"
+tag = "v0.10.0"
 features = ["ui", "mcp"]
 ```
 
@@ -542,32 +542,31 @@ mit Nachrichten und Dateien, gehört als `ConversationAbandoned`.
 
 **Auskunft und Übertragbarkeit (Art. 15 und 20).** `export` sammelt die eigenen Daten eines Mitglieds: seine Plätze in
 Unterhaltungen, auch verlassene; die Nachrichten, die es geschrieben und nicht gelöscht hat, mit ihren Dateien; seine
-Anrufe und die an es, ohne wer die andere Person war; wo es
-erwähnt wurde, mit dem Text der erwähnenden Nachricht, aber ohne deren Verfasser; seine Reaktionen, Lesezeichen und
-seinen Status. Antworten und Reaktionen anderer und die Mitglieder einer Unterhaltung bleiben draußen, wie es die
-Rechte anderer verlangen (Art. 15 Abs. 4). `Export::into_zip` streamt es als ein ZIP-Archiv, `export.json` und
-`files/{id}-{name}`, mit höchstens einer Datei im Speicher. Jede Person exportiert nur ihre eigenen Daten, mit dem
-Recht `Export`: auf der Seite (`GET /export`), über `chat_export` oder, für jemanden, der sich nicht mehr anmeldet,
-mit `laravel chat:export --person {id} --to {datei}`. Jeder Export wird als `ChatExported` gehört, der auf der
-Konsole mit `on_the_console`.
+Anrufe und die an es, ohne wer die andere Person war; wo es erwähnt wurde, mit dem Text der erwähnenden Nachricht, aber
+ohne deren Verfasser; seine Reaktionen, Lesezeichen und seinen Status. Antworten und Reaktionen anderer und die
+Mitglieder einer Unterhaltung bleiben draußen, wie es die Rechte anderer verlangen (Art. 15 Abs. 4). `Export::into_zip`
+streamt es als ein ZIP-Archiv, `export.json` und `files/{id}-{name}`, mit höchstens einer Datei im Speicher. Jede Person
+exportiert nur ihre eigenen Daten, mit dem Recht `Export`: auf der Seite (`GET /export`), über `chat_export` oder, für
+jemanden, der sich nicht mehr anmeldet, mit `laravel chat:export --person {id} --to {datei}`. Jeder Export wird als
+`ChatExported` gehört, der auf der Konsole mit `on_the_console`.
 
 **Löschung (Art. 17).** Wird ein Konto gelöscht, beendet die Anwendung seine Sitzungen und Tokens und schickt dann
 `ForgetMember::new(member)` los oder ruft `forget_member` auf. Das Mitglied wird zuerst aus jeder Unterhaltung genommen,
 sodass eine Nachricht, die es währenddessen noch sendet, abgelehnt oder mit dem Rest vergessen wird. Seine Nachrichten
-werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text und Dateien, sodass die Fäden, zu denen sie
-gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen, Lesezeichen, Entwürfe, Einstellungen, sein Status
-und seine Anwesenheit werden gelöscht, ebenso Reaktionen, Anheftungen und Lesezeichen anderer auf seinen Nachrichten.
-Von jeder Mitgliedschaft bleibt ein leerer Platz, als vergessen markiert, sodass `sync_channel` es nie wieder aufnimmt,
-auch solange `ChatContext::members` es noch nennt; gelöschte Konten lässt man dort trotzdem aus, weil ein später
-geöffneter Kanal sie aufnähme. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst beigetreten ist. Ist
-in einer Direktnachricht, einer Gruppe oder einem Kanal ohne Bezug niemand mehr, wird die Unterhaltung ganz gelöscht,
-weil niemand sie mehr lesen könnte, und als `ConversationAbandoned` gehört; der Kanal eines Bezugs bleibt, weil die
-Anwendung Mitglieder zurückholen kann. Wo andere es erwähnt haben, bleibt der Text, wie er geschrieben wurde, und die
-Seite nennt es „Gelöschtes Konto“ (`Message::forgotten`); eine solche Nachricht lässt sich weiter bearbeiten. Es geht
-500 Nachrichten auf einmal an, darf erneut laufen, wobei es zu Ende bringt, was ein gescheiterter Lauf übrig ließ, und
-wird von den Mitgliedern als `MessagesForgotten`, von der Anwendung als `MemberForgotten` gehört. Eine Ankündigung oder
-ein Webhook, schon in der Warteschlange, kann noch einen Text von ihm tragen. Ein Konto zu sperren ist etwas anderes:
-Sein Name bleibt, und seine Nachrichten auch.
+werden zu Grabsteinen eines gelöschten Kontos, ohne Verfasser, Text und Dateien, ebenso die Zeilen seiner Anrufe, sodass
+die Fäden, zu denen sie gehörten, lesbar bleiben; seine Erwähnungen, Reaktionen, Anheftungen, Lesezeichen, Entwürfe,
+Einstellungen, sein Status und seine Anwesenheit werden gelöscht, ebenso Reaktionen, Anheftungen und Lesezeichen anderer
+auf seinen Nachrichten. Von jeder Mitgliedschaft bleibt ein leerer Platz, als vergessen markiert, sodass `sync_channel`
+es nie wieder aufnimmt, auch solange `ChatContext::members` es noch nennt; gelöschte Konten lässt man dort trotzdem aus,
+weil ein später geöffneter Kanal sie aufnähme. Eine Unterhaltung ohne Besitzer geht an das Mitglied, das ihr zuerst
+beigetreten ist. Ist in einer Direktnachricht, einer Gruppe oder einem Kanal ohne Bezug niemand mehr, wird die
+Unterhaltung ganz gelöscht, weil niemand sie mehr lesen könnte, und als `ConversationAbandoned` gehört; der Kanal eines
+Bezugs bleibt, weil die Anwendung Mitglieder zurückholen kann. Wo andere es erwähnt haben, bleibt der Text, wie er
+geschrieben wurde, und die Seite nennt es „Gelöschtes Konto“ (`Message::forgotten`); eine solche Nachricht lässt sich
+weiter bearbeiten. Es geht 500 Nachrichten auf einmal an, darf erneut laufen, wobei es zu Ende bringt, was ein
+gescheiterter Lauf übrig ließ, und wird von den Mitgliedern als `MessagesForgotten`, von der Anwendung als
+`MemberForgotten` gehört. Eine Ankündigung oder ein Webhook, schon in der Warteschlange, kann noch einen Text von ihm
+tragen. Ein Konto zu sperren ist etwas anderes: Sein Name bleibt, und seine Nachrichten auch.
 
 Die Ereignisse fürs Protokoll: `ChatPruned`, `ChatExported`, `MemberForgotten` und `ConversationAbandoned`, die nicht
 gesendet werden, und `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` und `MessagesForgotten`,
@@ -614,7 +613,7 @@ die gesendet werden.
   wartete jede höchstens 0,9 bis 1,5 s (PostgreSQL, MySQL, MariaDB); mit 50 ms mehr in `may` 3,3 bis 4,1 s; mit 1,1 s
   mehr endet ein Aufruf nach 30 s mit `503`. Über die Routen fragt der Chat die Anwendung vor der Sperre, und eine
   Öffnung wartete höchstens 0,3 bis 0,6 s. Halte diese Antworten schnell.
-- Lesebestätigungen je Person, Vorschaubilder, Anrufe und ein Status, der offline erscheint, kommen später.
+- Lesebestätigungen je Person, Vorschaubilder, angenommene Anrufe und ein Status, der offline erscheint, kommen später.
 
 ## Entwickeln
 

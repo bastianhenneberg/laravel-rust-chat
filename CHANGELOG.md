@@ -4,6 +4,46 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.10.0 – 2026-12-26
+
+A call nobody took stands as a line in the direct conversation of the two, and a page kept in the browser misses no
+message any more.
+
+### Upgrading
+
+1. Raise laravel-rust-mcp-access to 0.15.2 in the same step.
+2. Run `laravel migrate`: `chat_messages` gets the columns of a call.
+3. Run `laravel chat:ui` and `laravel wayfinder:generate` again.
+4. Look at each `match` over `MessageKind`: the new `Call` goes into its wildcard arm, and such a message has neither
+   author nor text.
+5. A client of the MCP tools that sends a field a tool doesn't know is refused now, with the field's name.
+
+### Added
+
+- `post_call(CallRecord::missed(id, caller, other, rang_at))` writes a call nobody took into the direct conversation
+  of the two, once per `CallId`. The message, of the new kind `MessageKind::Call`, has no author and no text but a
+  `call` with the caller, the outcome and when it rang, so each page says it in its reader's language. It is unread
+  only for who was called. The members' pages hear of it; `ChatEvents` and webhooks don't, as the application tells of
+  the call itself. A caller who is forgotten leaves nothing of the call, and `Export::calls` holds a member's calls
+  without who the other one was.
+- The page shows such a call to who was called as missed, and to the caller as not answered, also in the list. The slot
+  `callBack` of `ChatSlots` stands beside a missed one, such as a button of the application that calls back.
+
+### Changed
+
+- Built on laravel-rust-mcp-access 0.15.2 and laravel-rust-support 0.2.2. A tool refuses a field it doesn't know, with
+  its name, instead of passing over it.
+
+### Fixed
+
+- What the browser keeps of a conversation has no gap any more after a message the page missed, before its channel was
+  subscribed or while the connection was lost: the page reads what is missing. A conversation that missed more than a
+  page is kept from its newest page on instead of being forgotten, and of two changes at the same time none is lost.
+- The page says why the server refused a change in the language the server answered in, instead of only that it isn't
+  allowed.
+- A history that is closed while it still scrolls, such as the chat in a meeting's room, is where the reader left it
+  once it is shown again, instead of at its end.
+
 ## 0.9.0 – 2026-12-26
 
 The tools run on laravel-rust-mcp-access 0.15, whose areas are abilities with an English label made by `text!`.

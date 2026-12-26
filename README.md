@@ -8,13 +8,13 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds the conversations and their messages as a Rust API and as JSON routes with their channels, files,
 voice messages and search, as pages with the feature `ui`, as MCP tools and as signed webhooks.
 
-Version 0.9.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.10.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit.
 
 ```toml
 [dependencies.laravel-rust-chat]
 git = "https://github.com/bastianhenneberg/laravel-rust-chat.git"
-tag = "v0.9.0"
+tag = "v0.10.0"
 features = ["ui", "mcp"]
 ```
 
@@ -506,32 +506,30 @@ with all its messages and files, for a moderator; the page asks first. They are 
 nobody can bring anyone back into it, and nobody could read it any more: it goes whole at once, with its messages and
 files, heard as `ConversationAbandoned`.
 
-**Access and portability (Art. 15 and 20).** `export` gathers a member's own data: their places in conversations,
-those they left included; the messages they wrote and didn't delete, with their files; the calls they made and got,
-without who the other one was; where they were mentioned,
-with the mentioning message's text but not its author; their reactions, bookmarks and status. Others' replies,
-reactions and the members of a conversation stay out, as the rights of others ask (Art. 15(4)). `Export::into_zip`
-streams it as one ZIP archive, `export.json` and `files/{id}-{name}`, holding one file in memory at a time. Each person
-exports only their own, with the right `Export`: on the page (`GET /export`), through `chat_export`, or for someone who
-no longer signs in with `laravel chat:export --person {id} --to {file}`. Every export is heard as `ChatExported`, the
-console's with `on_the_console`.
+**Access and portability (Art. 15 and 20).** `export` gathers a member's own data: their places in conversations, those
+they left included; the messages they wrote and didn't delete, with their files; the calls they made and got, without
+who the other one was; where they were mentioned, with the mentioning message's text but not its author; their
+reactions, bookmarks and status. Others' replies, reactions and the members of a conversation stay out, as the rights of
+others ask (Art. 15(4)). `Export::into_zip` streams it as one ZIP archive, `export.json` and `files/{id}-{name}`,
+holding one file in memory at a time. Each person exports only their own, with the right `Export`: on the page (`GET
+/export`), through `chat_export`, or for someone who no longer signs in with `laravel chat:export --person {id} --to
+{file}`. Every export is heard as `ChatExported`, the console's with `on_the_console`.
 
 **Erasure (Art. 17).** When an account is deleted, the application ends its sessions and tokens, then dispatches
 `ForgetMember::new(member)` or calls `forget_member`. The member is taken out of each conversation first, so a message
 they still send meanwhile is refused or forgotten with the rest. Their messages become tombstones of a deleted account,
 without author, text or files, and so do the lines of the calls they made, so the threads they were part of stay
-readable; their mentions, reactions, pins,
-bookmarks, drafts, settings, status and presence are deleted, and so are others' reactions, pins and bookmarks on their
-messages. Of each membership an empty place stays, marked as forgotten, so that `sync_channel` never takes them in
-again, even while `ChatContext::members` still names them; leave deleted accounts out there all the same, as a channel
-opened later would take them in. A conversation left without an owner goes to the member who joined it first. A direct
-conversation, a group or a channel without a context in which nobody is left goes whole, as nobody could read it any
-more, and is heard as `ConversationAbandoned`; the channel of a context stays, as the application may bring members back
-into it. Where others mentioned them, the text stays as written, and the page names them "Deleted account"
-(`Message::forgotten`); such a message can still be edited. It goes 500 messages at a time, may run again, finishing
-what a failed run left, and is heard as `MessagesForgotten` by the members and as `MemberForgotten` by the application.
-An announcement or webhook already queued may still carry a text of theirs. Barring an account is not the same: its name
-stays, and so do its messages.
+readable; their mentions, reactions, pins, bookmarks, drafts, settings, status and presence are deleted, and so are
+others' reactions, pins and bookmarks on their messages. Of each membership an empty place stays, marked as forgotten,
+so that `sync_channel` never takes them in again, even while `ChatContext::members` still names them; leave deleted
+accounts out there all the same, as a channel opened later would take them in. A conversation left without an owner goes
+to the member who joined it first. A direct conversation, a group or a channel without a context in which nobody is left
+goes whole, as nobody could read it any more, and is heard as `ConversationAbandoned`; the channel of a context stays,
+as the application may bring members back into it. Where others mentioned them, the text stays as written, and the page
+names them "Deleted account" (`Message::forgotten`); such a message can still be edited. It goes 500 messages at a time,
+may run again, finishing what a failed run left, and is heard as `MessagesForgotten` by the members and as
+`MemberForgotten` by the application. An announcement or webhook already queued may still carry a text of theirs.
+Barring an account is not the same: its name stays, and so do its messages.
 
 The events for the audit log: `ChatPruned`, `ChatExported`, `MemberForgotten` and `ConversationAbandoned`, which aren't
 broadcast, and `ConversationArchived`, `ConversationUnarchived`, `ConversationDeleted` and `MessagesForgotten`, which
@@ -576,7 +574,7 @@ are.
   (PostgreSQL, MySQL, MariaDB); with 50 ms more in `may`, 3.3 to 4.1 s; with 1.1 s more, a call ends after 30 s with
   `503`. Over the routes the application is asked before the lock, and an opening waited at most 0.3 to 0.6 s. Keep
   these answers fast.
-- Read receipts per person, thumbnails, calls and a status that appears offline come later.
+- Read receipts per person, thumbnails, calls that were taken and a status that appears offline come later.
 
 ## Developing
 
