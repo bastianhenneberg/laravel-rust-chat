@@ -58,6 +58,31 @@ describe('the wording', () => {
         }
     });
 
+    it('shows why the server refused a change as it came, in the language the server answered in', () => {
+        const de = translate('de');
+        const german: Record<string, string> = serverGerman;
+
+        for (const [name, text] of serverMessages()) {
+            expect(errorText(de, new ChatRefusal(403, {}, german[text])), name).toBe(german[text]);
+        }
+        expect(errorText(de, new ChatRefusal(403, {}, 'Nur im Büro.'))).toBe('Nur im Büro.');
+    });
+
+    it.each(['', 'Forbidden', 'This action is unauthorized.', 'Invalid signature.'])(
+        'says in the reader’s language that it isn’t allowed when the refusal gives no reason but “%s”',
+        (message) => {
+            expect(errorText(translate('de'), new ChatRefusal(403, {}, message))).toBe(
+                messages.de['chat.errors.forbidden'],
+            );
+        },
+    );
+
+    it('says what another status means, never the server’s own words for it', () => {
+        expect(errorText(translate('de'), new ChatRefusal(500, {}, 'Server Error'))).toBe(
+            messages.de['chat.errors.unknown'],
+        );
+    });
+
     it('shows an error the application translated already as it came, and a refusal without one by its status', () => {
         const de = translate('de-AT');
 

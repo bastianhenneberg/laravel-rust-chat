@@ -431,6 +431,9 @@ const byServerText: Record<string, MessageKey> = Object.fromEntries(
         .map(([key, text]) => [text.replaceAll('’', "'"), key as MessageKey]),
 );
 
+/** What the framework answers a refusal with when nobody gave a reason, in English whatever the reader's language. */
+const WITHOUT_A_REASON = new Set(['', 'Forbidden', 'This action is unauthorized.', 'Invalid signature.']);
+
 /** What went wrong, in the reader's language: the first field's error, or why the request was refused. */
 export function errorText(t: Translate, reason: ChatRefusal | string): string {
     if (typeof reason === 'string') {
@@ -448,7 +451,7 @@ export function errorText(t: Translate, reason: ChatRefusal | string): string {
         case 0:
             return t('chat.errors.network');
         case 403:
-            return t('chat.errors.forbidden');
+            return WITHOUT_A_REASON.has(reason.message) ? t('chat.errors.forbidden') : reason.message;
         case 404:
             return t('chat.errors.not_found');
         case 413:

@@ -86,7 +86,8 @@ async fn the_channel_of_a_context_is_opened_or_joined_as_the_application_says(ap
 
     opened.assert_created();
     joined.assert_created();
-    closed.assert_forbidden();
+    // The page knows a refusal without a reason by the framework's word for it (`errorText` in `i18n.ts`).
+    closed.assert_forbidden().assert_json_path("message", "Forbidden");
     let id = opened.json()["id"].as_i64().unwrap();
     assert_eq!(joined.json()["id"].as_i64(), Some(id));
     assert_eq!(members_of(id).await?, 2);
