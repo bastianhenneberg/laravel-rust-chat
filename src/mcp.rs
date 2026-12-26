@@ -3,7 +3,7 @@
 //! The tools call the functions the routes call. An AI agent of the application uses them with its own token, as
 //! itself.
 //!
-//! Each tool asks the application whether the token's holder may use the chat and do what the tool does, as every
+//! Each tool asks the application whether the holder may use the chat and do what the tool does, as every
 //! route does, and answers "you may not do that" to anyone who may not, before it reads its arguments. A tool that
 //! names a conversation then answers "not found" to anyone who isn't a member of it, and only then reads the rest of
 //! its arguments. A message or a file is named with its conversation: `conversation` and `message`.
@@ -62,6 +62,10 @@ use crate::{
 /// less than in the browser, such as one where a super admin holds their super powers only through a token that opens
 /// an area for them, answers there as the token of the current request lets them act: with
 /// `laravel_rust_api_tokens::current_token()`, which is the token of the MCP call.
+///
+/// An agent at one of the application's MCP entrances (`McpEntrance`) calls without a token: `current_token()` is
+/// `None` for it, as in the browser. Where its entrance's `caller` builds the holder, leave out whatever the person
+/// holds only in the browser, such as a super admin's powers.
 ///
 /// An AI agent is an account of its own, such as a service account, whose [`ChatAccount::member`] is
 /// [`Member::Agent`]: it writes as itself, with the rights the application gives it. The signed addresses the tools

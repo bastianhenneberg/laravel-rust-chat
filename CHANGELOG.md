@@ -17,6 +17,11 @@ chat's code stays the same.
 
 - Built on laravel-rust-mcp-access 0.15 and laravel-rust-support 0.2.1.
 
+### Documentation
+
+- `ChatHolder` says that an agent at an MCP entrance calls without a token, and what that means for a super admin's
+  powers.
+
 ## 0.8.0 – 2026-12-25
 
 The tools run on laravel-rust-mcp-access 0.14, whose entrances let in agents the application checks itself.
@@ -25,9 +30,9 @@ The tools run on laravel-rust-mcp-access 0.14, whose entrances let in agents the
 
 Raise laravel-rust-mcp-access to 0.14 in the same step and run `laravel migrate`, as its upgrade notes describe. The
 tools need nothing more: an agent at an entrance acts as the person its entrance names, with that account's `may` and
-membership. A `may` that keeps a super admin's powers to the browser and to tokens that open an area for them by asking
-whether `current_token()` is `None` gives them to such an agent as well, which comes without a token: leave them out
-where your entrance's `caller` builds the holder (README, MCP).
+membership. An agent comes without a token, so `current_token()` is `None` for it, as in the browser. If your `may`
+grants a super admin's powers when there is no token, an agent gets them too: leave them out where your entrance's
+`caller` builds the holder (README, MCP).
 
 ### Changed
 
