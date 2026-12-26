@@ -11,9 +11,9 @@ use laravel::event;
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    ClientRef, Context, ConversationAbandoned, ConversationId, Emoji, Member, MembersChanged, NewChannel, NewMessage,
-    append, archive_context, bookmark, delete, edit, forget_member, join_channel, mark_read, membership_of,
-    open_channel, open_direct, pin, react, remove_member, send,
+    CallId, CallRecord, ClientRef, Context, ConversationAbandoned, ConversationId, Emoji, Member, MembersChanged,
+    NewChannel, NewMessage, append, archive_context, bookmark, delete, edit, forget_member, join_channel, mark_read,
+    membership_of, open_channel, open_direct, pin, post_call, react, remove_member, send,
 };
 
 use crate::common::{self, ADA, GRACE, ROBOT, body, count, group_of, rows_of, said, unread};
@@ -40,6 +40,19 @@ async fn two_changes_at_the_same_time_wait_for_each_other(app: Application) -> l
     }
     assert_eq!(count("chat_conversations").await?, u64::try_from(ROUNDS * 2).unwrap());
     assert_eq!(count("chat_members").await?, u64::try_from(ROUNDS * 4).unwrap());
+
+    for round in 0..ROUNDS {
+        let call = CallRecord::missed(
+            CallId::new(round),
+            Member::Person(200 + round),
+            Member::Person(300 + round),
+            laravel::now().timestamp(),
+        );
+        let (first, second) = tokio::join!(post_call(call), post_call(call));
+        let (first, second) = (first?, second?);
+        assert_eq!(first.message.id, second.message.id, "round {round}");
+        assert!(first.is_new != second.is_new, "round {round}");
+    }
 
     let group = group_of(&[GRACE]).await?;
     for round in 0..ROUNDS {

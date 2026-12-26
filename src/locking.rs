@@ -181,11 +181,16 @@ pub(crate) async fn message_not_deleted(id: MessageId) -> laravel::Result<()> {
     is_there.then_some(()).or_abort(404)
 }
 
-/// Now, as the database stores it: cut to the connection's precision, so that what a change returns equals what a
-/// read gives back later.
+/// Now, as the database stores it.
 pub(crate) fn now() -> laravel::Result<Timestamp> {
+    as_stored(laravel::now().timestamp())
+}
+
+/// `time` as the database stores it: cut to the connection's precision, so that what a change returns equals what a
+/// read gives back later.
+pub(crate) fn as_stored(time: Timestamp) -> laravel::Result<Timestamp> {
     let precision = db::default_connection()?.configuration().time_precision.min(9);
     let step = 10_i128.pow(9 - u32::from(precision));
-    let nanos = laravel::now().timestamp().as_nanosecond();
+    let nanos = time.as_nanosecond();
     Ok(Timestamp::from_nanosecond(nanos - nanos.rem_euclid(step))?)
 }

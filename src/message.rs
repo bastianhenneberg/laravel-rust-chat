@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use laravel::{Enum, Newtype};
 use serde::{Deserialize, Serialize};
 
-use crate::{Attachment, Body, ConversationId, Emoji, Member, NewAttachment, ParseError};
+use crate::{Attachment, Body, Call, ConversationId, Emoji, Member, NewAttachment, ParseError};
 
 /// The key of a message. Within a conversation, a later message has a greater key.
 ///
@@ -53,6 +53,8 @@ pub enum MessageKind {
     Transcript,
     /// Spoken, with its words written down.
     Voice,
+    /// A call between the two members of a direct conversation, without an author or a text: [`Message::call`].
+    Call,
 }
 
 /// A message, with the reactions to it and the files sent with it.
@@ -66,12 +68,14 @@ pub struct Message {
     /// Its conversation.
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub conversation_id: ConversationId,
-    /// Who wrote it; nothing for a system message.
+    /// Who wrote it; nothing for a system message or a call.
     pub author: Option<Member>,
     /// What kind of message it is.
     pub kind: MessageKind,
     /// Its text; nothing for a message of only files, and once it was deleted.
     pub body: Option<Body>,
+    /// The call it tells of; nothing for any other message, and once it was deleted.
+    pub call: Option<Call>,
     /// The message whose thread it replies in.
     #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub thread_root_id: Option<MessageId>,
@@ -101,6 +105,35 @@ pub struct Message {
     /// The members its text mentions whose account is gone since, as [`forget_member`](crate::forget_member) took
     /// them out: a page shows them as a deleted account.
     pub forgotten: Vec<Member>,
+}
+
+impl Message {
+    /// A message sent `now`, with nothing in it yet.
+    pub(crate) const fn just_sent(
+        id: MessageId,
+        conversation_id: ConversationId,
+        kind: MessageKind,
+        now: Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            conversation_id,
+            author: None,
+            kind,
+            body: None,
+            call: None,
+            thread_root_id: None,
+            thread_reply_count: 0,
+            thread_last_reply_at: None,
+            edited_at: None,
+            deleted_at: None,
+            client_ref: None,
+            created_at: now,
+            reactions: Vec::new(),
+            attachments: Vec::new(),
+            forgotten: Vec::new(),
+        }
+    }
 }
 
 /// The members who reacted to a message with one emoji, in the order they did.

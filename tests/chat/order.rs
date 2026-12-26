@@ -4,10 +4,11 @@
 use laravel::db::{self, Driver, col, values};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    Context, Emoji, NewChannel, NewMessage, Preferences, add_members, add_members_as_moderator, append, archive,
-    archive_as_moderator, bookmark, delete, delete_as_moderator, delete_conversation, edit, forget_member,
-    join_channel, mark_read, open_channel, open_direct, pin, prune, react, remove_member, remove_member_as_moderator,
-    save_draft, send, set_preferences, unarchive, unarchive_as_moderator, unbookmark, unpin, unreact,
+    CallId, CallRecord, Context, Emoji, NewChannel, NewMessage, Preferences, add_members, add_members_as_moderator,
+    append, archive, archive_as_moderator, bookmark, delete, delete_as_moderator, delete_conversation, edit,
+    forget_member, join_channel, mark_read, open_channel, open_direct, pin, post_call, prune, react, remove_member,
+    remove_member_as_moderator, save_draft, send, set_preferences, unarchive, unarchive_as_moderator, unbookmark,
+    unpin, unreact,
 };
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, recording, said};
@@ -176,6 +177,25 @@ async fn deleting_a_conversation_nobody_is_left_in_locks_it_first(_app: Applicat
     prune().await?;
     assert_each_conversation_locked_first(&statements.lock().unwrap());
     assert_eq!(common::count("chat_conversations").await?, 0);
+    Ok(())
+}
+
+// A call may open its conversation, so it takes its turn on the row all openings share before anything else is read.
+#[laravel::test(app = common::create_app)]
+async fn a_call_waits_for_other_openings_before_it_reads_or_writes(_app: Application) -> laravel::Result<()> {
+    let statements = recording();
+    post_call(CallRecord::missed(
+        CallId::new(7),
+        ADA,
+        GRACE,
+        laravel::now().timestamp(),
+    ))
+    .await?;
+
+    let queries = crate::common::queries(&statements);
+    let on_sqlite = usize::from(statements.lock().unwrap()[0].0 == Driver::Sqlite);
+    assert!(queries[on_sqlite].contains("chat_locks"), "{queries:#?}");
+    assert!(queries[on_sqlite + 1].contains("chat_conversations"), "{queries:#?}");
     Ok(())
 }
 

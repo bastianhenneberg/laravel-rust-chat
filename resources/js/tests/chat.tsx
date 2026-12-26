@@ -38,6 +38,7 @@ export function message(id: number, author: ChatMember, text: string, conversati
         author,
         kind: 'text',
         body: text,
+        call: null,
         document: { blocks: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
         thread_root_id: null,
         thread_reply_count: 0,

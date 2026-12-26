@@ -4,6 +4,7 @@
 mod appending;
 mod archiving;
 mod broadcasts;
+mod calls;
 mod common;
 mod concurrency;
 mod counting;

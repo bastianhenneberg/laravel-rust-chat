@@ -653,6 +653,15 @@ pub(crate) async fn touch(conversation: ConversationId) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Makes the message `id`, sent `now`, the conversation's newest.
+pub(crate) async fn now_newest(conversation: ConversationId, id: MessageId, now: Timestamp) -> laravel::Result<()> {
+    db::table("chat_conversations")
+        .filter(col("id").eq(conversation))
+        .update(values! { last_message_id: id, last_activity_at: now, updated_at: now })
+        .await?;
+    Ok(())
+}
+
 /// A conversation as one of its members sees it: with their place in it and who else belongs to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]

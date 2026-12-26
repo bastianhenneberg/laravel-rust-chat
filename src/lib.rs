@@ -47,6 +47,7 @@ mod application;
 mod archiving;
 mod attachment;
 mod body;
+mod calls;
 mod columns;
 mod context;
 mod conversation;
@@ -97,6 +98,7 @@ pub use archiving::{
 };
 pub use attachment::{Attachment, AttachmentId, FileName, NewAttachment, Uploads, attachment};
 pub use body::{Block, Body, Document, Inline, MAX_BODY_CHARS, MAX_MENTIONS, MAX_NESTING};
+pub use calls::{Call, CallId, CallOutcome, CallRecord, post_call};
 pub use context::Context;
 pub use conversation::{Conversation, ConversationId, ConversationKind, Membership, Notify, Role};
 pub use conversations::{
@@ -113,8 +115,8 @@ pub use events::{
     ReadUpTo, StatusChanged, Typing,
 };
 pub use export::{
-    Export, ExportedBookmark, ExportedConversation, ExportedFile, ExportedMention, ExportedMessage, ExportedReaction,
-    export,
+    CallDirection, Export, ExportedBookmark, ExportedCall, ExportedConversation, ExportedFile, ExportedMention,
+    ExportedMessage, ExportedReaction, export,
 };
 pub use forgetting::{ForgetMember, Forgotten, forget_member};
 pub use history::{

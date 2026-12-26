@@ -77,6 +77,7 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | Funktion | Was sie tut |
 |---|---|
 | `send(conversation, author, NewMessage::text(body))` | Sendet eine Nachricht; `.in_thread_of(root)` antwortet in einem Faden, `.with_client_ref(key)` sendet sie einmal, wie oft der Client es auch wiederholt. `NewMessage::transcript(body)` hält fest, was in einem Gespräch gesagt wurde |
+| `post_call(CallRecord::missed(id, caller, other, rang_at))` | Schreibt einen Anruf, den niemand annahm, in die Direktunterhaltung der beiden, einmal je `CallId`: eine Zeile mit der Zeit des Anrufs, ohne Verfasser, ungelesen nur für die angerufene Person. Von dem Anruf benachrichtigt die Anwendung selbst, nicht die Ereignisse und Webhooks des Chats. Gehört in einen Job in der Queue, nachdem die eigene Transaktion abgeschlossen ist |
 | `edit(message, author, body)` | Der Verfasser ändert eine Nachricht; eine neue Erwähnung muss ein Mitglied nennen, eine bisherige bleibt |
 | `delete(message, author)` | Der Verfasser löscht eine Nachricht: ein Grabstein ohne Text, Reaktionen, Pins und Lesezeichen behält ihren Platz |
 | `react(message, member, emoji)`, `unreact(…)` | Eine Reaktion mit einem Emoji, höchstens 20 verschiedene je Mitglied und Nachricht |
@@ -534,7 +535,8 @@ Bezug, kann niemand mehr jemanden hineinholen und niemand die Unterhaltung mehr 
 mit Nachrichten und Dateien, gehört als `ConversationAbandoned`.
 
 **Auskunft und Übertragbarkeit (Art. 15 und 20).** `export` sammelt die eigenen Daten eines Mitglieds: seine Plätze in
-Unterhaltungen, auch verlassene; die Nachrichten, die es geschrieben und nicht gelöscht hat, mit ihren Dateien; wo es
+Unterhaltungen, auch verlassene; die Nachrichten, die es geschrieben und nicht gelöscht hat, mit ihren Dateien; seine
+Anrufe und die an es, ohne wer die andere Person war; wo es
 erwähnt wurde, mit dem Text der erwähnenden Nachricht, aber ohne deren Verfasser; seine Reaktionen, Lesezeichen und
 seinen Status. Antworten und Reaktionen anderer und die Mitglieder einer Unterhaltung bleiben draußen, wie es die
 Rechte anderer verlangen (Art. 15 Abs. 4). `Export::into_zip` streamt es als ein ZIP-Archiv, `export.json` und

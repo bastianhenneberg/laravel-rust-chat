@@ -8,8 +8,9 @@ use laravel::time::Timestamp;
 use crate::conversations::LeftHow;
 use crate::member::MemberKind;
 use crate::{
-    Attachment, AttachmentId, Body, ClientRef, Context, Conversation, ConversationId, ConversationKind, Draft, Emoji,
-    FileName, Member, Membership, Message, MessageId, MessageKind, Notify, Reactions, ReadUpTo, Role, Title,
+    Attachment, AttachmentId, Body, Call, CallId, CallOutcome, ClientRef, Context, Conversation, ConversationId,
+    ConversationKind, Draft, Emoji, FileName, Member, Membership, Message, MessageId, MessageKind, Notify, Reactions,
+    ReadUpTo, Role, Title,
 };
 
 #[derive(Debug, FromRow)]
@@ -145,11 +146,30 @@ pub(crate) struct MessageRow {
     pub(crate) deleted_at: Option<Timestamp>,
     client_ref: Option<ClientRef>,
     pub(crate) created_at: Timestamp,
+    call_id: Option<CallId>,
+    caller_kind: Option<MemberKind>,
+    caller_id: Option<i64>,
+    call_outcome: Option<CallOutcome>,
+    called_at: Option<Timestamp>,
 }
 
 impl MessageRow {
     pub(crate) fn author(&self) -> Option<Member> {
         Some(Member::from_columns(self.author_kind?, self.author_id?))
+    }
+
+    pub(crate) fn call(&self) -> Option<Call> {
+        Some(Call {
+            id: self.call_id?,
+            caller: Member::from_columns(self.caller_kind?, self.caller_id?),
+            outcome: self.call_outcome?,
+            at: self.called_at?,
+        })
+    }
+
+    /// The member who never has it unread, as it came from them: its author, or who called.
+    pub(crate) fn sender(&self) -> Option<Member> {
+        self.author().or_else(|| self.call().map(|call| call.caller))
     }
 
     /// The message as `viewer` reads it: the key its author gave it only when `viewer` is the author.
@@ -161,12 +181,14 @@ impl MessageRow {
         forgotten: Vec<Member>,
     ) -> Message {
         let author = self.author();
+        let call = self.call();
         Message {
             id: self.id,
             conversation_id: self.conversation_id,
             author,
             kind: self.kind,
             body: self.body,
+            call,
             thread_root_id: self.thread_root_id,
             thread_reply_count: self.thread_reply_count,
             thread_last_reply_at: self.thread_last_reply_at,

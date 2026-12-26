@@ -5,8 +5,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 
 use crate::attachment::is_recording;
-use crate::conversations::touch;
-use crate::erasing::remove_files_after_commit;
+use crate::conversations::{now_newest, touch};
+use crate::erasing::{remove_files_after_commit, tombstone_values};
 use crate::events::{MessageAppended, MessageDeleted, MessageEdited, MessageSent};
 use crate::http::parsed;
 use crate::locking::{ATTEMPTS, conversation_of, hearing, locked, membership, now, recipients, still_open};
@@ -105,31 +105,15 @@ pub async fn send(conversation: ConversationId, author: Member, message: NewMess
                 .update(values! { thread_reply_count: col("thread_reply_count") + 1, thread_last_reply_at: now })
                 .await?;
         }
-        db::table("chat_conversations")
-            .filter(col("id").eq(conversation.id))
-            .update(values! {
-                last_message_id: id,
-                last_activity_at: now,
-                updated_at: now,
-            })
-            .await?;
+        now_newest(conversation.id, id, now).await?;
 
         let sent = Message {
-            id,
-            conversation_id: conversation.id,
             author: Some(author),
-            kind: message.kind,
             body: message.body,
             thread_root_id: message.thread_root,
-            thread_reply_count: 0,
-            thread_last_reply_at: None,
-            edited_at: None,
-            deleted_at: None,
             client_ref: message.client_ref,
-            created_at: now,
-            reactions: Vec::new(),
             attachments,
-            forgotten: Vec::new(),
+            ..Message::just_sent(id, conversation.id, message.kind, now)
         };
         let hearing = hearing(std::iter::once(author).chain(others.iter().map(MemberRow::member)).collect()).await?;
         MessageSent {
@@ -362,7 +346,7 @@ async fn tombstone(id: MessageId, by: Member, deleter: Deleter) -> laravel::Resu
 
         db::table("chat_messages")
             .filter(col("id").eq(id))
-            .update(values! { body: None::<String>, search_text: None::<String>, deleted_at: now()? })
+            .update(tombstone_values()?)
             .await?;
         for table in [
             "chat_mentions",
@@ -378,8 +362,8 @@ async fn tombstone(id: MessageId, by: Member, deleter: Deleter) -> laravel::Resu
             .filter(col("conversation_id").eq(conversation.id))
             .filter(col("left_at").is_null())
             .filter(not_read(id));
-        if let Some(author) = message.author() {
-            readers = readers.filter(!author.is_in_columns("member"));
+        if let Some(sender) = message.sender() {
+            readers = readers.filter(!sender.is_in_columns("member"));
         }
         readers.update(unread_change(message.thread_root_id, -1)).await?;
         if let Some(root) = message.thread_root_id {

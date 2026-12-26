@@ -73,6 +73,7 @@ let sent = send(conversation, ada, NewMessage::text(Body::parse("Hi <@p:2>, **we
 | Function | What it does |
 |---|---|
 | `send(conversation, author, NewMessage::text(body))` | Sends a message; `.in_thread_of(root)` replies in a thread, `.with_client_ref(key)` sends it once however often the client retries. `NewMessage::transcript(body)` holds what was said in a call |
+| `post_call(CallRecord::missed(id, caller, other, rang_at))` | Writes a call nobody took into the direct conversation of the two, once per `CallId`: a line with the time it rang, without an author, unread only for who was called. Your application tells them of the call itself; the chat's events and webhooks don't. Call it in a queued job after your transaction committed |
 | `edit(message, author, body)` | Its author changes a message; a mention it adds must be of a member, one it had stays |
 | `delete(message, author)` | Its author deletes a message: a tombstone without its text, reactions, pins and bookmarks keeps its place |
 | `react(message, member, emoji)`, `unreact(…)` | A reaction with an emoji, at most 20 different ones per member and message |
@@ -500,7 +501,8 @@ nobody can bring anyone back into it, and nobody could read it any more: it goes
 files, heard as `ConversationAbandoned`.
 
 **Access and portability (Art. 15 and 20).** `export` gathers a member's own data: their places in conversations,
-those they left included; the messages they wrote and didn't delete, with their files; where they were mentioned,
+those they left included; the messages they wrote and didn't delete, with their files; the calls they made and got,
+without who the other one was; where they were mentioned,
 with the mentioning message's text but not its author; their reactions, bookmarks and status. Others' replies,
 reactions and the members of a conversation stay out, as the rights of others ask (Art. 15(4)). `Export::into_zip`
 streams it as one ZIP archive, `export.json` and `files/{id}-{name}`, holding one file in memory at a time. Each person
@@ -511,7 +513,8 @@ console's with `on_the_console`.
 **Erasure (Art. 17).** When an account is deleted, the application ends its sessions and tokens, then dispatches
 `ForgetMember::new(member)` or calls `forget_member`. The member is taken out of each conversation first, so a message
 they still send meanwhile is refused or forgotten with the rest. Their messages become tombstones of a deleted account,
-without author, text or files, so the threads they were part of stay readable; their mentions, reactions, pins,
+without author, text or files, and so do the lines of the calls they made, so the threads they were part of stay
+readable; their mentions, reactions, pins,
 bookmarks, drafts, settings, status and presence are deleted, and so are others' reactions, pins and bookmarks on their
 messages. Of each membership an empty place stays, marked as forgotten, so that `sync_channel` never takes them in
 again, even while `ChatContext::members` still names them; leave deleted accounts out there all the same, as a channel

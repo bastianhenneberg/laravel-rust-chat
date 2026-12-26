@@ -1,10 +1,12 @@
 //! Deleting for good: threads whose retention ran out, conversations deleted for everyone or left without members, with
 //! everything that hangs on their messages, and their files once the deletion is committed.
 
-use laravel::db::{self, col, values};
+use laravel::db::{self, Values, col, values};
 use laravel::storage;
+use laravel::time::Timestamp;
 
 use crate::events::ConversationAbandoned;
+use crate::locking::now;
 use crate::reading::count_unread;
 use crate::rows::{ConversationRow, MemberRow, attachments_of};
 use crate::{Attachment, ConversationId, MessageId};
@@ -109,6 +111,20 @@ async fn is_abandoned(conversation: &ConversationRow) -> laravel::Result<bool> {
         .exists()
         .await?;
     Ok(!anyone_left)
+}
+
+/// What a message that isn't deleted yet becomes when it is: a tombstone without its text or call.
+pub(crate) fn tombstone_values() -> laravel::Result<Values> {
+    Ok(values! {
+        body: None::<String>,
+        search_text: None::<String>,
+        call_id: None::<i64>,
+        caller_kind: None::<String>,
+        caller_id: None::<i64>,
+        call_outcome: None::<String>,
+        called_at: None::<Timestamp>,
+        deleted_at: now()?,
+    })
 }
 
 /// Counts again what the members who hadn't read up to `newest_erased` haven't read: some of it is gone.

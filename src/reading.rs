@@ -11,8 +11,8 @@ use crate::{ConversationId, Member, Membership, MessageId, Notify};
 
 /// Marks the conversation read by `member` up to its message `up_to`, and counts again what they haven't read.
 ///
-/// Unread are the messages of others after `up_to` that weren't deleted, the replies in threads counted apart, and of
-/// both the ones that mention them.
+/// Unread are the messages of others after `up_to` that weren't deleted, their calls among them, the replies in threads
+/// counted apart, and of both the ones that mention them.
 /// Reading never goes back: a message before the one read already changes nothing.
 ///
 /// # Errors
@@ -70,7 +70,8 @@ pub(crate) async fn count_unread(
     let mut unread = db::table("chat_messages")
         .filter(col("conversation_id").eq(conversation))
         .filter(col("deleted_at").is_null())
-        .filter(col("author_kind").is_null() | !member.is_in_columns("author"));
+        .filter(col("author_kind").is_null() | !member.is_in_columns("author"))
+        .filter(col("caller_kind").is_null() | !member.is_in_columns("caller"));
     let mut mentions = db::table("chat_mentions")
         .join(
             "chat_messages",

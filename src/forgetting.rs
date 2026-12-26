@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::conversations::{LeftHow, hand_over};
-use crate::erasing::{count_unread_again, erase_if_abandoned, remove_files_after_commit};
+use crate::erasing::{count_unread_again, erase_if_abandoned, remove_files_after_commit, tombstone_values};
 use crate::events::{MemberForgotten, MembersChanged, MessagesForgotten};
 use crate::locking::{ATTEMPTS, locked_if_there, now, recipients};
 use crate::rows::{MemberRow, attachments_of};
@@ -30,9 +30,9 @@ pub struct Forgotten {
 
 /// Forgets `member`, whose account the application deleted.
 ///
-/// Each of their messages becomes a tombstone without text, author or files, so that threads keep their place and the
-/// others' replies stay readable: a page shows it as a message of a deleted account. Their mentions, reactions, pins,
-/// bookmarks, drafts, settings, status and presence go; when they owned a group or a channel, the member who joined
+/// Each of their messages, and of the calls they made, becomes a tombstone without text, author, call or files, so that
+/// threads keep their place and the others' replies stay readable: a page shows it as a message of a deleted account.
+/// Their mentions, reactions, pins, bookmarks, drafts, settings, status and presence go; when they owned a group or a channel, the member who joined
 /// first takes over. Of their place in a conversation only an empty row stays, marked as forgotten, so that
 /// [`sync_channel`](crate::sync_channel) never brings them back, even while the application's
 /// [`ChatContext::members`](crate::ChatContext::members) still names them. The text of others' messages stays as it
@@ -128,7 +128,7 @@ async fn turn_into_tombstones(conversation: ConversationId, member: Member) -> l
         };
         let ids: Vec<MessageId> = db::table("chat_messages")
             .filter(col("conversation_id").eq(conversation.id))
-            .filter(member.is_in_columns("author"))
+            .filter(member.is_in_columns("author") | member.is_in_columns("caller"))
             .order_by("id")
             .limit(MESSAGES_PER_BATCH)
             .pluck("id")
@@ -150,14 +150,12 @@ async fn turn_into_tombstones(conversation: ConversationId, member: Member) -> l
                 author_kind: None::<String>,
                 author_id: None::<i64>,
                 client_ref: None::<String>,
-                body: None::<String>,
-                search_text: None::<String>,
             })
             .await?;
         db::table("chat_messages")
             .filter(col("id").is_in(&ids))
             .filter(col("deleted_at").is_null())
-            .update(values! { deleted_at: now()? })
+            .update(tombstone_values()?)
             .await?;
         for table in [
             "chat_mentions",

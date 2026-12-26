@@ -1,9 +1,9 @@
 //! A member's own data, for their right of access and to data portability (GDPR Art. 15 and 20): a JSON document and
 //! their files, in one ZIP archive.
 //!
-//! The export holds what is the member's: their messages and files, where they were mentioned, their reactions,
-//! bookmarks, places in conversations, drafts and status. Of others it holds only what a mention of the member says:
-//! the mentioning message's text, without its author. Others' replies, reactions and the members of a conversation
+//! The export holds what is the member's: their messages and files, their calls, where they were mentioned, their
+//! reactions, bookmarks, places in conversations, drafts and status. Of others it holds only what a mention of the
+//! member says, the mentioning message's text without its author, and that someone called, not who. Others' replies, reactions and the members of a conversation
 //! stay out, as the rights of others ask (Art. 15(4)).
 
 use std::collections::HashMap;
@@ -25,8 +25,8 @@ use zip::{CompressionMethod, ZipWriter};
 use crate::events::ChatExported;
 use crate::rows::{AttachmentRow, MessageRow};
 use crate::{
-    Attachment, Body, ConversationId, ConversationKind, Draft, Emoji, Member, MessageId, MessageKind, Notify, Role,
-    Status, Title,
+    Attachment, Body, CallOutcome, ConversationId, ConversationKind, Draft, Emoji, Member, MessageId, MessageKind,
+    Notify, Role, Status, Title,
 };
 
 /// Everything the chat holds of one member, as [`export`] gathers it.
@@ -41,6 +41,8 @@ pub struct Export {
     pub conversations: Vec<ExportedConversation>,
     /// The messages they wrote and didn't delete, with their files.
     pub messages: Vec<ExportedMessage>,
+    /// The calls they made and got.
+    pub calls: Vec<ExportedCall>,
     /// Where they were mentioned.
     pub mentions: Vec<ExportedMention>,
     /// Their reactions.
@@ -110,6 +112,35 @@ pub struct ExportedFile {
     pub attachment: Attachment,
     /// Where it is in the archive: `files/{id}-{name}`.
     pub path: String,
+}
+
+/// A call of a member or to them, in an [`Export`]: without who the other one was.
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct ExportedCall {
+    /// The message that tells of it.
+    pub message_id: MessageId,
+    /// Its conversation.
+    pub conversation_id: ConversationId,
+    /// Whether they called or were called.
+    pub direction: CallDirection,
+    /// How it went.
+    pub outcome: CallOutcome,
+    /// When it rang.
+    pub at: Timestamp,
+    /// When it was written into the conversation.
+    pub created_at: Timestamp,
+}
+
+/// Whether a member called or was called, in an [`ExportedCall`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CallDirection {
+    /// They called.
+    Outgoing,
+    /// They were called.
+    Incoming,
 }
 
 /// A message that mentions a member, in an [`Export`]: what it says of them, without who wrote it.
@@ -193,6 +224,7 @@ pub async fn export_command(
 async fn gather(member: Member, requested: Requested) -> laravel::Result<Export> {
     let conversations = places_of(member).await?;
     let messages = written_by(member).await?;
+    let calls = calls_of(member).await?;
     let mentions = mentioning(member).await?;
     let reactions = db::table("chat_reactions")
         .filter(member.is_in_columns("member"))
@@ -213,6 +245,7 @@ async fn gather(member: Member, requested: Requested) -> laravel::Result<Export>
         exported_at: laravel::now().timestamp(),
         conversations,
         messages,
+        calls,
         mentions,
         reactions,
         bookmarks,
@@ -291,6 +324,39 @@ async fn written_by(member: Member) -> laravel::Result<Vec<ExportedMessage>> {
             thread_root_id: row.thread_root_id,
             edited_at: row.edited_at,
             created_at: row.created_at,
+        })
+        .collect())
+}
+
+/// The calls between `member` and others that weren't deleted, without who the others were.
+async fn calls_of(member: Member) -> laravel::Result<Vec<ExportedCall>> {
+    let rows: Vec<MessageRow> = db::table("chat_messages")
+        .join(
+            "chat_members",
+            col("chat_members.conversation_id").eq(col("chat_messages.conversation_id")),
+        )
+        .filter(member.is_in_columns("chat_members.member"))
+        .filter(col("chat_messages.kind").eq(MessageKind::Call))
+        .select(["chat_messages.*"])
+        .order_by("chat_messages.id")
+        .get()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let call = row.call()?;
+            Some(ExportedCall {
+                message_id: row.id,
+                conversation_id: row.conversation_id,
+                direction: if call.caller == member {
+                    CallDirection::Outgoing
+                } else {
+                    CallDirection::Incoming
+                },
+                outcome: call.outcome,
+                at: call.at,
+                created_at: row.created_at,
+            })
         })
         .collect())
 }
