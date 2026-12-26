@@ -203,6 +203,7 @@ function deleted(message: ChatShownMessage, now: number): ChatShownMessage {
         ...message,
         body: null,
         document: null,
+        call: null,
         attachments: [],
         reactions: [],
         deleted_at: message.deleted_at ?? new Date(now).toISOString(),
@@ -297,7 +298,7 @@ function arrived(state: ChatState, message: ChatShownMessage): ChatState {
     const isOpen = state.open?.id === message.conversation_id;
     const isReply = message.thread_root_id !== null;
     const isNew = !known(state, message.id);
-    const fromOthers = !sameMember(message.author, state.me);
+    const fromOthers = !sameMember(message.author ?? message.call?.caller ?? null, state.me);
     let next = state;
 
     if (isReply) {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -17,11 +17,11 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
-import { type ChatAttachment, type ChatShownMessage } from '@/wayfinder/pages';
+import { type ChatAttachment, type ChatCall, type ChatMember, type ChatShownMessage } from '@/wayfinder/pages';
 
 import { ChatRefusal, memberKey, sameMember, toast, useApi } from './api';
 import { MessageDocument } from './document';
-import { errorText, useTranslation } from './i18n';
+import { type Translate, errorText, useTranslation } from './i18n';
 import { AgentBadge, MemberAvatar, useMentionNames, useNames } from './people';
 import { useChat } from './state';
 import { VoicePlayer } from './player';
@@ -79,15 +79,23 @@ function time(value: string, locale: string): string {
     return new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
 }
 
+/** How the call went, as `reader` had it: they missed it, or nobody took theirs. */
+export function callText(call: ChatCall, reader: ChatMember, t: Translate): string {
+    return t(sameMember(call.caller, reader) ? 'chat.call.not_answered' : 'chat.call.missed');
+}
+
 /** A message, with what the reader may do with it in its menu. */
 export function MessageItem({
     message,
     onThread,
     inThread = false,
+    callBack,
 }: {
     message: ChatShownMessage;
     onThread?: (message: ChatShownMessage) => void;
     inThread?: boolean;
+    /** What calls back, beside a call the reader missed. */
+    callBack?: ReactNode;
 }) {
     const { t, tc, locale } = useTranslation();
     const api = useApi();
@@ -151,6 +159,24 @@ export function MessageItem({
                 {message.document ? (
                     <MessageDocument document={message.document} nameOf={mentionedIn(message)} />
                 ) : null}
+            </li>
+        );
+    }
+
+    if (message.kind === 'call') {
+        const missed = message.call !== null && !sameMember(message.call.caller, state.me);
+        return (
+            <li className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 py-1 text-sm text-muted-foreground">
+                {message.call ? (
+                    <>
+                        <span>{callText(message.call, state.me, t)}</span>
+                        <span aria-hidden>·</span>
+                        <time dateTime={message.call.at}>{time(message.call.at, locale)}</time>
+                        {missed && callBack}
+                    </>
+                ) : (
+                    <span className="italic">{t('chat.message.deleted')}</span>
+                )}
             </li>
         );
     }

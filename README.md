@@ -424,10 +424,16 @@ the feature the crate brings no Inertia and no TypeScript; the `typescript` feat
 ### Your own actions, and the chat in your own pages
 
 Your application adds its own actions to the header of the open conversation, such as starting a call there, with
-`ChatSlots` from `vendor/chat/slots`, around the chat's page in a layout of yours:
+`ChatSlots` from `vendor/chat/slots`, around the chat's page in a layout of yours. `callBack` stands beside a call the
+reader missed (`post_call`), not beside one they made:
 
 ```tsx
-<ChatSlots.Provider value={{ conversationActions: (conversation) => <StartCall conversation={conversation.id} /> }}>
+<ChatSlots.Provider
+    value={{
+        conversationActions: (conversation) => <StartCall conversation={conversation.id} />,
+        callBack: (conversation) => <CallBack conversation={conversation.id} />,
+    }}
+>
     {children}
 </ChatSlots.Provider>
 ```

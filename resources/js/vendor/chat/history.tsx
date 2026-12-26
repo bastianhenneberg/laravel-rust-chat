@@ -50,7 +50,7 @@ export function History({
     const api = useApi();
     const refused = useRefusalToast();
     const { state, dispatch } = useChat();
-    const { conversationActions } = useChatSlots();
+    const { conversationActions, callBack } = useChatSlots();
     const titleOf = useTitle(state.people);
     const open = state.open;
     const [loading, setLoading] = useState(false);
@@ -260,6 +260,7 @@ export function History({
                                 key={message.id}
                                 message={message}
                                 onThread={(root) => onPanel({ kind: 'thread', root: root.id })}
+                                callBack={embedded ? undefined : callBack?.(opened.conversation)}
                             />
                         ))}
                     </ol>

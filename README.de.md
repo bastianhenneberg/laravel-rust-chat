@@ -450,10 +450,16 @@ Inertia und kein TypeScript mit; das Feature `typescript` allein gibt den Typen 
 ### Eigene Aktionen und der Chat auf eigenen Seiten
 
 Eigene Aktionen kommen in den Kopf der offenen Unterhaltung, etwa einen Anruf dort zu starten, mit `ChatSlots` aus
-`vendor/chat/slots`, in einem eigenen Layout um die Seite des Chats:
+`vendor/chat/slots`, in einem eigenen Layout um die Seite des Chats. `callBack` steht neben einem Anruf, den die
+lesende Person verpasst hat (`post_call`), nicht neben einem eigenen:
 
 ```tsx
-<ChatSlots.Provider value={{ conversationActions: (conversation) => <StartCall conversation={conversation.id} /> }}>
+<ChatSlots.Provider
+    value={{
+        conversationActions: (conversation) => <StartCall conversation={conversation.id} />,
+        callBack: (conversation) => <CallBack conversation={conversation.id} />,
+    }}
+>
     {children}
 </ChatSlots.Provider>
 ```

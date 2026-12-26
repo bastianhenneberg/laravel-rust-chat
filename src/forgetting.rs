@@ -32,12 +32,12 @@ pub struct Forgotten {
 ///
 /// Each of their messages, and of the calls they made, becomes a tombstone without text, author, call or files, so that
 /// threads keep their place and the others' replies stay readable: a page shows it as a message of a deleted account.
-/// Their mentions, reactions, pins, bookmarks, drafts, settings, status and presence go; when they owned a group or a channel, the member who joined
-/// first takes over. Of their place in a conversation only an empty row stays, marked as forgotten, so that
-/// [`sync_channel`](crate::sync_channel) never brings them back, even while the application's
-/// [`ChatContext::members`](crate::ChatContext::members) still names them. The text of others' messages stays as it
-/// was written, a mention of them included, which a page shows as a deleted account. A direct conversation, a group or
-/// a channel without a context in which nobody is left goes whole, as nobody could read it any more: the application
+/// Their mentions, reactions, pins, bookmarks, drafts, settings, status and presence go; when they owned a group or a
+/// channel, the member who joined first takes over. Of their place in a conversation only an empty row stays, marked as
+/// forgotten, so that [`sync_channel`](crate::sync_channel) never brings them back, even while the application's
+/// [`ChatContext::members`](crate::ChatContext::members) still names them. The text of others' messages stays as it was
+/// written, a mention of them included, which a page shows as a deleted account. A direct conversation, a group or a
+/// channel without a context in which nobody is left goes whole, as nobody could read it any more: the application
 /// hears of it by [`ConversationAbandoned`](crate::ConversationAbandoned).
 ///
 /// Each conversation is locked while its part is changed, at most 500 messages at a time: they are taken out first,

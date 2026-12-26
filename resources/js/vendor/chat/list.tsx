@@ -15,6 +15,7 @@ import { useReachable } from './connection';
 import { plainText } from './document';
 import { useTranslation } from './i18n';
 import { ClockIcon } from './icons';
+import { callText } from './message';
 import { AgentBadge, MemberAvatar, useMentionNames, useNames } from './people';
 import { StatusDot, shownAvailability } from './status';
 
@@ -45,6 +46,9 @@ function preview(
     }
     if (message.kind === 'voice') {
         return t('chat.voice.message');
+    }
+    if (message.call) {
+        return callText(message.call, row.membership.member, t);
     }
     if (message.document) {
         return plainText(message.document, mentionedIn(message), t('chat.everyone'));
