@@ -18,7 +18,7 @@ use std::sync::Arc;
 use laravel::db::{self, col};
 use laravel::lang;
 use laravel::prelude::*;
-use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments};
+use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments, refuse_unknown_arguments};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -475,6 +475,7 @@ impl Action {
         schema.insert("type".to_owned(), json!("object"));
         schema.insert("properties".to_owned(), Value::Object(properties));
         schema.insert("required".to_owned(), json!(required));
+        schema.insert("additionalProperties".to_owned(), json!(false));
         schema
     }
 
@@ -613,11 +614,15 @@ impl Action {
             Self::ChannelOpen => answer(&conversations::opened_channel(member, &arguments(input).await?).await?),
             Self::StatusSet => answer(&status::set(member, arguments(input).await?).await?),
             Self::StatusClear => crate::clear_status(member).await.map(nothing),
-            Self::Export => answer(&Exported {
-                export: crate::export(member).await?,
-                download_url: export_address_for::<U>(user)?,
-                expires_in_seconds: SIGNED_FOR_MINUTES * 60,
-            }),
+            // An export is heard as one, so it only runs for a call that gets it.
+            Self::Export => {
+                refuse_unknown_arguments()?;
+                answer(&Exported {
+                    export: crate::export(member).await?,
+                    download_url: export_address_for::<U>(user)?,
+                    expires_in_seconds: SIGNED_FOR_MINUTES * 60,
+                })
+            }
             _ => unreachable!("{} names a conversation", self.name()),
         }
     }

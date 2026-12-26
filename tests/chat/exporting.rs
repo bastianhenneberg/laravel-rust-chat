@@ -15,12 +15,14 @@ use laravel_rust_chat::{
     Availability, ChatAccount, ChatExported, Emoji, Export, FileName, NewAttachment, NewMessage, Status, bookmark,
     delete, export, react, send, set_status,
 };
+#[cfg(feature = "mcp")]
+use laravel_rust_mcp_access::ARGUMENT_UNKNOWN;
 use serde_json::{Value, json};
 
 use crate::common::{self, ADA, ALAN, GRACE, body, group_of, said};
 use crate::routes::group_with;
 #[cfg(feature = "mcp")]
-use crate::web::mcp::{self, FORBIDDEN, done, refused, token};
+use crate::web::mcp::{self, FORBIDDEN, done, invalid, refused, token};
 use crate::web::{self, User};
 
 /// The archive `export` writes, read back.
@@ -214,9 +216,14 @@ async fn the_tool_exports_only_the_holders_data_with_an_address_of_the_archive(
         refused(&app, &token(&grace).await?, "chat_export", json!({})).await,
         FORBIDDEN
     );
+    // No argument names whose data it is: asking for someone else's is refused.
+    assert_eq!(
+        invalid(&app, &token(&ada).await?, "chat_export", json!({ "member": "p:2" })).await,
+        json!({ "member": [ARGUMENT_UNKNOWN] })
+    );
     events.assert_not_dispatched::<ChatExported>();
 
-    let answer = done(&app, &token(&ada).await?, "chat_export", json!({ "member": "p:2" })).await;
+    let answer = done(&app, &token(&ada).await?, "chat_export", json!({})).await;
 
     assert_eq!(answer["export"]["member"], json!({ "kind": "person", "id": ada.id }));
     assert_eq!(answer["export"]["messages"][0]["body"], json!("Hello"));

@@ -3,13 +3,15 @@
 
 use laravel::broadcast;
 use laravel::db::{self, col};
+use laravel::event;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::{
-    CHANNEL_STAYS_ARCHIVED, ChatAbility, ChatAccount, Context, ConversationId, FileName, MENTION_EVERYONE_NOT_ALLOWED,
-    MessageAppended, MessageDeleted, MessageId, NewAttachment, NewChannel, NewMessage, ONLY_OWNERS, ONLY_THE_AUTHOR,
-    VOICE_NOT_ALLOWED, archive_context, open_channel, send,
+    CHANNEL_STAYS_ARCHIVED, ChatAbility, ChatAccount, ChatExported, Context, ConversationId, FileName,
+    MENTION_EVERYONE_NOT_ALLOWED, MessageAppended, MessageDeleted, MessageId, NewAttachment, NewChannel, NewMessage,
+    ONLY_OWNERS, ONLY_THE_AUTHOR, Page, Typing, VOICE_NOT_ALLOWED, add_members, archive_context, open_channel, send,
 };
+use laravel_rust_mcp_access::ARGUMENT_UNKNOWN;
 use serde_json::{Value, json};
 
 use crate::common::{body, count, unread};
@@ -236,6 +238,48 @@ fn unreadable(arguments: &Value) -> Value {
     arguments
 }
 
+// A misspelled field would otherwise report a change that never happened.
+#[laravel::test(app = create_app)]
+async fn every_tool_refuses_a_field_it_does_not_know_by_its_name_and_does_nothing(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let events = event::fake().only::<ChatExported>();
+    let ada = User::admin("Ada").await?;
+    let grace = User::admin("Grace").await?;
+    let alan = User::admin("Alan").await?;
+    let chat = Chat::of(&ada, &grace).await?;
+    // Each tool could do its part: who is taken out is there.
+    add_members(chat.conversation, ada.member(), [alan.member()]).await?;
+    let writing = token(&ada).await?;
+    let before = rows().await?;
+    let shown = laravel_rust_chat::messages(chat.conversation, ada.member(), Page::Latest)
+        .await?
+        .messages;
+    let mut calls = 0;
+
+    for (tool, mut arguments) in chat.calls(&alan) {
+        arguments["titel"] = json!("Launch");
+        pace(&app, &mut calls);
+        assert_eq!(
+            invalid(&app, &writing, tool, arguments).await,
+            json!({ "titel": [ARGUMENT_UNKNOWN] }),
+            "{tool}"
+        );
+    }
+
+    assert_eq!(rows().await?, before);
+    assert_eq!(
+        laravel_rust_chat::messages(chat.conversation, ada.member(), Page::Latest)
+            .await?
+            .messages,
+        shown
+    );
+    broadcasts.assert_not_broadcasted::<Typing>();
+    events.assert_not_dispatched::<ChatExported>();
+    Ok(())
+}
+
 #[laravel::test(app = create_app)]
 async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app: Application) -> laravel::Result<()> {
     let ada = User::admin("Ada").await?;
@@ -273,6 +317,12 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
     );
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
+        assert_eq!(
+            tool["inputSchema"]["additionalProperties"],
+            json!(false),
+            "{}",
+            tool["name"]
+        );
         let description = tool["description"].as_str().unwrap();
         assert!(german.contains_key(description), "{}", tool["name"]);
     }
