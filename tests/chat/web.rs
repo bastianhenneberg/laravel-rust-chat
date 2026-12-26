@@ -355,7 +355,7 @@ pub mod mcp {
     use laravel::event::Event;
     use laravel::testing::TestResponse;
     use laravel::testing::prelude::*;
-    use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
+    use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER, text};
     use laravel_rust_chat::mcp::ChatHolder;
     use laravel_rust_chat::{ChatAccount, MessageDeleted};
     use laravel_rust_mcp_access::{
@@ -378,7 +378,7 @@ pub mod mcp {
         const ALL: &'static [Self] = &[Chat];
 
         fn ability(self) -> Ability {
-            const CHAT: Ability = Ability::new("chat", "Chat").preselected();
+            const CHAT: Ability = Ability::new("chat", text!("Chat")).preselected();
             CHAT
         }
     }
