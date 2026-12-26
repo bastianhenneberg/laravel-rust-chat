@@ -167,6 +167,7 @@ export default function Index({
 
     function heard(event: ChatEvent) {
         if (isAbridged(event)) {
+            keeping.heard(event);
             completed(api, state, event)
                 .then((whole) => whole && apply(whole))
                 .catch(refused);
@@ -252,6 +253,7 @@ export default function Index({
 
     useChatEvents(me.member, heard);
     useSubscribed(me.member, () => {
+        keeping.subscribed();
         archived.current.clear();
         router.reload({ only: ['conversations', 'people', 'statuses', 'online'] });
         caughtUp().catch(refused);

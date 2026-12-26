@@ -8,7 +8,6 @@ import {
     keepFor,
     keepList,
     keptConversation,
-    keptConversations,
     keptList,
     ownerKey,
     type Queued,
@@ -476,6 +475,8 @@ async function writtenBehindThePage(message: Queued) {
 }
 
 describe('what the page keeps while it is online', () => {
+    const kept = { timeout: 3000 };
+
     it('keeps the list, follows the conversations it kept, and forgets those that are gone', async () => {
         await keptBefore();
         await keepConversation(ada, opened(direct(11, grace, null), [message(2, grace, 'Eleven')]));
@@ -500,7 +501,6 @@ describe('what the page keeps while it is online', () => {
             files: 0,
         });
 
-        const kept = { timeout: 3000 };
         await waitFor(
             async () => expect((await keptConversation(10))?.messages.messages.map(({ id }) => id)).toEqual([1, 4]),
             kept,
@@ -530,26 +530,138 @@ describe('what the page keeps while it is online', () => {
         );
     });
 
-    it('reads what a kept conversation missed since, and forgets one that missed more than a page', async () => {
+    /** The page beside conversation 10, kept up to message 1, on a channel subscribed just now. */
+    async function besideKept(answer: Parameters<typeof server>[0]) {
+        const ten = direct(10, grace, message(1, grace, 'Hello'));
         await keepFor(ada);
-        await keepConversation(ada, opened(direct(10, grace, null), [message(1, grace, 'Old')]));
+        await keepConversation(ada, opened(ten, [message(1, grace, 'Hello')]));
+        const requests = server(answer);
+        show('en', { conversations: [ten] });
+        subscription.succeed();
+        return {
+            hear: (id: number) =>
+                channel().emit('MessageSent', {
+                    conversation_id: 10,
+                    message: message(id, grace, `${id}`),
+                    document: null,
+                }),
+            /** From which message on the page read what it missed, one after the other. */
+            read: () =>
+                requests.mock.calls
+                    .flatMap(([{ url }]) => /10\/messages\?after=(\d+)$/.exec(url)?.[1] ?? [])
+                    .map(Number),
+        };
+    }
+
+    async function keptIds(id = 10) {
+        return (await keptConversation(id))?.messages.messages.map((message) => message.id);
+    }
+
+    /** The messages after `after` up to `last`, as the server lists them. */
+    function listed(after: number, last: number) {
+        const messages = Array.from({ length: last - after }, (_, index) => message(after + 1 + index, grace, 'Read'));
+        return { body: { messages, has_more: false } };
+    }
+
+    it('fills the gap before a message it heard, then keeps up with what it hears without asking', async () => {
+        const { hear, read } = await besideKept(({ url }) => (url.endsWith('?after=1') ? listed(1, 4) : undefined));
+
+        hear(3);
+        hear(4);
+        await waitFor(async () => expect(await keptIds()).toEqual([1, 2, 3, 4]), kept);
+
+        hear(5);
+        hear(6);
+        await waitFor(async () => expect((await keptList())?.rows[0].last_message?.id).toBe(6), kept);
+        await waitFor(async () => expect((await keptConversation(10))?.completeUpTo).toBe(6), kept);
+        expect(await keptIds()).toEqual([1, 2, 3, 4, 5, 6]);
+        expect(read()).toEqual([1]);
+    });
+
+    it('fills the gap a lost connection left between two messages it heard', async () => {
+        const { hear, read } = await besideKept(({ url }) =>
+            url.endsWith('?after=1') ? listed(1, 2) : url.endsWith('?after=3') ? listed(3, 5) : undefined,
+        );
+        hear(2);
+        await waitFor(async () => expect((await keptConversation(10))?.heardSince).toBeTruthy(), kept);
+        hear(3);
+
+        subscription.lose();
+        subscription.succeed();
+        hear(5);
+
+        await waitFor(async () => expect(await keptIds()).toEqual([1, 2, 3, 4, 5]), kept);
+        expect(read()).toEqual([1, 3]);
+    });
+
+    it('reads again a message whose text it couldn’t read when its broadcast left it out', async () => {
+        let failing = true;
+        const { hear } = await besideKept(({ url }) => {
+            if (url.endsWith('?after=1')) {
+                return listed(1, 2);
+            }
+            if (url.endsWith('?after=2') && failing) {
+                failing = false;
+                return { status: 500 };
+            }
+            return url.endsWith('?after=2') ? listed(2, 4) : undefined;
+        });
+        hear(2);
+        await waitFor(async () => expect((await keptConversation(10))?.heardSince).toBeTruthy(), kept);
+
+        channel().emit('MessageSent', {
+            conversation_id: 10,
+            message: { ...message(3, grace, ''), body: null },
+            document: null,
+            abridged: true,
+        });
+        hear(4);
+
+        await waitFor(async () => expect(await keptIds()).toEqual([1, 2, 3, 4]), kept);
+    });
+
+    it('keeps a message deleted that was deleted while the server listed it', async () => {
+        let answer: () => void = () => undefined;
+        const { hear, read } = await besideKept(({ url }) =>
+            url.endsWith('?after=1')
+                ? new Promise((resolve) => {
+                      answer = () => resolve(listed(1, 3));
+                  })
+                : undefined,
+        );
+        hear(3);
+        await waitFor(() => expect(read()).toEqual([1]), kept);
+
+        channel().emit('MessageDeleted', {
+            conversation_id: 10,
+            message_id: 3,
+            deleted_by: grace,
+            by_moderator: false,
+        });
+        await waitFor(async () => expect((await keptConversation(10))?.messages.messages[1].deleted_at).toBeTruthy());
+        answer();
+
+        await waitFor(async () => expect(await keptIds()).toEqual([1, 2, 3]), kept);
+        expect((await keptConversation(10))?.messages.messages[2]).toMatchObject({ body: null });
+    });
+
+    it('starts a kept conversation that missed more than a page anew from its newest page', async () => {
+        await keepFor(ada);
         await keepConversation(ada, opened(direct(11, grace, null), [message(2, grace, 'Older')]));
         const requests = server(({ url }) => {
-            if (url === '/chat/conversations/10/messages?after=1') {
-                return { body: { messages: [message(5, grace, 'New')], has_more: false } };
-            }
             if (url === '/chat/conversations/11/messages?after=2') {
                 return { body: { messages: [message(6, grace, 'Many')], has_more: true } };
+            }
+            if (url === '/chat/conversations/11/messages') {
+                return { body: { messages: [message(8, grace, 'Many'), message(9, grace, 'More')], has_more: true } };
             }
             return undefined;
         });
 
-        show('en', {
-            conversations: [direct(10, grace, message(5, grace, 'New')), direct(11, grace, message(9, grace, 'Many'))],
-        });
+        show('en', { conversations: [direct(11, grace, message(9, grace, 'More'))] });
 
-        await waitFor(async () => expect(await keptConversations()).toHaveLength(1), { timeout: 3000 });
-        expect((await keptConversation(10))?.messages.messages.map(({ id }) => id)).toEqual([1, 5]);
-        expect(requests.mock.calls.filter(([config]) => config.url.includes('?after='))).toHaveLength(2);
+        await waitFor(async () => expect(await keptIds(11)).toEqual([8, 9]), kept);
+        expect(await keptConversation(11)).toMatchObject({ completeUpTo: 9, messages: { has_more: true } });
+        expect(requests.mock.calls.filter(([{ url }]) => url.includes('/11/messages'))).toHaveLength(2);
     });
 });

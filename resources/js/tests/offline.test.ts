@@ -5,7 +5,9 @@ import {
     KEPT_FOR_MS,
     KEPT_MESSAGES,
     KEPT_ROWS,
+    type KeptOpened,
     type Queued,
+    changeConversation,
     forgetChatInThisBrowser,
     keepChatOnlyFor,
     keepConversation,
@@ -80,11 +82,33 @@ describe('what the chat keeps in the browser', () => {
         await keepConversation(ada, opened(direct(1, grace, null), []), 1);
         await keepConversation(ada, opened(direct(2, grace, null), []), 2);
 
-        await keepConversation(ada, opened(direct(1, grace, null), [message(5, grace, 'Later')]), 3, true);
-        await keepConversation(ada, opened(direct(3, grace, null), []), 4, true);
+        const withLater = (kept: KeptOpened) => ({
+            ...kept,
+            messages: { messages: [...kept.messages.messages, message(5, grace, 'Later')], has_more: false },
+        });
+        await changeConversation(ada, 1, withLater);
+        await changeConversation(ada, 3, withLater);
 
         expect((await keptConversation(1))?.messages.messages.map((kept) => kept.id)).toEqual([5]);
         expect(await keptConversation(3)).toBeNull();
+        for (let id = 3; id <= KEPT_CONVERSATIONS + 1; id += 1) {
+            await keepConversation(ada, opened(direct(id, grace, null), []), id);
+        }
+        expect(await keptConversation(1), 'opened the longest ago').toBeNull();
+        expect(await keptConversation(2)).not.toBeNull();
+    });
+
+    it('loses none of two changes at the same time', async () => {
+        await keepFor(ada);
+        await keepConversation(ada, opened(direct(1, grace, null), []));
+        const adding = (id: number) => (kept: KeptOpened) => ({
+            ...kept,
+            messages: { messages: [...kept.messages.messages, message(id, grace, `${id}`)], has_more: false },
+        });
+
+        await Promise.all([changeConversation(ada, 1, adding(5)), changeConversation(ada, 1, adding(6))]);
+
+        expect((await keptConversation(1))?.messages.messages.map(({ id }) => id)).toEqual([5, 6]);
     });
 
     it('forgets all of it for another member, and after two weeks without the chat', async () => {

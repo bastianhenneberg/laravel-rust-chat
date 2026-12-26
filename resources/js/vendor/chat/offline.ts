@@ -35,8 +35,13 @@ export interface Queued {
     thread_gone?: true;
 }
 
-/** A conversation as it was open, and up to which message the page had every one, if it knew. */
-export type KeptOpened = ChatOpened & { completeUpTo?: number };
+/** A conversation as it is kept. */
+export type KeptOpened = ChatOpened & {
+    /** The message up to which none is missing, if the page knew. */
+    completeUpTo?: number;
+    /** The unbroken stretch of hearing the reader's channel in which each message after `completeUpTo` was kept. */
+    heardSince?: string;
+};
 
 interface KeptConversation {
     id: number;
@@ -223,37 +228,46 @@ export async function keptConversations(): Promise<KeptOpened[]> {
     return kept.map((conversation) => conversation.opened);
 }
 
-/**
- * Keeps the conversation for `me` with its newest messages, as opened last: of the others, only the ones opened last
- * stay. `replacing` keeps it in its place among them, for a change heard while it isn't open.
- */
-export async function keepConversation(
-    me: ChatMember,
-    opened: KeptOpened,
-    now = Date.now(),
-    replacing = false,
-): Promise<void> {
+/** The conversation with only as many of its newest messages as are kept. */
+function trimmed(opened: KeptOpened): KeptOpened {
     const messages = opened.messages.messages.slice(-KEPT_MESSAGES);
-    const trimmed: KeptOpened = {
+    return {
         ...opened,
         messages: { messages, has_more: opened.messages.has_more || messages.length < opened.messages.messages.length },
     };
+}
+
+/**
+ * Keeps the conversation for `me` with its newest messages, as opened last: of the others, only the ones opened last
+ * stay.
+ */
+export async function keepConversation(me: ChatMember, opened: KeptOpened, now = Date.now()): Promise<void> {
     await writeAs(me, ['conversations'], async (transaction) => {
         const store = transaction.objectStore('conversations');
         const all = (await done(store.getAll())) as KeptConversation[];
-        const before = all.find((known) => known.id === opened.conversation.id);
-        if (replacing && !before) {
-            return;
-        }
-        store.put({
-            id: opened.conversation.id,
-            opened: trimmed,
-            kept_at: replacing && before ? before.kept_at : now,
-        } satisfies KeptConversation);
+        store.put({ id: opened.conversation.id, opened: trimmed(opened), kept_at: now } satisfies KeptConversation);
         all.filter((known) => known.id !== opened.conversation.id)
             .sort((one, other) => other.kept_at - one.kept_at)
             .slice(KEPT_CONVERSATIONS - 1)
             .forEach((old) => store.delete(old.id));
+    });
+}
+
+/**
+ * Changes what is kept of conversation `id` for `me`, in its place among those opened last; one that isn't kept stays
+ * so. It is read and written in one transaction, so that of two changes at the same time neither is lost.
+ */
+export async function changeConversation(
+    me: ChatMember,
+    id: number,
+    change: (kept: KeptOpened) => KeptOpened,
+): Promise<void> {
+    await writeAs(me, ['conversations'], async (transaction) => {
+        const store = transaction.objectStore('conversations');
+        const kept = (await done(store.get(id))) as KeptConversation | undefined;
+        if (kept) {
+            store.put({ ...kept, opened: trimmed(change(kept.opened)) } satisfies KeptConversation);
+        }
     });
 }
 

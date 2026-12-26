@@ -1,12 +1,19 @@
 import { router } from '@inertiajs/react';
 import { type Dispatch, useEffect, useRef, useState } from 'react';
 
-import { type ChatMember, type ChatOpened, type ChatProfiled, type ChatRow } from '@/wayfinder/pages';
+import {
+    type ChatMember,
+    type ChatOpened,
+    type ChatProfiled,
+    type ChatRow,
+    type ChatShownMessages,
+} from '@/wayfinder/pages';
 
 import { type ChatApi, ChatRefusal, toast } from './api';
 import { answered, isReachable, onReachability } from './connection';
 import { errorText, type Translate } from './i18n';
 import {
+    changeConversation,
     forgetConversation,
     keepConversation,
     keepFor,
@@ -14,13 +21,14 @@ import {
     keptConversation,
     keptConversations,
     keptList,
+    type KeptOpened,
     onOutboxChange,
     ownerKey,
     queued,
     refuse,
     unqueue,
 } from './offline';
-import { type Action, type ChatEvent, type ChatState, opening, reduce } from './state';
+import { type Action, type ChatEvent, type ChatState, isAbridged, opening, reduce } from './state';
 
 // The page and what the browser keeps of the chat: the page keeps what it shows, reads it back when the server can't
 // be reached, and sends what was written meanwhile once it can.
@@ -104,8 +112,25 @@ async function showKept(api: ChatApi, id: number | null, how: 'push' | 'replace'
     });
 }
 
-/** What is kept of the conversation after `event`, or nothing if it is gone. */
-function keptAfter(me: ChatMember, kept: ChatOpened, event: ChatEvent, now: number): ChatOpened | null {
+/** The message up to which none is missing in what is kept; what an earlier version kept doesn't say it. */
+function completeUpTo(kept: KeptOpened): number {
+    return kept.completeUpTo ?? kept.messages.messages.at(-1)?.id ?? 0;
+}
+
+/**
+ * What is kept of the conversation after `event`, heard in the unbroken stretch `stretch`. A message sent moves on how
+ * far it is complete only when each one before it was heard in the same stretch: between two of them, some may have
+ * gone past the page.
+ */
+function keptAfter(
+    me: ChatMember,
+    kept: KeptOpened,
+    event: ChatEvent,
+    now: number,
+    stretch: string | null,
+): KeptOpened {
+    const sent =
+        event.name === 'MessageSent' && event.payload.message.thread_root_id === null ? event.payload.message.id : null;
     const before: ChatState = {
         me,
         rows: [],
@@ -117,12 +142,16 @@ function keptAfter(me: ChatMember, kept: ChatOpened, event: ChatEvent, now: numb
         thread: null,
         queued: [],
     };
-    const after = reduce(before, { type: 'event', event, now }).open;
-    return after && { ...kept, messages: { messages: after.messages, has_more: kept.messages.has_more } };
+    const messages = reduce(before, { type: 'event', event, now }).open?.messages ?? kept.messages.messages;
+    const completeBefore = completeUpTo(kept);
+    const after = { ...kept, messages: { messages, has_more: kept.messages.has_more }, completeUpTo: completeBefore };
+    return sent !== null && stretch !== null && kept.heardSince === stretch
+        ? { ...after, completeUpTo: Math.max(completeBefore, sent) }
+        : after;
 }
 
-/** Keeps up what is kept of conversation `id` with `event`. */
-async function keepHeard(me: ChatMember, id: number, event: ChatEvent, now: number) {
+/** Keeps up what is kept of conversation `id` with `event`, heard in the unbroken stretch `stretch`. */
+async function keepHeard(me: ChatMember, id: number, event: ChatEvent, now: number, stretch: string | null) {
     const gone =
         event.name === 'ConversationArchived' ||
         event.name === 'ConversationDeleted' ||
@@ -130,40 +159,71 @@ async function keepHeard(me: ChatMember, id: number, event: ChatEvent, now: numb
             event.payload.removed.some((member) => member.kind === me.kind && member.id === me.id));
     if (gone) {
         await forgetConversation(id);
-        return;
-    }
-    if (!MESSAGE_EVENTS.has(event.name)) {
-        return;
-    }
-    const kept = await keptConversation(id);
-    const after = kept && keptAfter(me, kept, event, now);
-    if (after) {
-        await keepConversation(me, after, now, true);
+    } else if (MESSAGE_EVENTS.has(event.name)) {
+        await changeConversation(me, id, (kept) => keptAfter(me, kept, event, now, stretch));
     }
 }
 
 /**
- * What is kept of the conversations the page doesn't show, brought up to the newest message the list knows: one
- * request for each that missed messages, and one that missed more than a page is forgotten, to be read when opened.
+ * What is kept with the messages the server listed after `after`, or with its newest page `anew` when it missed more
+ * than a page. Of a message both have, the server's is the newer one, but for one deleted while the server answered.
  */
-async function caughtUpKept(me: ChatMember, api: ChatApi, rows: ChatRow[], open: number | null) {
+function withMissed(
+    kept: KeptOpened,
+    after: number,
+    read: ChatShownMessages,
+    anew: boolean,
+    heardSince: string | null,
+): KeptOpened {
+    const last = read.messages.at(-1)?.id ?? after;
+    // Another of the reader's tabs kept it anew meanwhile, from elsewhere: the next change brings it up to date.
+    if (completeUpTo(kept) !== after) {
+        return kept;
+    }
+    const deleted = new Map(
+        kept.messages.messages.flatMap((message) => (message.deleted_at ? [[message.id, message] as const] : [])),
+    );
+    const before = anew ? [] : kept.messages.messages.filter((message) => message.id <= after);
+    const since = kept.messages.messages.filter((message) => message.id > last);
+    const missed = read.messages.map((message) => deleted.get(message.id) ?? message);
+    return {
+        ...kept,
+        messages: {
+            messages: [...before, ...missed, ...since],
+            has_more: anew ? read.has_more : kept.messages.has_more,
+        },
+        completeUpTo: last,
+        heardSince: heardSince ?? undefined,
+    };
+}
+
+/**
+ * What is kept of the conversations the page doesn't show, brought up to the newest message the list knows: one
+ * request for each that may have missed messages, and a second for its newest page when it missed more than one.
+ * `stretch` names the unbroken one the page hears in now.
+ */
+async function caughtUpKept(
+    me: ChatMember,
+    api: ChatApi,
+    rows: ChatRow[],
+    open: number | null,
+    stretch: () => string | null,
+) {
     for (const kept of await keptConversations()) {
         const id = kept.conversation.id;
         const row = rows.find((known) => known.conversation.id === id);
-        const newest = kept.messages.messages.at(-1)?.id ?? 0;
+        const after = completeUpTo(kept);
         if (id === open || !row?.last_message || row.last_message.thread_root_id !== null) {
             continue;
         }
-        if (row.last_message.id <= newest) {
+        if (row.last_message.id <= after) {
             continue;
         }
-        const missed = await api.after(id, newest);
-        if (missed.has_more) {
-            await forgetConversation(id);
-        } else {
-            const messages = [...kept.messages.messages, ...missed.messages];
-            await keepConversation(me, { ...kept, messages: { ...kept.messages, messages } }, Date.now(), true);
-        }
+        // What is sent from here on is heard, or the stretch is another by then.
+        const heardSince = stretch();
+        const missed = await api.after(id, after);
+        const read = missed.has_more ? await api.newest(id) : missed;
+        await changeConversation(me, id, (now) => withMissed(now, after, read, missed.has_more, heardSince));
     }
 }
 
@@ -171,7 +231,8 @@ async function caughtUpKept(me: ChatMember, api: ChatApi, rows: ChatRow[], open:
  * Keeps what the page shows for `me` while the server answers, and shows what was kept when it doesn't: at once when
  * the page opens without a connection or from the service worker's copy, and for every conversation opened from the
  * page then. A page the server served keeps what it loaded when the connection goes later. Returns what keeps up
- * what is kept with an event the page heard, and whether what the browser kept is `me`'s by now, for the outbox.
+ * what is kept with an event the page heard, as it came, and with each new subscription of the reader's channel, and
+ * whether what the browser kept is `me`'s by now, for the outbox.
  */
 export function useKeeping({
     me,
@@ -187,13 +248,15 @@ export function useKeeping({
     opened: ChatOpened | null;
     dispatch: Dispatch<Action>;
     t: Translate;
-}): { heard: (event: ChatEvent) => void; owned: Promise<boolean> } {
+}): { heard: (event: ChatEvent) => void; subscribed: () => void; owned: Promise<boolean> } {
     const [owned] = useState(() =>
         keepFor(me).then(
             () => true,
             () => false,
         ),
     );
+    // The unbroken stretch the page hears in, by a name no other tab or visit gives one: what is kept outlives them.
+    const stretch = useRef<string | null>(null);
     const words = useRef(t);
     useEffect(() => {
         words.current = t;
@@ -248,7 +311,7 @@ export function useKeeping({
             () =>
                 afterOwned(async () => {
                     await keepList(me, state.rows, Object.values(state.people) as ChatProfiled[]);
-                    await caughtUpKept(me, api, state.rows, state.open?.id ?? null);
+                    await caughtUpKept(me, api, state.rows, state.open?.id ?? null, () => stretch.current);
                 }),
             KEEP_PAUSE_MS,
         );
@@ -274,13 +337,25 @@ export function useKeeping({
         return () => window.clearTimeout(keeping);
     }, [opened, state.open?.messages, state.open?.completeUpTo]);
 
+    // Not `crypto.randomUUID`, which a page without HTTPS lacks: that one hears all the same.
+    const startStretch = () => {
+        stretch.current = `${Date.now()}:${Math.random()}`;
+    };
     const heard = (event: ChatEvent) => {
+        if (isAbridged(event)) {
+            // Its message is read apart and comes later, or not at all: until then it is missing.
+            if (event.name === 'MessageSent') {
+                startStretch();
+            }
+            return;
+        }
         if ('conversation_id' in event.payload) {
             const id = event.payload.conversation_id;
-            afterOwned(() => keepHeard(me, id, event, Date.now()));
+            const heardIn = stretch.current;
+            afterOwned(() => keepHeard(me, id, event, Date.now(), heardIn));
         }
     };
-    return { heard, owned };
+    return { heard, subscribed: startStretch, owned };
 }
 
 /**
