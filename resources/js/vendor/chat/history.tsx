@@ -230,7 +230,10 @@ export function History({
                 className="min-h-0 flex-1 overflow-y-auto p-2"
                 onScroll={(event) => {
                     const list = event.currentTarget;
-                    atBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 200;
+                    // The last scroll of a list closed meanwhile comes once it has no height: that says nothing.
+                    if (list.clientHeight > 0) {
+                        atBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 200;
+                    }
                 }}
             >
                 {open?.hasMore && (

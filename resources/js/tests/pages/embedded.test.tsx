@@ -179,8 +179,10 @@ describe.each(['de', 'en'])('the chat in a page of the application (%s)', (local
             },
         );
         const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(0);
+        const shown = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
         onTestFinished(() => {
             height.mockRestore();
+            shown.mockRestore();
             vi.unstubAllGlobals();
         });
         server();
@@ -200,12 +202,23 @@ describe.each(['de', 'en'])('the chat in a page of the application (%s)', (local
         expect(observed).toHaveBeenCalledWith(scroller);
 
         height.mockReturnValue(900);
+        shown.mockReturnValue(300);
         resized();
 
         expect(scroller.scrollTop).toBe(900);
 
         scroller.scrollTop = 100;
         fireEvent.scroll(scroller);
+        resized();
+
+        expect(scroller.scrollTop).toBe(100);
+
+        // Closed while the list still scrolls: its last scroll event comes once it is hidden.
+        height.mockReturnValue(0);
+        shown.mockReturnValue(0);
+        fireEvent.scroll(scroller);
+        height.mockReturnValue(900);
+        shown.mockReturnValue(300);
         resized();
 
         expect(scroller.scrollTop).toBe(100);
