@@ -624,7 +624,8 @@ die gesendet werden.
   leeren ihre Datenbank: Die Suite lässt
   sie aus, und sie laufen nur, wenn `CHAT_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. Die CI führt sie
   neben den Tests jeder Datenbank auf einer eigenen aus; `scripts/concurrency.sh` auf eigenen Datenbanken.
-- `scripts/rust-like-ci.sh` führt die Rust- und Datenbank-Jobs der CI in Docker aus, diese Tests eingeschlossen.
+- `scripts/rust-like-ci.sh` führt die Jobs Rust, Core alone und die Datenbank-Jobs der CI in Docker aus,
+  diese Tests eingeschlossen.
 
 ## Lizenz
 

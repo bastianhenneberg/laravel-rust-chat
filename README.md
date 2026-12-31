@@ -585,7 +585,7 @@ are.
   chooses, empty their database: the suite leaves
   them out, and they run only when `CHAT_CONCURRENCY` names the same database as `DATABASE_URL`. CI runs them on a
   database of their own next to each database's tests; `scripts/concurrency.sh` runs them on databases of its own.
-- `scripts/rust-like-ci.sh` runs CI's Rust and database jobs in Docker, those tests included.
+- `scripts/rust-like-ci.sh` runs CI's Rust, Core alone and database jobs in Docker, those tests included.
 
 ## License
 
