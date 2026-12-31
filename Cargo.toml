@@ -29,15 +29,15 @@ mcp = ["dep:laravel-rust-mcp-access"]
 # `SignedWebhooks`: the chat's events, sent to the endpoints the application names as Standard Webhooks.
 webhooks = ["dep:base64", "dep:hmac", "dep:sha2", "dep:tokio"]
 # The chat's pages, rendered with Inertia, and `laravel chat:ui`. Without it the same routes answer JSON.
-ui = ["laravel-rust/inertia", "dep:laravel-rust-wayfinder", "typescript"]
+ui = ["laravel-rust/inertia", "dep:laravel-rust-support", "dep:laravel-rust-wayfinder", "typescript"]
 # `ts_rs::TS` for the types the pages show, with a `Chat` prefix (`ChatMessage`, `ChatListed`, …).
 typescript = ["dep:ts-rs"]
 
 [dependencies]
 laravel-rust = { version = "0.7.0", default-features = false, features = ["database"] }
 # What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't
-# bring): the check that the pages are current.
-laravel-rust-support = "0.3.0"
+# bring): the list of the pages, `laravel chat:ui` and the check that they are current. Only with the `ui` feature.
+laravel-rust-support = { version = "0.3.0", optional = true }
 # serde (MIT/Apache-2.0) comes with the framework: the values are read and written as the strings they stand for.
 serde = { version = "1", features = ["derive"] }
 # serde_json (MIT/Apache-2.0) comes with the framework: a broadcast's payload is a JSON object.
