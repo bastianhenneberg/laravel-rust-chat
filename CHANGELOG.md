@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.11.1 – 2026-12-31
+
+The API, the routes and the pages are those of 0.11.0; there is nothing to do when upgrading.
+
+### Changed
+
+- laravel-rust-support is a dependency of the feature `ui` only, whose pages are all the crate needs it for. Cargo no
+  longer warns of an unused dependency without `ui`, and an application with neither `ui` nor `mcp` no longer builds
+  it; with `mcp` it still comes with laravel-rust-mcp-access.
+- CI also lints and tests the crate without its optional features.
+- The checks of the pages run with vite-plus 1.12.0, which closes five vulnerabilities `npm audit` reported in the
+  development tools. An application never gets them from this crate.
+
 ## 0.11.0 – 2026-12-28
 
 The chat runs on laravel-rust 0.7.
