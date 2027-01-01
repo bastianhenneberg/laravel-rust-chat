@@ -22,7 +22,8 @@ core, the same layout, CI and README as the others; routes, pages and MCP tools 
   driver to build)
 - Dependencies: `cargo deny check`; `scripts/deny-like-ci.sh` runs it as CI does (needs Docker). `cargo shear
   --deny-warnings --locked` finds crates nothing uses.
-- CI's Rust: `scripts/rust-like-ci.sh` runs the Rust, Core alone and database jobs with the Rust CI pins
+- Every combination of the features: `scripts/check-features.sh` lints the library with each, as CI's job Features.
+- CI's Rust: `scripts/rust-like-ci.sh` runs the Rust, Core alone, Features and database jobs with the Rust CI pins
   (`.github/rust-version`), in Docker, against databases of its own. Run it on a clean checkout: `cargo package`
   refuses uncommitted changes.
 
