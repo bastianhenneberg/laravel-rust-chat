@@ -624,8 +624,8 @@ die gesendet werden.
   leeren ihre Datenbank: Die Suite lässt
   sie aus, und sie laufen nur, wenn `CHAT_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. Die CI führt sie
   neben den Tests jeder Datenbank auf einer eigenen aus; `scripts/concurrency.sh` auf eigenen Datenbanken.
-- `scripts/check-features.sh` prüft die Bibliothek mit clippy in jeder Kombination der Features, wie der Job
-  Features der CI.
+- `scripts/check-features.sh` prüft die Bibliothek und ihre Tests mit clippy in jeder Kombination der Features, wie
+  der Job Features der CI.
 - `scripts/rust-like-ci.sh` führt die Jobs Rust, Core alone, Features und die Datenbank-Jobs der CI in Docker aus,
   diese Tests eingeschlossen.
 

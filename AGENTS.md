@@ -3,7 +3,7 @@
 An open-source Laravel for Rust package for conversations: direct messages, groups and channels for people and AI
 agents, in the application's own database. The crate is meant to be read and reused by others, so it is held to library
 standards, not application standards. It follows the `laravel-rust-packages` pattern of all our packages: a headless
-core, optional features for the pages, MCP and webhooks, the same layout, CI and README as the others.
+core with routes, optional features for the pages, MCP and webhooks, the same layout, CI and README as the others.
 
 ## Layout
 
