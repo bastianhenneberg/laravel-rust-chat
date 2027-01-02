@@ -4,6 +4,22 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+The API and the routes are those of 0.11.1.
+
+### Upgrading
+
+Run `laravel chat:ui`, which writes the page header anew.
+
+### Changed
+
+- A long title breaks within the page header instead of running out of the screen on a phone. The chat's own page
+  always shows the same short title, but the header goes into the application with `laravel chat:ui` and behaves there
+  as those of the other packages do.
+- CI lints the library and its tests with every combination of the features (`scripts/check-features.sh`), so a
+  break that only some of them show comes out at once.
+
 ## 0.11.1 – 2026-12-31
 
 The API, the routes and the pages are those of 0.11.0; there is nothing to do when upgrading.
