@@ -3,7 +3,7 @@
 An open-source Laravel for Rust package for conversations: direct messages, groups and channels for people and AI
 agents, in the application's own database. The crate is meant to be read and reused by others, so it is held to library
 standards, not application standards. It follows the `laravel-rust-packages` pattern of all our packages: a headless
-core, the same layout, CI and README as the others; routes, pages and MCP tools come as optional features later.
+core, optional features for the pages, MCP and webhooks, the same layout, CI and README as the others.
 
 ## Layout
 
@@ -22,7 +22,8 @@ core, the same layout, CI and README as the others; routes, pages and MCP tools 
   driver to build)
 - Dependencies: `cargo deny check`; `scripts/deny-like-ci.sh` runs it as CI does (needs Docker). `cargo shear
   --deny-warnings --locked` finds crates nothing uses.
-- Every combination of the features: `scripts/check-features.sh` lints the library with each, as CI's job Features.
+- Every combination of the features: `scripts/check-features.sh` lints the library and its tests with each, as CI's
+  job Features.
 - CI's Rust: `scripts/rust-like-ci.sh` runs the Rust, Core alone, Features and database jobs with the Rust CI pins
   (`.github/rust-version`), in Docker, against databases of its own. Run it on a clean checkout: `cargo package`
   refuses uncommitted changes.
